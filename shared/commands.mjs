@@ -11,6 +11,10 @@ import {
   giveFeedback,
   resetRL,
   INCIDENT_DEFS,
+  ACTION_LABELS,
+  FEEDBACK_WEIGHT,
+  currentStateKey,
+  currentQRow,
 } from './sim.mjs';
 
 export const FEEDBACK_DELTA = 15;
@@ -47,7 +51,8 @@ export function sanitizeCommand(raw) {
     case 'feedback':
       if (!Number.isInteger(raw.npc) || raw.npc < 0 || raw.npc > 1e9) return null;
       if (raw.sign !== 1 && raw.sign !== -1) return null;
-      return { type: 'feedback', npc: raw.npc, sign: raw.sign };
+      if (typeof raw.action !== 'string' || !Object.hasOwn(ACTION_LABELS, raw.action)) return null;
+      return { type: 'feedback', npc: raw.npc, action: raw.action, sign: raw.sign };
     case 'speed':
       return SPEED_STEPS.includes(raw.value) ? { type: 'speed', value: raw.value } : null;
     case 'restart':
@@ -81,11 +86,12 @@ export function applyCommand(state, cmd, actor = 'Người chơi') {
     case 'feedback': {
       const npc = findNpc(state, cmd.npc);
       if (!npc) return { ok: false, message: 'Không tìm thấy nhân vật.', state };
-      const ok = giveFeedback(state, cmd.npc, cmd.sign * FEEDBACK_DELTA);
-      if (!ok) return { ok: false, message: 'NPC chưa có hành động RL gần nhất để đánh giá.', state };
-      const verb = cmd.sign > 0 ? `${actor} khen` : `${actor} nhắc nhở`;
+      const ok = giveFeedback(state, cmd.npc, cmd.sign * FEEDBACK_DELTA, cmd.action);
+      if (!ok) return { ok: false, message: 'Không đánh giá được việc này.', state };
+      const verb = cmd.sign > 0 ? `${actor} khen` : `${actor} nhắc`;
       const target = npc.name === actor ? 'nhân vật của mình' : npc.name;
-      return { ok: true, message: `${verb} ${target} (${cmd.sign > 0 ? '+' : '-'}${FEEDBACK_DELTA})`, state };
+      const q = (cmd.sign * FEEDBACK_DELTA * FEEDBACK_WEIGHT).toFixed(1);
+      return { ok: true, message: `${verb} ${target} việc "${ACTION_LABELS[cmd.action]}" (Q ${cmd.sign > 0 ? '+' : ''}${q})`, state };
     }
     case 'speed':
       setSpeed(state, cmd.value);
@@ -106,6 +112,10 @@ export function publicState(state) {
     ...state,
     npcs: state.npcs.map(({ path, rl, ...npc }) => ({
       ...npc,
+      // The situation the agent is in right now and what it has learned about it:
+      // the feedback panel shows this next to each action.
+      stateNow: currentStateKey(state, { ...npc, rl }),
+      qNow: currentQRow(state, { ...npc, rl }),
       rl: {
         epsilon: rl.epsilon,
         updates: rl.updates,

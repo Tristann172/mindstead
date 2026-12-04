@@ -1,5 +1,8 @@
-import { BIOMES, ACTION_LABELS, gameClock, describeState, rollingAverageReward } from '../shared/sim.mjs';
-import { SPEED_STEPS } from '../shared/commands.mjs';
+import {
+  BIOMES, ACTION_LABELS, HAZARDS, ROCKSLIDE_BLOCK, FEEDBACK_WEIGHT,
+  gameClock, describeState, rollingAverageReward, hazardRadius, currentQRow, currentStateKey,
+} from '../shared/sim.mjs';
+import { SPEED_STEPS, FEEDBACK_DELTA } from '../shared/commands.mjs';
 import { createWorld } from './world.mjs';
 import { createSession, isOfflineMode } from './session.mjs';
 import { ensureLoggedIn, logout } from './auth.mjs';
@@ -108,6 +111,15 @@ const inspQEl = $('#insp-q');
 const inspLessonsEl = $('#insp-lessons');
 const feedbackGoodEl = $('#feedback-good');
 const feedbackBadEl = $('#feedback-bad');
+const feedbackActionEl = $('#feedback-action');
+const feedbackNoteEl = $('#feedback-note');
+const feedbackWaitEl = $('#feedback-wait');
+const stockOwnerEl = $('#stock-owner');
+const ACTION_KEYS = Object.keys(ACTION_LABELS);
+const FEEDBACK_STEP = (FEEDBACK_DELTA * FEEDBACK_WEIGHT).toFixed(1);
+feedbackActionEl.replaceChildren(...ACTION_KEYS.map(a => new Option(ACTION_LABELS[a], a)));
+let inspectedNpcId = null; // the NPC the RL panel currently shows
+let pillHazardIndex = 0;
 const speedEl = $('#speed');
 const priorityEl = $('#priority');
 
@@ -274,16 +286,36 @@ function renderInspector() {
   setTextIfChanged(inspStatsEl, 'inspStats', statsText);
   setTextIfChanged(inspStateEl, 'inspState', describeState(npc.lastStateKey));
 
-  // Reward / punish only works on your own agent (admins and offline play: any NPC).
+  // Feedback: the player picks any action and praises / warns it for the character's CURRENT situation.
+  // Online the server sends qNow/stateNow; offline the full Q-table is local.
+  const qNow = npc.qNow || (npc.rl.q ? currentQRow(state, npc) : {});
+  const stateNow = npc.stateNow || (npc.rl.q ? currentStateKey(state, npc) : npc.lastStateKey);
+  if (inspectedNpcId !== npc.id) {
+    inspectedNpcId = npc.id;
+    if (npc.action && ACTION_LABELS[npc.action]) feedbackActionEl.value = npc.action;
+  }
+  const optKey = `${npc.id}:${ACTION_KEYS.map(a => (qNow[a] ?? 0).toFixed(1)).join(',')}`;
+  if (uiCache.fbOpts !== optKey) {
+    uiCache.fbOpts = optKey;
+    for (const opt of feedbackActionEl.options) opt.textContent = `${ACTION_LABELS[opt.value]} · Q ${(qNow[opt.value] ?? 0).toFixed(1)}`;
+  }
+  const doing = npc.action && ACTION_LABELS[npc.action] ? ` Đang làm: ${ACTION_LABELS[npc.action]}.` : '';
+  setTextIfChanged(feedbackNoteEl, 'fbNote',
+    `Tình huống lúc này: ${describeState(stateNow)}. Khen/nhắc cộng/trừ ${FEEDBACK_STEP} vào Q của việc đã chọn trong đúng tình huống này.${doing}`);
+
+  // Reward / punish only works on your own agent (admins and offline play: any NPC), with a cooldown.
   const allowed = session.canFeedback(npc);
-  const feedbackKey = `${npc.id}:${allowed}`;
+  const waitS = Math.max(0, Math.ceil((session.feedbackReadyAt - Date.now()) / 1000));
+  const feedbackKey = `${npc.id}:${allowed}:${waitS}`;
   if (uiCache.feedbackKey !== feedbackKey) {
     uiCache.feedbackKey = feedbackKey;
-    const tip = allowed ? '' : 'Bạn chỉ được thưởng/phạt nhân vật của chính mình';
+    const tip = !allowed ? 'Bạn chỉ được thưởng/phạt nhân vật của chính mình' : waitS ? `Chờ ${waitS} giây nữa` : '';
     for (const btn of [feedbackGoodEl, feedbackBadEl]) {
-      btn.disabled = !allowed;
+      btn.disabled = !allowed || waitS > 0;
       btn.title = tip;
     }
+    feedbackActionEl.disabled = !allowed;
+    feedbackWaitEl.textContent = allowed && waitS ? `⏳ ${waitS}s` : '';
   }
 
   const qKey = npc.topChoices?.length
@@ -344,12 +376,15 @@ function renderInspector() {
 }
 
 function renderUi() {
-  const s = state.stock;
+  // Every character has its own stock: show the one being watched (else your own).
+  const hudNpc = findNpc(lockedNpcId) || findNpc(session.myAgentId) || findNpc(selectedNpcId) || state.npcs[0];
+  const s = hudNpc.stock || {};
   setTextIfChanged(dayLabelEl, 'day', `Ngày ${state.day} · ${gameClock(state.time)}`);
-  setTextIfChanged(stockEl, 'stock', `💧${s.water} 🍎${s.food} 🪵${s.wood} 🪨${s.coal} 🌾${s.reeds} 🌿${s.herbs} ✨${s.relics}`);
-  setTextIfChanged(shelterEl, 'shelter', `${state.shelter}%`);
-  setTextIfChanged(gardenEl, 'garden', state.gardenReady ? 'Có' : 'Chưa');
-  setTextIfChanged(hearthEl, 'hearth', state.stoneHearth ? 'Có' : 'Chưa');
+  setTextIfChanged(stockOwnerEl, 'stockOwner', `Kho ${hudNpc.id === session.myAgentId ? 'của bạn' : hudNpc.name}:`);
+  setTextIfChanged(stockEl, 'stock', `💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}`);
+  setTextIfChanged(shelterEl, 'shelter', `${hudNpc.shelter ?? 0}%`);
+  setTextIfChanged(gardenEl, 'garden', hudNpc.hasGarden ? 'Có' : 'Chưa');
+  setTextIfChanged(hearthEl, 'hearth', hudNpc.hasHearth ? 'Có' : 'Chưa');
 
   // Speed and priority are shared values: mirror what the server says.
   if (setTextIfChanged(speedEl, 'speed', `${state.speed}×`)) {
@@ -549,12 +584,43 @@ $('#beacon-btn').addEventListener('click', () => {
   runCommand({ type: 'beacon', x: targetPos.x, z: targetPos.z });
 });
 
-feedbackGoodEl.addEventListener('click', () => {
-  runCommand({ type: 'feedback', npc: selectedNpcId, sign: 1 });
-});
+async function sendFeedback(sign) {
+  const npcId = inspectedNpcId ?? selectedNpcId;
+  const result = await runCommand({ type: 'feedback', npc: npcId, action: feedbackActionEl.value, sign });
+  if (result.ok) session.feedbackReadyAt = Date.now() + session.feedbackCooldownMs;
+  else {
+    const wait = /Chờ (\d+)/.exec(result.message || '');
+    if (wait) session.feedbackReadyAt = Date.now() + Number(wait[1]) * 1000;
+  }
+  renderUi();
+}
+feedbackGoodEl.addEventListener('click', () => sendFeedback(1));
+feedbackBadEl.addEventListener('click', () => sendFeedback(-1));
 
-feedbackBadEl.addEventListener('click', () => {
-  runCommand({ type: 'feedback', npc: selectedNpcId, sign: -1 });
+// Incident pill: fly the camera to where the trouble is (or show the danger zones one by one).
+incPillEl.addEventListener('click', () => {
+  const inc = state.incident?.type || 'none';
+  let spot;
+  let label;
+  if (inc === 'rockslide') {
+    spot = ROCKSLIDE_BLOCK;
+    label = 'Đá lở chặn đường Bắc–Tây';
+  } else if (inc === 'drought') {
+    focusBiome('lake_camp');
+    setMessage('Hạn hán: mạch nước ở trại gần cạn.');
+    return;
+  } else {
+    const grown = HAZARDS.filter(h => hazardRadius(state, h) > h.radius * 1.05);
+    const list = grown.length ? grown : HAZARDS;
+    const h = list[pillHazardIndex++ % list.length];
+    spot = h;
+    label = `${h.name} (bán kính ${hazardRadius(state, h).toFixed(1)} m${grown.length ? ', đang lan rộng' : ''})`;
+  }
+  lockedNpcId = null;
+  world.setCameraTarget({ mode: 'point', x: spot.x, z: spot.z });
+  updateCamHeader(`Camera tự do · ${label}`);
+  setMessage(`Vùng nguy hiểm: ${label}`);
+  renderUi();
 });
 
 $('#restart').addEventListener('click', async () => {

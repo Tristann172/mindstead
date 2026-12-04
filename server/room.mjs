@@ -17,7 +17,7 @@ const SAVE_MS = 15_000;
 const RESTART_AFTER_GAME_OVER_MS = 60_000;
 
 // How often a player may reward / punish their agent.
-const FEEDBACK_COOLDOWN_MS = 4_000;
+const FEEDBACK_COOLDOWN_MS = 15_000;
 
 // Flood guard: at most this many messages per window per connection.
 const RATE_WINDOW_MS = 10_000;
@@ -118,7 +118,7 @@ export class Room {
     console.log(`[room] ${user.name} vào${isAdmin ? ' (ADMIN)' : ''} · đang online: ${this.onlineAccounts().size}`);
     this.send(socket, {
       t: 'welcome',
-      you: { accountId: user.id, name: user.name, agentId: agent.id, isAdmin },
+      you: { accountId: user.id, name: user.name, agentId: agent.id, isAdmin, feedbackCooldownMs: isAdmin ? 0 : FEEDBACK_COOLDOWN_MS },
       state: this.statePayload(),
       motion: motionFrame(this.state),
       players: this.onlineAccounts().size,

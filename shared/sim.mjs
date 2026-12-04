@@ -26,7 +26,7 @@ export const CORRIDORS = [
 
 export const NODES = [
   { id: 'camp_water', name: 'Mạch nước', x: 6.6, z: -12.6, kind: 'water', maximum: 99, amount: 99, rate: 0, biomeId: 'lake_camp' },
-  { id: 'camp_food', name: 'Vườn quả', x: -14.5, z: 9.6, kind: 'food', maximum: 18, amount: 18, rate: 7, biomeId: 'lake_camp' },
+  { id: 'camp_food', name: 'Vườn quả', x: -14.5, z: 9.6, kind: 'food', maximum: 30, amount: 30, rate: 16, biomeId: 'lake_camp' },
   { id: 'camp_wood', name: 'Rừng gỗ rơi', x: -14.0, z: -6.2, kind: 'wood', maximum: 18, amount: 18, rate: 6, biomeId: 'lake_camp' },
   { id: 'camp_garden', name: 'Luống rau', x: -1.5, z: 11.2, kind: 'garden', maximum: 0, amount: 0, rate: 0, biomeId: 'lake_camp' },
   { id: 'deep_wood', name: 'Gỗ thông cổ thụ', x: 1.2, z: -67.8, kind: 'wood', yield: 2, maximum: 24, amount: 24, rate: 8, biomeId: 'deep_forest' },
@@ -44,7 +44,7 @@ export const HAZARDS = [
 ];
 
 export const OUTPOST_FIRES = [
-  { id: 'camp_hearth', x: -1, z: 2.85, radius: 8.5, warmthRate: 18, biomeId: 'lake_camp' },
+  { id: 'camp_hearth', x: -1, z: 2.85, radius: 8.5, warmthRate: 5, biomeId: 'lake_camp' },
   { id: 'forest_fire', x: 0, z: -58, radius: 5.5, warmthRate: 12, biomeId: 'deep_forest' },
   { id: 'gorge_brazier', x: -58, z: 0, radius: 6.0, warmthRate: 14, biomeId: 'rocky_gorge' },
   { id: 'marsh_lantern', x: 0, z: 58, radius: 4.5, warmthRate: 7, biomeId: 'reed_marsh' },
@@ -174,7 +174,8 @@ export function getTerrainAt(x, z, state = null) {
   for (let i = 0; i < HAZARDS.length; i++) {
     const h = HAZARDS[i];
     const dx = x - h.x, dz = z - h.z;
-    if (dx * dx + dz * dz <= HAZARD_RAD_SQ[i]) {
+    const r = state ? hazardRadius(state, h) : h.radius;
+    if (dx * dx + dz * dz <= r * r) {
       hazard = h;
       speedMult = Math.min(speedMult, h.speedMult);
       break;
@@ -437,7 +438,77 @@ export const INCIDENT_DEFS = {
   drought: { type: 'drought', name: 'Hạn Hán', duration: DAY_SECONDS * 0.28 },
   rockslide: { type: 'rockslide', name: 'Đá Lở Chặn Đường', duration: DAY_SECONDS * 0.26 },
 };
-const INCIDENT_ORDER = ['storm', 'fog', 'drought', 'rockslide'];
+const INCIDENT_TYPES = ['storm', 'fog', 'drought', 'rockslide'];
+/** Time between incidents (game seconds, 1 game day = 1440). */
+const INCIDENT_FIRST_DELAY = DAY_SECONDS * 0.25;
+const INCIDENT_GAP = DAY_SECONDS * 0.35;
+
+/** Reward / penalty values in one place so the balance is easy to tune. */
+export const REWARDS = {
+  exhausted: -45, // energy reached 0 outside
+  rockslideHit: -20, // caught near the rockslide
+  timeout: -10, // spent 48 s on a task without finishing
+  nodeEmpty: -6, // walked to a resource that ran out
+  buildNothing: -5, // tried to build without materials / nothing left to build
+  restWhenHealthy: -4, // wasted time resting while fine
+  restNoFood: -5, // went to eat but its own store had nothing to eat / drink
+  hoarding: -6, // delivering to a full personal stock (>= STOCK_FULL)
+  surplus: -2, // delivering something the character already has plenty of (>= 14)
+  fixesNeed: 4, // delivering exactly what the character is short of
+  hazardPerSec: 2.0, // standing in a danger zone (x1.6 at night / bad weather)
+  beaconPerSec: 3.0, // inside an admin warning beacon
+  coldPerSec: 1.2, // freezing (warmth < 22) during a storm or at night
+  starvingPerSec: 1.5, // hunger or thirst at 0
+  noFuelNight: -14, // no wood / coal to burn for the night
+  weakAtDawn: -10, // starts a new day weak, hungry or thirsty
+  healthyAtDawn: 8,
+  incidentSurvived: 12,
+  incidentSurvivedWeak: 2,
+};
+
+/** How strongly one player 👍 / ⚠️ moves a Q-value (feedback ±15 × weight). */
+export const FEEDBACK_WEIGHT = 0.35;
+/** Needs, warmth and upkeep: what each character uses up, so every resource keeps mattering. */
+export const ECONOMY = {
+  hungerPerDay: 80, // hunger lost per game day (one meal = mealFood)
+  thirstPerDay: 105,
+  mealFood: 40,
+  mealWater: 45,
+  dayChill: 0.55, // warmth lost per second away from a lit fire, daytime
+  nightChill: 0.6, // x (0.4 + biome nightDanger) at night
+  fogChill: 0.2, // extra in fog
+  stormChill: 0.92,
+  campChill: 0.25, // the lake camp is sheltered from the wind
+  warmthPerWood: 50, // warmth one wood gives at the camp fire (coal = coalWood woods)
+  coalWood: 3,
+  outpostFireMult: 0.35, // outpost fires are free but weaker
+  relicWearDays: 2, // one relic (tool) wears out every N days
+  shelterDecay: 8, // % lost each night (storm: x2)
+  spoilAbove: 12, // food above this spoils by spoilRate each dawn
+  spoilRate: 0.25,
+};
+const fuelUnits = s => (s.wood || 0) + (s.coal || 0) * ECONOMY.coalWood;
+
+/** At this much of one resource the character stops gathering it. */
+export const STOCK_FULL = 20;
+
+/**
+ * Danger zones grow at night and during matching incidents, so they really matter.
+ * Returns the current radius of a hazard.
+ */
+const HAZARD_GROWTH = {
+  bramble_hazard: { storm: 2.2 },
+  rockslide_hazard: { rockslide: 2.4, storm: 1.5 },
+  mud_hazard: { storm: 2.0, fog: 1.5 },
+  ruins_mist_hazard: { fog: 2.4, storm: 1.4 },
+};
+export function hazardRadius(state, hazard) {
+  let scale = 1;
+  const inc = state?.incident?.type;
+  if (inc && HAZARD_GROWTH[hazard.id]?.[inc]) scale = HAZARD_GROWTH[hazard.id][inc];
+  if (state && daylightAt(state.time) < 0.18) scale *= 1.3;
+  return hazard.radius * scale;
+}
 
 export function gameClock(seconds) {
   const minutes = (6 * 60 + Math.floor(seconds)) % (24 * 60);
@@ -454,13 +525,14 @@ function createAgentMemory(name) {
 function encodeState(state, npc) {
   const vital = npc.energy < 28 || npc.hunger < 30 || npc.thirst < 30 || npc.warmth < 28 ? 'crit' : npc.energy < 58 || npc.hunger < 55 || npc.thirst < 55 || npc.warmth < 55 ? 'low' : 'ok';
   const incType = state.incident?.type && state.incident.type !== 'none' ? state.incident.type : daylightAt(state.time) < 0.18 ? 'night' : 'day';
-  const s = state.stock;
+  // Each character only looks at its OWN stock.
+  const s = npc.stock;
   let stockNeed = 'balanced';
-  if (s.water < 4) stockNeed = 'water';
-  else if (s.food < 4) stockNeed = 'food';
-  else if (state.shelter < 100 && (s.wood >= 4 || s.reeds >= 3)) stockNeed = 'shelter';
-  else if (s.wood < 5) stockNeed = 'wood';
-  else if (s.coal < 3) stockNeed = 'coal';
+  if (s.water < 3) stockNeed = 'water';
+  else if (s.food < 3) stockNeed = 'food';
+  else if (fuelUnits(s) < 5) stockNeed = 'wood';
+  else if (npc.shelter < 100 && (s.wood >= 4 || s.reeds >= 3)) stockNeed = 'shelter';
+  else if (s.coal < 2) stockNeed = 'coal';
   const loc = Math.hypot(npc.x, npc.z) < 15 ? 'camp' : 'outer';
   const ally = state.npcs.some(o => o !== npc && o.energy < 30) ? 'ally' : 'solo';
   return `${vital}|${incType}|${stockNeed}|${loc}|${ally}`;
@@ -478,15 +550,18 @@ function getValidActions(state, npc) {
   if (npc.carry) return (npc.energy < 20 || npc.warmth < 20) ? ['eat_drink_rest', 'deliver'] : ['deliver'];
   const actions = ['eat_drink_rest'];
   const byId = id => state.nodes.find(n => n.id === id);
-  if (byId('camp_water')?.amount > 0) actions.push('gather_water');
-  if (byId('camp_food')?.amount > 0) actions.push('gather_food');
-  if (byId('camp_wood')?.amount > 0 || byId('deep_wood')?.amount > 0) actions.push('gather_wood');
-  if (byId('gorge_coal')?.amount > 0) actions.push('gather_coal');
-  if (byId('marsh_catch')?.amount > 0) actions.push('gather_marsh');
+  const s = npc.stock;
+  // A full store is not worth another trip: those gather actions are off until it drops.
+  const room = key => (s[key] ?? 0) < STOCK_FULL;
+  if (byId('camp_water')?.amount > 0 && room('water')) actions.push('gather_water');
+  if ((byId('camp_food')?.amount > 0 || byId('marsh_catch')?.amount > 0) && room('food')) actions.push('gather_food');
+  if ((byId('camp_wood')?.amount > 0 || byId('deep_wood')?.amount > 0) && room('wood')) actions.push('gather_wood');
+  if (byId('gorge_coal')?.amount > 0 && room('coal')) actions.push('gather_coal');
+  if (byId('marsh_catch')?.amount > 0 && (room('reeds') || room('food'))) actions.push('gather_marsh');
   if (byId('forest_herbs')?.amount > 0 || byId('ruins_relics')?.amount > 0) actions.push('explore_ruins');
-  const canBuild = (state.shelter < 100 && (state.stock.wood >= 4 || state.stock.reeds >= 3)) ||
-    (!state.gardenReady && state.stock.wood >= 2 && state.stock.food >= 3 && state.shelter >= 35) ||
-    (!state.stoneHearth && state.stock.coal >= 4);
+  const canBuild = (npc.shelter < 100 && (s.wood >= 4 || s.reeds >= 3)) ||
+    (!npc.hasGarden && s.wood >= 2 && s.food >= 3 && npc.shelter >= 35) ||
+    (!npc.hasHearth && s.coal >= 4);
   if (canBuild) actions.push('build_or_garden');
   if (state.npcs.some(o => o !== npc && o.energy < 35)) actions.push('assist_ally');
   return actions;
@@ -570,7 +645,14 @@ function makeNpc({ id, name, skill, look, x, z, ownerId = null }) {
     task: null, action: null, path: [], targetKey: '', phase: 'idle', work: 0, recover: 0, actionElapsed: 0, repathCooldown: 0,
     activity: 'Ở trại', currentBiome: 'lake_camp', rl: createAgentMemory(name),
     pendingReward: 0, pendingReason: '', lastStateKey: null, lastAction: null, topChoices: [],
+    // Personal belongings: every character lives from its own stock and builds its own camp.
+    stock: newStock(), shelter: 0, hasGarden: false, hasHearth: false, toolBonus: 1,
   };
+}
+
+export const STOCK_KEYS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relics'];
+function newStock() {
+  return { water: 4, food: 4, wood: 2, coal: 0, reeds: 0, herbs: 0, relics: 0 };
 }
 
 export function findNpc(state, id) {
@@ -638,13 +720,8 @@ export function createGame(controlled = false) {
     outcome: '',
     milestone7: false,
     exhaustions: 0,
-    nextIncidentIndex: 0,
-    stock: { water: 8, food: 8, wood: 4, coal: 2, reeds: 0, herbs: 0, relics: 0 },
-    shelter: 0,
-    gardenReady: false,
-    stoneHearth: false,
-    toolBonus: 1,
-    incident: { type: 'none', name: 'Trời yên', remaining: 0, cooldown: DAY_SECONDS * 0.42 },
+    lastIncident: 'none',
+    incident: { type: 'none', name: 'Trời yên', remaining: 0, cooldown: INCIDENT_FIRST_DELAY },
     beacons: [],
     nodes: NODES.map(n => ({ ...n })),
     nextNpcId: FIRST_PLAYER_NPC_ID,
@@ -660,21 +737,32 @@ export function hydrateGame(saved, defaultControlled = false) {
     ? { ...createAgentMemory(name), ...old.rl, recentRewards: (old.rl.recentRewards || []).slice(-25), lessons: (old.rl.lessons || []).slice(0, 5) }
     : createAgentMemory(name);
   const transient = { path: [], targetKey: '', repathCooldown: 0, moveSpeed: 0 };
+  // Personal stock: keep valid numbers only (older saves had one shared camp stock).
+  const restoreOwn = old => {
+    const stock = newStock();
+    for (const k of STOCK_KEYS) if (Number.isFinite(old?.stock?.[k])) stock[k] = Math.max(0, old.stock[k]);
+    return {
+      stock,
+      shelter: Number.isFinite(old?.shelter) ? old.shelter : 0,
+      hasGarden: old?.hasGarden === true,
+      hasHearth: old?.hasHearth === true,
+      toolBonus: Number.isFinite(old?.toolBonus) ? old.toolBonus : 1,
+    };
+  };
   // Saves from before accounts existed have villagers at index 0-3 without ids beyond that.
   const savedVillager = i => saved.npcs.find(n => n.id === i && n.ownerId == null) || saved.npcs[i] || {};
   const players = saved.npcs
     .filter(n => n && n.ownerId != null && Number.isInteger(n.id))
     .map(old => {
       const base = makeNpc({ id: old.id, name: old.name, skill: old.skill, look: old.look ?? old.id % LOOK_COUNT, x: old.spawnX ?? 0.8, z: old.spawnZ ?? 5.8, ownerId: old.ownerId });
-      return { ...base, ...old, ...transient, rl: restoreRl(base.name, old) };
+      return { ...base, ...old, ...transient, ...restoreOwn(old), rl: restoreRl(base.name, old) };
     });
   const maxPlayerId = players.reduce((m, n) => Math.max(m, n.id + 1), FIRST_PLAYER_NPC_ID);
-  return {
+  const hydrated = {
     ...fresh,
     ...saved,
     controlled: typeof saved.controlled === 'boolean' ? saved.controlled : defaultControlled,
     speed: 1,
-    stock: { ...fresh.stock, ...(saved.stock || {}) },
     incident: { ...fresh.incident, ...(saved.incident || {}) },
     beacons: Array.isArray(saved.beacons) ? saved.beacons : [],
     nodes: fresh.nodes.map(base => {
@@ -685,11 +773,14 @@ export function hydrateGame(saved, defaultControlled = false) {
     npcs: [
       ...fresh.npcs.map((base, i) => {
         const old = savedVillager(i);
-        return { ...base, ...old, ...transient, id: i, name: base.name, skill: base.skill, look: base.look, ownerId: null, spawnX: base.spawnX, spawnZ: base.spawnZ, rl: restoreRl(base.name, old) };
+        return { ...base, ...old, ...transient, ...restoreOwn(old), id: i, name: base.name, skill: base.skill, look: base.look, ownerId: null, spawnX: base.spawnX, spawnZ: base.spawnZ, rl: restoreRl(base.name, old) };
       }),
       ...players,
     ],
   };
+  // Drop the old shared-camp fields.
+  for (const k of ['stock', 'shelter', 'gardenReady', 'stoneHearth', 'toolBonus', 'nextIncidentIndex']) delete hydrated[k];
+  return hydrated;
 }
 
 export function log(state, message) {
@@ -702,7 +793,7 @@ export function setSpeed(state, s) { state.speed = [1, 4, 10, 20].includes(s) ? 
 export function triggerIncident(state, type, duration) {
   const def = INCIDENT_DEFS[type] || INCIDENT_DEFS.none;
   const prevType = state.incident?.type || 'none';
-  state.incident = { type: def.type, name: def.name, remaining: duration ?? def.duration, cooldown: DAY_SECONDS * 0.55 };
+  state.incident = { type: def.type, name: def.name, remaining: duration ?? def.duration, cooldown: INCIDENT_GAP };
   if (def.type === 'none') {
     if (prevType === 'drought') {
       const sp = state.nodes.find(n => n.id === 'camp_water');
@@ -712,6 +803,7 @@ export function triggerIncident(state, type, duration) {
     for (const npc of state.npcs) npc.path = [];
     return state.incident;
   }
+  state.lastIncident = def.type;
   log(state, `Biến cố: ${def.name}!`);
   if (def.type === 'drought') {
     const sp = state.nodes.find(n => n.id === 'camp_water');
@@ -722,7 +814,8 @@ export function triggerIncident(state, type, duration) {
       npc.path = [];
       if (Math.hypot(npc.x - ROCKSLIDE_BLOCK.x, npc.z - ROCKSLIDE_BLOCK.z) < ROCKSLIDE_BLOCK.radius + 1) {
         npc.x = -28; npc.z = -45;
-        npc.pendingReward -= 12; npc.pendingReason = 'Gặp đá lở trên đường vòng';
+        npc.pendingReward += REWARDS.rockslideHit; npc.pendingReason = 'Gặp đá lở trên đường vòng';
+        npc.energy = clamp(npc.energy - 15);
       }
     }
   }
@@ -749,18 +842,33 @@ export function toggleBeacon(state, x, z, label = 'Biển cảnh báo') {
   return true;
 }
 
-export function giveFeedback(state, npcId, delta) {
+/** The situation key the character is in right now (what Q-values it would look up). */
+export function currentStateKey(state, npc) {
+  return encodeState(state, npc);
+}
+
+/** Q-values of every action in the character's current situation (for the UI). */
+export function currentQRow(state, npc) {
+  const row = npc.rl.q[encodeState(state, npc)] || {};
+  return Object.fromEntries(Object.keys(ACTION_LABELS).map(a => [a, row[a] ?? 0]));
+}
+
+/**
+ * Player feedback: praise (+) or warn (−) about doing `action` in the character's CURRENT situation.
+ * The player picks the action, so it no longer has to be the one the character just did.
+ * Feedback shapes the Q-table only; it is not counted in the character's own reward stats.
+ */
+export function giveFeedback(state, npcId, delta, action) {
   const npc = findNpc(state, npcId);
-  if (!npc || !npc.lastStateKey || !npc.lastAction) return false;
+  if (!npc || !Object.hasOwn(ACTION_LABELS, action)) return false;
   const agent = npc.rl;
-  if (!agent.q[npc.lastStateKey]) agent.q[npc.lastStateKey] = {};
-  const oldQ = agent.q[npc.lastStateKey][npc.lastAction] ?? 0;
-  agent.q[npc.lastStateKey][npc.lastAction] = Number(Math.max(-120, Math.min(120, oldQ + delta * 0.65)).toFixed(3));
-  agent.totalReward = Number((agent.totalReward + delta).toFixed(2));
-  agent.recentRewards.push(delta);
-  if (agent.recentRewards.length > 25) agent.recentRewards.shift();
+  const key = encodeState(state, npc);
+  if (!agent.q[key]) agent.q[key] = {};
+  const oldQ = agent.q[key][action] ?? 0;
+  agent.q[key][action] = Number(Math.max(-120, Math.min(120, oldQ + delta * FEEDBACK_WEIGHT)).toFixed(3));
   const verb = delta >= 0 ? 'Người chơi khen' : 'Người chơi nhắc';
-  recordLesson(agent, state.day, npc.lastStateKey, npc.lastAction, delta, `${verb} "${ACTION_LABELS[npc.lastAction] || npc.lastAction}"`);
+  const ctx = (TIME_LABELS[key.split('|')[1]] || '').toLowerCase();
+  recordLesson(agent, state.day, key, action, delta, `${verb} "${ACTION_LABELS[action]}" khi ${ctx}`);
   return true;
 }
 
@@ -768,6 +876,8 @@ export function resetRL(state) {
   for (const npc of state.npcs) {
     npc.rl = createAgentMemory(npc.name);
     npc.lastStateKey = null; npc.lastAction = null; npc.topChoices = []; npc.pendingReward = 0;
+    // Drop the running task too, but keep whatever is in hand so it still gets delivered.
+    if (!npc.carry) { npc.action = null; npc.task = null; npc.path = []; npc.actionElapsed = 0; }
   }
   log(state, 'Đã đặt lại trí nhớ RL của cả 4 nhân vật.');
 }
@@ -818,13 +928,20 @@ function resolveActionTarget(state, npc, action) {
 }
 
 function finishRLStep(state, npc, reward, reason = '') {
-  if (!npc.lastStateKey || !npc.lastAction) { npc.pendingReward = 0; npc.pendingReason = ''; return; }
+  if (npc.lastStateKey && npc.lastAction) {
+    learnFrom(state, npc, reward, reason);
+  }
+  // Always end the current task, even with nothing to learn from (e.g. right after Reset RL
+  // or loading an old save); otherwise the character repeats a finished task forever.
+  npc.pendingReward = 0; npc.pendingReason = ''; npc.action = null; npc.task = null; npc.path = []; npc.actionElapsed = 0;
+}
+
+function learnFrom(state, npc, reward, reason) {
   const samePeers = state.npcs.filter(o => o !== npc && o.lastAction === npc.lastAction).length;
   const diversity = npc.lastAction.startsWith('gather_') && samePeers === 0 ? 2 : 0;
   const total = reward + npc.pendingReward + diversity;
   const nextKey = encodeState(state, npc);
   learnTransition(npc.rl, npc.lastStateKey, npc.lastAction, total, nextKey, getValidActions(state, npc), state.day, reason || npc.pendingReason);
-  npc.pendingReward = 0; npc.pendingReason = ''; npc.action = null; npc.task = null; npc.path = []; npc.actionElapsed = 0;
 }
 
 function selectNextRLAction(state, npc) {
@@ -1022,37 +1139,42 @@ function separateNpcs(state, dt) {
 function performDelivery(state, npc) {
   const item = npc.carry, qty = npc.carryAmount || 1;
   if (!item) return { reward: -2, reason: '' };
+  // Everything goes into the character's OWN stock; rewards depend on what IT is short of.
   let reward = 0;
+  const s = npc.stock;
+  const key = item === 'relic' ? 'relics' : item;
+  const before = s[key] ?? 0;
   const needWeight = PRIORITIES[state.priority]?.[item] ?? 1;
+  const stockNeedBefore = encodeState(state, npc).split('|')[2];
   if (item === 'reeds') {
-    const scarce = state.stock.reeds < 14 || state.stock.food < 14;
-    state.stock.reeds += qty; state.stock.food += 1;
+    const scarce = s.reeds < 4 || s.food < 4;
+    s.reeds += qty; s.food += 1;
     if (scarce) reward += 10;
-    else if (state.stock.reeds < 24) reward += 3;
-    if (state.stock.food < 6) reward += 6;
+    else if (s.reeds < 10) reward += 3;
+    if (s.food < 3) reward += 6;
   } else if (item === 'herbs') {
-    const scarce = state.stock.herbs < 12;
-    state.stock.herbs += qty; state.stock.food += 1;
-    if (scarce) reward += 10;
-    else if (state.stock.herbs < 24) reward += 3;
+    s.herbs += qty; s.food += 1;
+    reward += before < 3 ? 10 : before < 8 ? 3 : 0;
   } else if (item === 'relic') {
-    const scarce = state.stock.relics < 6;
-    state.stock.relics += qty;
-    state.toolBonus = Number(Math.min(2.0, 1 + state.stock.relics * 0.15).toFixed(2));
-    reward += scarce ? 14 : 3;
+    s.relics += qty;
+    npc.toolBonus = Number(Math.min(2.0, 1 + s.relics * 0.15).toFixed(2));
+    reward += before < 3 ? 14 : 3;
   } else {
-    const cur = state.stock[item] ?? 0;
-    state.stock[item] = cur + qty;
-    if (cur < 6) reward += 13;
-    else if (cur < 18) reward += 7;
-    else if (cur < 28) reward += 2;
+    s[key] = before + qty;
+    if (before < 3) reward += 13;
+    else if (before < 8) reward += 7;
+    else if (before < 14) reward += 2;
   }
-  if (needWeight > 1.2 && (state.stock[item] ?? 0) < 24) reward += 5;
-  if (npc.skill === item && (state.stock[item] ?? 0) < 24) reward += 3;
+  // Bringing home what you already have plenty of is wasted time; fixing what you lack pays extra.
+  if (before >= STOCK_FULL) reward += REWARDS.hoarding;
+  else if (before >= 14) reward += REWARDS.surplus;
+  if (stockNeedBefore === key || (stockNeedBefore === 'food' && (item === 'reeds' || item === 'herbs'))) reward += REWARDS.fixesNeed;
+  if (needWeight > 1.2 && before < 14) reward += 5;
+  if (npc.skill === item && before < 14) reward += 3;
   const labels = { water: 'nước', food: 'thức ăn', wood: 'gỗ', coal: 'than & đá', reeds: 'cá & lau', herbs: 'thảo dược', relic: 'cổ vật' };
-  npc.activity = `Đã gửi ${labels[item] || item}`;
+  npc.activity = `Đã cất ${labels[item] || item}`;
   npc.carry = null; npc.carryAmount = 0; npc.recover = 0.5;
-  return { reward, reason: `Gửi ${labels[item] || item} về kho` };
+  return { reward, reason: `Cất ${labels[item] || item} vào kho riêng` };
 }
 
 function stepNpc(state, npc, dt) {
@@ -1062,37 +1184,59 @@ function stepNpc(state, npc, dt) {
   const storm = state.incident.type === 'storm';
   const fog = state.incident.type === 'fog';
 
-  npc.hunger = clamp(npc.hunger - dt * 0.35 * NEED_RATE);
-  npc.thirst = clamp(npc.thirst - dt * 0.5 * NEED_RATE * (state.incident.type === 'drought' ? 1.25 : 1));
-  if (npc.hunger === 0 || npc.thirst === 0) npc.energy = clamp(npc.energy - dt * 0.65 * NEED_RATE);
+  npc.hunger = clamp(npc.hunger - dt * ECONOMY.hungerPerDay / DAY_SECONDS);
+  npc.thirst = clamp(npc.thirst - dt * ECONOMY.thirstPerDay / DAY_SECONDS * (state.incident.type === 'drought' ? 1.25 : 1));
+  if (npc.hunger === 0 || npc.thirst === 0) {
+    npc.energy = clamp(npc.energy - dt * 0.65 * NEED_RATE);
+    npc.pendingReward -= dt * REWARDS.starvingPerSec;
+    npc.pendingReason = npc.hunger === 0 ? 'Để bụng đói lả' : 'Để khát khô họng';
+  }
 
-  const fireSpot = OUTPOST_FIRES.find(f => dist(npc, f) <= f.radius + 2.5);
-  const campFuel = state.stock.wood > 0 || state.stock.coal > 0 || state.stoneHearth;
-  if (fireSpot && (fireSpot.id !== 'camp_hearth' || campFuel)) {
-    npc.warmth = clamp(npc.warmth + dt * fireSpot.warmthRate * (state.stoneHearth && fireSpot.id === 'camp_hearth' ? 1.4 : 1));
-  } else if (!storm && !isNight) {
-    npc.warmth = clamp(npc.warmth + dt * 0.55);
+  // Warmth only comes from a fire. The camp fire burns the character's OWN wood / coal
+  // (a stone hearth burns 25% less); outpost fires are free but weaker.
+  // Walking past is not enough: a fire only warms a character that sits down by it.
+  const sitting = npc.task === 'eat_drink_rest' || npc.task === 'warm_spot' || npc.recover > 0;
+  const fireSpot = sitting ? OUTPOST_FIRES.find(f => dist(npc, f) <= f.radius + 2.5) : null;
+  const atCampFire = fireSpot?.id === 'camp_hearth';
+  if (fireSpot && (!atCampFire || fuelUnits(npc.stock) > 0)) {
+    const rate = fireSpot.warmthRate * (atCampFire ? (npc.hasHearth ? 1.4 : 1) : ECONOMY.outpostFireMult);
+    const gained = Math.min(100 - npc.warmth, dt * rate);
+    npc.warmth = clamp(npc.warmth + gained);
+    if (atCampFire && gained > 0) {
+      npc.fuelUsed = (npc.fuelUsed || 0) + (gained / ECONOMY.warmthPerWood) * (npc.hasHearth ? 0.75 : 1);
+      while (npc.fuelUsed >= 1 && fuelUnits(npc.stock) > 0) {
+        if (npc.stock.wood > 0) { npc.stock.wood--; npc.fuelUsed -= 1; }
+        else { npc.stock.coal--; npc.fuelUsed -= ECONOMY.coalWood; }
+      }
+      npc.fuelUsed = Math.max(0, npc.fuelUsed);
+    }
   } else {
-    npc.warmth = clamp(npc.warmth - dt * (storm ? 0.92 : 0.28 * terrain.biome.nightDanger));
+    let chill = storm ? ECONOMY.stormChill
+      : isNight ? ECONOMY.nightChill * (0.4 + terrain.biome.nightDanger)
+      : ECONOMY.dayChill * (terrain.biome.id === 'lake_camp' ? ECONOMY.campChill : 1);
+    if (fog) chill += ECONOMY.fogChill;
+    if (terrain.biome.id === 'lake_camp') chill *= 1 - 0.4 * (npc.shelter || 0) / 100; // own shelter blocks wind
+    npc.warmth = clamp(npc.warmth - dt * chill);
   }
   if (npc.warmth < 22) {
     npc.energy = clamp(npc.energy - dt * (storm ? 0.42 : 0.18));
-    if (storm) { npc.pendingReward -= dt * 0.45; npc.pendingReason = 'Nhiễm lạnh ngoài trời khi bão'; }
+    npc.pendingReward -= dt * REWARDS.coldPerSec * (storm ? 1 : isNight ? 0.6 : 0.35);
+    npc.pendingReason = storm ? 'Nhiễm lạnh ngoài trời khi bão' : isNight ? 'Lạnh cóng ban đêm' : 'Bị lạnh vì thiếu lửa sưởi';
   }
   if (terrain.hazard) {
-    const mult = isNight || fog || storm ? 1.15 : 0.5;
+    const mult = isNight || fog || storm ? 1.6 : 1;
     npc.energy = clamp(npc.energy - dt * terrain.hazard.energyDrain * 0.45 * mult);
-    npc.pendingReward -= dt * 0.75 * mult;
-    npc.pendingReason = `Vào ${terrain.hazard.name}`;
+    npc.pendingReward -= dt * REWARDS.hazardPerSec * mult;
+    npc.pendingReason = `Lọt vào ${terrain.hazard.name}`;
   }
   if (terrain.inBeacon) {
-    npc.pendingReward -= dt * 1.8; npc.pendingReason = 'Đi vào vùng biển cảnh báo';
+    npc.pendingReward -= dt * REWARDS.beaconPerSec; npc.pendingReason = 'Đi vào vùng biển cảnh báo';
   }
 
   if (npc.energy <= 0.2) {
     state.exhaustions++;
     log(state, `${npc.name} kiệt sức tại ${terrain.biome.name}, đưa về trại hồi phục!`);
-    finishRLStep(state, npc, -26, 'Kiệt sức ngoài trời');
+    finishRLStep(state, npc, REWARDS.exhausted, 'Kiệt sức ngoài trời');
     npc.x = npc.spawnX; npc.z = npc.spawnZ;
     npc.energy = 58; npc.warmth = 78; npc.carry = null; npc.carryAmount = 0; npc.recover = 3;
     npc.phase = 'work'; npc.activity = 'Hồi phục tại trại';
@@ -1105,7 +1249,7 @@ function stepNpc(state, npc, dt) {
   if (npc.recover > 0) { npc.recover = Math.max(0, npc.recover - dt); npc.phase = 'work'; return; }
   if (!npc.action) selectNextRLAction(state, npc);
   npc.actionElapsed += dt;
-  if (npc.actionElapsed > 48 && !npc.carry) { finishRLStep(state, npc, -4, 'Hết giờ hoàn thành mục tiêu'); return; }
+  if (npc.actionElapsed > 48 && !npc.carry) { finishRLStep(state, npc, REWARDS.timeout, 'Hết giờ hoàn thành mục tiêu'); return; }
 
   if (npc.task?.startsWith('assist:')) {
     const ally = findNpc(state, Number(npc.task.split(':')[1]));
@@ -1115,7 +1259,7 @@ function stepNpc(state, npc, dt) {
     npc.moveSpeed = 0;
     npc.heading = turnToward(npc.heading, Math.atan2(ally.z - npc.z, ally.x - npc.x), 4.8 * dt);
     ally.energy = clamp(ally.energy + 30); ally.warmth = clamp(ally.warmth + 22);
-    if (state.stock.herbs > 0) state.stock.herbs--; else if (state.stock.food > 0) state.stock.food--;
+    if (npc.stock.herbs > 0) npc.stock.herbs--; else if (npc.stock.food > 0) npc.stock.food--;
     log(state, `${npc.name} hỗ trợ ${ally.name} hồi sức!`);
     finishRLStep(state, npc, 18, `Hỗ trợ ${ally.name}`);
     return;
@@ -1142,47 +1286,62 @@ function stepNpc(state, npc, dt) {
       return;
     }
     if (npc.task === 'build_or_garden') {
-      if (!state.stoneHearth && state.stock.coal >= 4) {
+      if (!npc.hasHearth && npc.stock.coal >= 4) {
         npc.work += dt; npc.activity = 'Xây bếp đá';
-        if (npc.work >= 4) { npc.work = 0; state.stock.coal -= 4; state.stoneHearth = true; log(state, `${npc.name} dựng xong Bếp đá!`); finishRLStep(state, npc, 18, 'Xây bếp đá chống bão'); }
+        if (npc.work >= 4) { npc.work = 0; npc.stock.coal -= 4; npc.hasHearth = true; log(state, `${npc.name} dựng xong Bếp đá!`); finishRLStep(state, npc, 18, 'Xây bếp đá chống bão'); }
         return;
       }
-      if (state.shelter < 100 && (state.stock.reeds >= 3 || state.stock.wood >= 4)) {
+      if (npc.shelter < 100 && (npc.stock.reeds >= 3 || npc.stock.wood >= 4)) {
         npc.work += dt; npc.activity = 'Dựng nơi trú';
         if (npc.work >= 4) {
-          npc.work = 0; if (state.stock.reeds >= 3) state.stock.reeds -= 3; else state.stock.wood -= 4;
-          state.shelter = Math.min(100, state.shelter + 25); log(state, `${npc.name} dựng ${state.shelter}% nơi trú.`);
-          finishRLStep(state, npc, 16, `Dựng nơi trú đạt ${state.shelter}%`);
+          npc.work = 0; if (npc.stock.reeds >= 3) npc.stock.reeds -= 3; else npc.stock.wood -= 4;
+          npc.shelter = Math.min(100, npc.shelter + 25); log(state, `${npc.name} dựng ${npc.shelter}% nơi trú.`);
+          finishRLStep(state, npc, 16, `Dựng nơi trú đạt ${npc.shelter}%`);
         }
         return;
       }
-      if (!state.gardenReady && state.stock.wood >= 2 && state.stock.food >= 3 && state.shelter >= 35) {
+      if (!npc.hasGarden && npc.stock.wood >= 2 && npc.stock.food >= 3 && npc.shelter >= 35) {
         npc.work += dt; npc.activity = 'Trồng vườn';
-        if (npc.work >= 3.5) { npc.work = 0; state.stock.wood -= 2; state.stock.food -= 3; state.gardenReady = true; log(state, `${npc.name} trồng xong vườn rau.`); finishRLStep(state, npc, 15, 'Trồng vườn'); }
+        if (npc.work >= 3.5) { npc.work = 0; npc.stock.wood -= 2; npc.stock.food -= 3; npc.hasGarden = true; log(state, `${npc.name} trồng xong vườn rau.`); finishRLStep(state, npc, 15, 'Trồng vườn'); }
         return;
       }
-      finishRLStep(state, npc, -2); return;
+      finishRLStep(state, npc, REWARDS.buildNothing, 'Không đủ vật liệu để xây'); return;
     }
 
-    const wasLow = npc.energy < 52 || npc.hunger < 52 || npc.thirst < 52 || npc.warmth < 50;
+    const tired = npc.energy < 52 || npc.warmth < 50;
+    const hungry = npc.hunger < 52 || npc.thirst < 52;
     if (npc.task === 'eat_drink_rest' && dist(npc, CAMP) < 8.5) {
-      if (npc.thirst < 65 && state.stock.water > 0) { state.stock.water--; npc.thirst = clamp(npc.thirst + 62); }
-      if (npc.hunger < 65 && state.stock.food > 0) { state.stock.food--; npc.hunger = clamp(npc.hunger + 64); }
-      if (npc.energy < 38 && state.stock.herbs > 0) { state.stock.herbs--; npc.energy = clamp(npc.energy + 32); }
+      if (npc.thirst < 65 && npc.stock.water > 0) { npc.stock.water--; npc.thirst = clamp(npc.thirst + ECONOMY.mealWater); }
+      if (npc.hunger < 65 && npc.stock.food > 0) { npc.stock.food--; npc.hunger = clamp(npc.hunger + ECONOMY.mealFood); }
+      if (npc.energy < 38 && npc.stock.herbs > 0) { npc.stock.herbs--; npc.energy = clamp(npc.energy + 32); }
+      // Herbal tea when chilled.
+      if (npc.warmth < 40 && npc.stock.herbs > 0) { npc.stock.herbs--; npc.warmth = clamp(npc.warmth + 25); }
     }
-    npc.energy = clamp(npc.energy + dt * (state.shelter >= 100 ? 14 : 10));
-    npc.warmth = clamp(npc.warmth + dt * 18);
-    npc.activity = storm ? 'Trú bão & sưởi ấm' : 'Nghỉ ngơi';
-    const minStay = storm ? 5.0 : wasLow ? 1.2 : 4.5;
+    // Hungry with an empty store, or cold with no fuel: sitting at camp does not fix anything.
+    const stillHungry = npc.hunger < 40 || npc.thirst < 40 || (npc.warmth < 35 && fuelUnits(npc.stock) === 0);
+    const wasLow = tired || (hungry && !stillHungry);
+    npc.energy = clamp(npc.energy + dt * (10 + 4 * (npc.shelter || 0) / 100));
+    // Staying in at night / in fog is a sensible choice: one long stay, no penalty.
+    // Also when its store already has enough of everything: nothing useful is left to fetch.
+    const stockedUp = encodeState(state, npc).split('|')[2] === 'balanced';
+    const shelterTime = !storm && (isNight || fog || stockedUp) && !wasLow;
+    npc.activity = storm ? 'Trú bão & sưởi ấm' : shelterTime ? (isNight ? 'Trú đêm tại trại' : stockedUp ? 'Nghỉ ngơi · kho đã đủ' : 'Tránh sương mù') : 'Nghỉ ngơi';
+    const minStay = storm ? 5.0 : wasLow ? 1.2 : shelterTime ? 18 : 4.5;
     const ready = npc.energy >= 80 && npc.warmth >= 75 && npc.actionElapsed >= minStay;
     if (!ready && npc.actionElapsed < 14) return;
+    if (shelterTime) {
+      if (npc.actionElapsed < minStay) return;
+      finishRLStep(state, npc, 0, isNight ? 'Trú đêm an toàn' : stockedUp ? 'Kho đã đủ, nghỉ ngơi' : 'Tránh sương mù');
+      return;
+    }
     if (!wasLow && !storm) npc.recover = 1.2;
-    finishRLStep(state, npc, wasLow || storm ? 12 : -1, storm ? 'Trú bão tại lửa ấm' : wasLow ? 'Nghỉ hồi sức' : 'Nghỉ khi sung sức');
+    if (stillHungry && !storm) { finishRLStep(state, npc, REWARDS.restNoFood, npc.warmth < 35 && fuelUnits(npc.stock) === 0 ? 'Lạnh mà kho hết củi' : 'Đói mà kho không còn đồ ăn / nước'); return; }
+    finishRLStep(state, npc, wasLow || storm ? 12 : REWARDS.restWhenHealthy, storm ? 'Trú bão tại lửa ấm' : wasLow ? 'Nghỉ hồi sức' : 'Nghỉ khi sung sức');
     return;
   }
 
-  if (!node.amount && node.kind !== 'water') { finishRLStep(state, npc, -3, `${node.name} tạm hết`); return; }
-  npc.work += dt * (state.toolBonus || 1);
+  if (!node.amount && node.kind !== 'water') { finishRLStep(state, npc, REWARDS.nodeEmpty, `${node.name} tạm hết`); return; }
+  npc.work += dt * (npc.toolBonus || 1);
   npc.activity = ACTION_LABELS[npc.action] || 'Thu thập';
   if (npc.work < 3.0) return;
   npc.work = 0;
@@ -1190,7 +1349,7 @@ function stepNpc(state, npc, dt) {
   npc.carry = node.kind; npc.carryAmount = node.yield || 1;
   npc.energy = clamp(npc.energy - 2);
   const stockKey = node.kind === 'relic' ? 'relics' : node.kind;
-  const gatherBonus = (state.stock[stockKey] ?? 0) < 16 ? 6 : 0;
+  const gatherBonus = (npc.stock[stockKey] ?? 0) < 6 ? 6 : 0;
   finishRLStep(state, npc, gatherBonus, `Thu được ${node.name.toLowerCase()}`);
   npc.lastStateKey = encodeState(state, npc);
   npc.lastAction = 'deliver'; npc.action = 'deliver'; npc.task = 'deliver';
@@ -1207,15 +1366,16 @@ export function stepGame(state, dt) {
       const survived = state.incident.type;
       triggerIncident(state, 'none');
       for (const npc of state.npcs) {
-        npc.pendingReward += npc.energy > 30 ? 12 : 4;
+        npc.pendingReward += npc.energy > 30 ? REWARDS.incidentSurvived : REWARDS.incidentSurvivedWeak;
         npc.pendingReason = `Vượt qua ${INCIDENT_DEFS[survived]?.name || 'biến cố'}`;
       }
     }
   } else {
     state.incident.cooldown -= dt;
     if (state.incident.cooldown <= 0) {
-      const next = INCIDENT_ORDER[state.nextIncidentIndex % INCIDENT_ORDER.length];
-      state.nextIncidentIndex++;
+      // Random pick, never the same incident twice in a row.
+      const options = INCIDENT_TYPES.filter(t => t !== state.lastIncident);
+      const next = options[Math.floor(Math.random() * options.length)];
       triggerIncident(state, next);
     }
   }
@@ -1229,8 +1389,8 @@ export function stepGame(state, dt) {
     const player = state.npcs[0];
     player.currentBiome = getBiomeAt(player.x, player.z).id;
     if (dist(player, { x: 0, z: 2 }) < 8.5) {
-      if (player.thirst < 45 && state.stock.water > 0) { state.stock.water--; player.thirst = clamp(player.thirst + 62); }
-      if (player.hunger < 45 && state.stock.food > 0) { state.stock.food--; player.hunger = clamp(player.hunger + 64); }
+      if (player.thirst < 45 && player.stock.water > 0) { player.stock.water--; player.thirst = clamp(player.thirst + 62); }
+      if (player.hunger < 45 && player.stock.food > 0) { player.stock.food--; player.hunger = clamp(player.hunger + 64); }
       if (player.energy < 35) player.energy = clamp(player.energy + dt * 8);
       player.warmth = clamp(player.warmth + dt * 16);
     } else {
@@ -1248,19 +1408,33 @@ export function stepGame(state, dt) {
       ? Math.min(node.maximum, node.amount + 2)
       : Math.min(node.maximum, node.amount + node.rate);
   }
-  if (state.gardenReady) state.stock.food += 5 + Math.min(3, state.stock.relics);
-  const nightFuel = state.incident.type === 'storm' && !state.stoneHearth ? 3 : 2;
-  if (state.stock.coal >= 1 && state.stoneHearth) state.stock.coal--;
-  else if (state.stock.wood >= nightFuel) state.stock.wood -= nightFuel;
-  else { state.stock.wood = 0; for (const n of state.npcs) n.energy = clamp(n.energy - 10); }
+  // Each character burns its own fuel overnight and is judged on how it starts the day.
   for (const n of state.npcs) {
-    if (n.id !== 0 || !state.controlled) {
-      if (n.energy > 30 && n.hunger > 25 && n.thirst > 25) n.pendingReward += 8;
+    // The garden needs a bucket of water to give a harvest.
+    if (n.hasGarden && n.stock.water > 0) { n.stock.water--; n.stock.food += 4 + Math.min(3, n.stock.relics); }
+    // Food beyond what can be kept fresh spoils.
+    if (n.stock.food > ECONOMY.spoilAbove) n.stock.food -= Math.ceil((n.stock.food - ECONOMY.spoilAbove) * ECONOMY.spoilRate);
+    // Wind and rain wear the shelter down; it needs repairs (wood / reeds).
+    n.shelter = Math.max(0, (n.shelter || 0) - ECONOMY.shelterDecay * (state.incident.type === 'storm' ? 2 : 1));
+    // Tools made from relics wear out.
+    if (n.stock.relics > 0 && state.day % ECONOMY.relicWearDays === 0) {
+      n.stock.relics--;
+      n.toolBonus = Number(Math.min(2.0, 1 + n.stock.relics * 0.15).toFixed(2));
     }
+    // Keeping the night fire going.
+    const nightFuel = state.incident.type === 'storm' && !n.hasHearth ? 2 : 1;
+    let cold = false;
+    if (n.stock.coal >= 1 && n.hasHearth) n.stock.coal--;
+    else if (n.stock.wood >= nightFuel) n.stock.wood -= nightFuel;
+    else { n.stock.wood = 0; n.energy = clamp(n.energy - 10); n.warmth = clamp(n.warmth - 20); cold = true; }
+    if (n.id === 0 && state.controlled) continue;
+    if (cold) { n.pendingReward += REWARDS.noFuelNight; n.pendingReason = 'Hết củi sưởi qua đêm'; }
+    if (n.energy < 30 || n.hunger < 25 || n.thirst < 25) { n.pendingReward += REWARDS.weakAtDawn; n.pendingReason = 'Kiệt quệ khi trời sáng'; }
+    else n.pendingReward += REWARDS.healthyAtDawn;
   }
   if (state.day === 8 && !state.milestone7) {
     state.milestone7 = true;
-    state.outcome = state.shelter >= 100
+    state.outcome = state.npcs.some(n => n.shelter >= 100)
       ? 'Cột mốc 7 ngày hoàn tất! Nhóm đã dựng xong nơi trú và tiếp tục thích nghi sinh tồn.'
       : 'Qua 7 ngày sinh tồn! Tiếp tục huấn luyện RL thích nghi các vùng đất mới.';
     log(state, state.outcome);

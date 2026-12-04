@@ -23,6 +23,8 @@ class BaseSession {
     this.state = null;
     this.isAdmin = false;
     this.myAgentId = null; // the agent owned by this account (online only)
+    this.feedbackCooldownMs = 0; // set by the server for normal players
+    this.feedbackReadyAt = 0;
     this.listeners = new Set();
     this.status = { online: false, players: 0, text: '' };
   }
@@ -199,6 +201,7 @@ class RemoteSession extends BaseSession {
         this.isAdmin = Boolean(msg.you?.isAdmin);
         this.account = { id: msg.you?.accountId, name: msg.you?.name };
         this.myAgentId = msg.you?.agentId ?? null;
+        this.feedbackCooldownMs = Number(msg.you?.feedbackCooldownMs) || 0;
         this.state = msg.state;
         this.frames = [];
         this.pushFrame(msg.motion);

@@ -1,5 +1,5 @@
 import * as T from 'ben-three';
-import { BIOMES, NODES, DAY_SECONDS, daylightAt } from '../shared/sim.mjs';
+import { BIOMES, NODES, DAY_SECONDS, daylightAt, HAZARDS, ROCKSLIDE_BLOCK, hazardRadius } from '../shared/sim.mjs';
 import { ease } from './motion.mjs';
 
 const LIGHT_POOL_SIZE = 2;
@@ -578,6 +578,45 @@ export async function createWorld(canvas, options = {}) {
     return g;
   }
 
+  // Danger zones: a tinted disc + ring + floating label, sized to the live hazard radius
+  // (zones grow during matching incidents and at night).
+  function makeLabel(text, color) {
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 96;
+    const g = c.getContext('2d');
+    g.fillStyle = 'rgba(20,14,10,0.78)';
+    g.beginPath(); g.roundRect(4, 8, 504, 80, 26); g.fill();
+    g.strokeStyle = color; g.lineWidth = 5; g.stroke();
+    g.fillStyle = '#fff4dc';
+    g.font = '600 40px "Segoe UI", sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 256, 50);
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    const sprite = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false }));
+    sprite.scale.set(9, 1.7, 1);
+    return sprite;
+  }
+  const unitDisc = new T.CircleGeometry(1, 40);
+  const unitRing = new T.RingGeometry(0.93, 1, 48);
+  function makeZone(x, z, color, label) {
+    const g = new T.Group();
+    g.position.set(x, 0, z);
+    const disc = new T.Mesh(unitDisc, new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.16, depthWrite: false, side: T.DoubleSide }));
+    disc.rotation.x = -Math.PI / 2; disc.position.y = 0.11;
+    const ring = new T.Mesh(unitRing, new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false, side: T.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.13;
+    const tag = makeLabel(label, `#${color.toString(16).padStart(6, '0')}`);
+    tag.position.y = 5.2;
+    g.add(disc, ring, tag);
+    scene.add(g);
+    return { group: g, disc, ring, tag };
+  }
+  const hazardColors = { bramble_hazard: 0xc23b2f, rockslide_hazard: 0xd07a2a, mud_hazard: 0x9a6a3a, ruins_mist_hazard: 0x7fa6d6 };
+  const hazardZones = HAZARDS.map(h => ({ h, ...makeZone(h.x, h.z, hazardColors[h.id] || 0xd84e3f, `⚠ ${h.name}`) }));
+  const rockslideZone = makeZone(ROCKSLIDE_BLOCK.x, ROCKSLIDE_BLOCK.z, 0xff3b2a, '⛔ Đá lở chặn đường');
+  rockslideZone.group.visible = false;
+
   // Drifting leaves & solar orb
   const leafGeo = new T.SphereGeometry(1, 5, 2);
   const leafMatA = new T.MeshStandardMaterial({ color: 0xac9a43 });
@@ -627,6 +666,12 @@ export async function createWorld(canvas, options = {}) {
     if (!target || target.mode === 'free') {
       cameraTarget = { mode: 'free' };
       biomeFlyGoal = null;
+      return;
+    }
+    if (target.mode === 'point') {
+      cameraTarget = { mode: 'free' };
+      biomeFlyGoal = { x: Number(target.x) || 0, z: Number(target.z) || 0 };
+      dist = 30;
       return;
     }
     if (target.mode === 'biome') {
@@ -683,6 +728,23 @@ export async function createWorld(canvas, options = {}) {
     const isFog = inc === 'fog';
 
     rockslideGroup.visible = inc === 'rockslide';
+    const pulse = 0.65 + 0.35 * Math.sin(elapsed * 3.2);
+    for (const z of hazardZones) {
+      const r = hazardRadius(state, z.h);
+      const grown = r > z.h.radius * 1.05;
+      z.disc.scale.setScalar(r);
+      z.ring.scale.setScalar(r);
+      z.disc.material.opacity = grown ? 0.26 : 0.14;
+      z.ring.material.opacity = grown ? pulse : 0.7;
+    }
+    rockslideZone.group.visible = inc === 'rockslide';
+    if (rockslideZone.group.visible) {
+      const r = ROCKSLIDE_BLOCK.radius + 1;
+      rockslideZone.disc.scale.setScalar(r);
+      rockslideZone.ring.scale.setScalar(r * (1 + 0.06 * Math.sin(elapsed * 4)));
+      rockslideZone.disc.material.opacity = 0.3;
+      rockslideZone.ring.material.opacity = pulse;
+    }
 
     for (let i = 0; i < state.nodes.length; i++) {
       const node = state.nodes[i];
