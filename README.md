@@ -1,4 +1,4 @@
-# Bờ Hồ Trăng Sương · Sinh Tồn Đa Địa Hình & Reinforcement Learning
+# Mindstead · Sinh Tồn Đa Địa Hình & Reinforcement Learning
 
 Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân vật (**An Kha**, **Phúc**, **Lành**, **Mộc**) tự sinh tồn, khai thác tài nguyên, xây dựng trại và **tự học thích nghi qua biến cố bằng mô hình Q-Learning (Reinforcement Learning) riêng cho từng NPC**.
 
@@ -43,7 +43,7 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân
 ## Cách chạy trò chơi
 
 ### Cách 1: Chạy trực tiếp trên Windows (`.exe`)
-Mở trực tiếp file [`BenSuongSurvival.exe`](BenSuongSurvival.exe). Trình khởi chạy sẽ tự mở máy chủ cục bộ nội bộ và hiển thị trò chơi ở cửa sổ ứng dụng (dùng Microsoft Edge / Chrome hoặc trình duyệt mặc định), tự động tắt máy chủ khi bạn đóng cửa sổ.
+Mở trực tiếp file [`Mindstead.exe`](Mindstead.exe). Trình khởi chạy sẽ tự mở máy chủ cục bộ nội bộ và hiển thị trò chơi ở cửa sổ ứng dụng (dùng Microsoft Edge / Chrome hoặc trình duyệt mặc định), tự động tắt máy chủ khi bạn đóng cửa sổ.
 
 ### Cách 2: Chạy qua trình duyệt (Dev / Web)
 Vì game sử dụng ES Modules và tải mô hình `.glb`, hãy chạy qua một máy chủ tĩnh cục bộ tại thư mục gốc dự án:
@@ -69,7 +69,7 @@ node lake-model/build.mjs
 # 2. Đóng gói bản HTML đơn file play.html
 node build.mjs
 
-# 3. Đóng gói BenSuongSurvival.exe từ play.html và scripts/launcher.cs
+# 3. Đóng gói Mindstead.exe từ play.html và scripts/launcher.cs
 node build-exe.mjs
 ```
 
@@ -78,13 +78,13 @@ node build-exe.mjs
 ## Cấu trúc thư mục chính
 
 ```text
-ben-suong-survival/
+mindstead/
 ├── index.html                  # Giao diện chính toàn màn hình (WebGL2 + HUD + Drawer RL)
 ├── game.mjs                    # Vòng lặp game, điều khiển camera WASD, sự kiện UI & lưu localStorage
 ├── world.mjs                   # Dựng cảnh Three.js từ GLB, batch InstancedMesh, raycast chọn NPC
 ├── motion.mjs                  # Hàm nội suy mượt (ease)
 ├── play.html                   # Bản HTML tự chứa (inline toàn bộ JS + GLB nén gzip)
-├── BenSuongSurvival.exe        # File chạy Windows đóng gói từ play.html
+├── Mindstead.exe               # File chạy Windows đóng gói từ play.html
 ├── build.mjs                   # Script đóng gói index.html + modules + GLB -> play.html
 ├── build-exe.mjs               # Script biên dịch BenSuongSurvival.exe bằng csc.exe
 ├── scripts/

@@ -55,7 +55,7 @@ internal static class Program
         {
             if (stream == null)
             {
-                MessageBox.Show("Không tìm thấy dữ liệu trò chơi được nhúng.", "Bờ Hồ Trăng Sương", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Không tìm thấy dữ liệu trò chơi được nhúng.", "Mindstead", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             using (var ms = new MemoryStream())
@@ -76,7 +76,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            MessageBox.Show("Không khởi động được máy chủ nội bộ:\n" + ex.Message, "Bờ Hồ Trăng Sương", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("Không khởi động được máy chủ nội bộ:\n" + ex.Message, "Mindstead", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
@@ -127,7 +127,7 @@ internal static class Program
             {
                 string profileDir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "BenSuongSurvival",
+                    "Mindstead",
                     "AppProfile"
                 );
                 Directory.CreateDirectory(profileDir);
@@ -148,7 +148,7 @@ internal static class Program
                 Process.Start(new ProcessStartInfo { FileName = prefix, UseShellExecute = true });
                 MessageBox.Show(
                     "Trò chơi đang chạy trong trình duyệt tại:\n" + prefix + "\n\nNhấn OK sau khi đóng trò chơi để tắt máy chủ nền.",
-                    "Bờ Hồ Trăng Sương",
+                    "Mindstead",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information
                 );

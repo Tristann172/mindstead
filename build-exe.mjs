@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 const root = resolve('.');
 const playHtml = resolve(root, 'play.html');
 const sourceCs = resolve(root, 'scripts/launcher.cs');
-const outExe = resolve(root, 'BenSuongSurvival.exe');
+const outExe = resolve(root, 'Mindstead.exe');
 
 if (!existsSync(playHtml)) {
   throw new Error('play.html not found — run `node build.mjs` first.');
