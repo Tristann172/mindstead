@@ -1,55 +1,69 @@
-import {
-  BIOMES,
-  ACTION_LABELS,
-  createGame,
-  hydrateGame,
-  stepGame,
-  setPriority,
-  setSpeed,
-  triggerIncident,
-  toggleBeacon,
-  giveFeedback,
-  resetRL,
-  gameClock,
-  describeState,
-  rollingAverageReward,
-} from './lake-model/sim.mjs';
+import { BIOMES, ACTION_LABELS, gameClock, describeState, rollingAverageReward } from '../shared/sim.mjs';
+import { SPEED_STEPS } from '../shared/commands.mjs';
 import { createWorld } from './world.mjs';
+import { createSession, isOfflineMode } from './session.mjs';
+import { ensureLoggedIn, logout } from './auth.mjs';
 
 const $ = selector => document.querySelector(selector);
 const keys = new Set();
 const touches = new Set();
-const saveKey = 'ben-suong-survival-v6';
 const DEFAULT_HINT = 'WASD di chuyển camera tự do · Bấm vào nhân vật để khóa góc nhìn · Kéo chuột xoay · Lăn chuột zoom';
 
-function loadGame() {
-  try {
-    const data = JSON.parse(localStorage.getItem(saveKey));
-    if (data?.version === 6 && data.state) {
-      const hydrated = hydrateGame(data.state, false);
-      if (hydrated) {
-        hydrated.controlled = false;
-        return hydrated;
-      }
-    }
-  } catch {
-    /* A fresh game still works when browser storage is unavailable. */
+const loadingEl = $('#loading');
+const netPillEl = $('#net-pill');
+const online = !isOfflineMode();
+
+let state = null;
+let selectedNpcId = null;
+let lockedNpcId = null;
+
+// Start loading the 3D scene right away (it loads behind the login screen).
+let worldReady = false;
+const worldPromise = createWorld($('#scene'), {
+  onSelectNpc: id => {
+    if (state && findNpc(id)) lockCameraOnNpc(id);
+  },
+}).then(w => {
+  worldReady = true;
+  return w;
+});
+
+// Online: you must be logged in before joining the shared world.
+if (online) {
+  await ensureLoggedIn({ onShow: () => { loadingEl.hidden = true; } });
+  if (!worldReady) {
+    loadingEl.hidden = false;
+    loadingEl.textContent = 'Đang vào thế giới…';
   }
-  return createGame(false);
 }
 
-let state = loadGame();
-let selectedNpcIdx = 0;
-let lockedNpcIdx = null;
+const session = createSession();
+session.onStatus(status => {
+  if (status.needLogin) {
+    location.reload(); // shows the login screen again
+    return;
+  }
+  const text = status.online
+    ? `● Online · ${status.players} người${session.isAdmin ? ' · Admin' : ''}`
+    : session.mode === 'local'
+      ? 'Chơi đơn'
+      : status.text || 'Mất kết nối';
+  netPillEl.textContent = text;
+  netPillEl.classList.toggle('offline', session.mode === 'remote' && !status.online);
+  if (session.mode === 'remote' && loadingEl && !loadingEl.hidden && status.text) loadingEl.textContent = status.text;
+});
+
+await session.ready;
+state = session.state;
+selectedNpcId = session.myAgentId ?? state.npcs[0].id;
+
 let last = 0;
 let uiTime = 0;
-let saveTime = 0;
 let messageTime = 0;
 let fpsFrames = 0;
 let fpsElapsed = 0;
 let currentFps = 0;
 let avgFrameMs = 0;
-const speedSteps = [1, 4, 10, 20];
 const biomeNameById = Object.fromEntries(BIOMES.map(b => [b.id, b.shortName]));
 
 const uiCache = {
@@ -67,6 +81,9 @@ const uiCache = {
   inspState: '',
   inspQKey: '',
   inspLessonsKey: '',
+  speed: '',
+  feedbackKey: '',
+  listKey: '',
 };
 
 const dayLabelEl = $('#day-label');
@@ -89,56 +106,98 @@ const inspStatsEl = $('#insp-stats');
 const inspStateEl = $('#insp-state');
 const inspQEl = $('#insp-q');
 const inspLessonsEl = $('#insp-lessons');
+const feedbackGoodEl = $('#feedback-good');
+const feedbackBadEl = $('#feedback-bad');
+const speedEl = $('#speed');
+const priorityEl = $('#priority');
 
-const world = await createWorld($('#scene'), {
-  onSelectNpc: idx => {
-    if (idx >= 0 && idx < state.npcs.length) {
-      lockCameraOnNpc(idx);
-    }
-  },
+const world = await worldPromise;
+loadingEl.hidden = true;
+world.setOwnNpc(session.myAgentId);
+
+// Environment controls are admin-only in the shared world.
+for (const el of document.querySelectorAll('[data-admin]')) el.hidden = !session.isAdmin;
+if (!session.isAdmin) {
+  speedEl.disabled = true;
+  speedEl.title = 'Tốc độ thế giới chung do quản trị viên điều khiển';
+}
+$('#env-note').hidden = session.isAdmin;
+const logoutEl = $('#logout');
+logoutEl.hidden = session.mode !== 'remote';
+logoutEl.addEventListener('click', () => {
+  if (confirm('Đăng xuất? Nhân vật của bạn vẫn tiếp tục sống và học trong thế giới.')) logout();
 });
 
-const loadingEl = $('#loading');
-if (loadingEl) loadingEl.hidden = true;
+function findNpc(id) {
+  return state?.npcs.find(n => n.id === id) || null;
+}
 
-// Compact NPC chips in bottom dock (click to lock/unlock camera on that NPC)
-const chipRefs = state.npcs.map((npc, idx) => {
-  const chip = document.createElement('button');
-  chip.type = 'button';
-  chip.className = 'chip';
-  chip.setAttribute('aria-pressed', 'false');
-  const label = document.createElement('strong');
-  label.textContent = npc.name;
-  const biomeTag = document.createElement('span');
-  biomeTag.className = 'biome-tag';
-  chip.append(label, biomeTag);
-  chip.addEventListener('click', () => {
-    if (lockedNpcIdx === idx) unlockCamera();
-    else lockCameraOnNpc(idx);
-  });
-  return { chip, biomeTag, lastBiome: '', lastPressed: '' };
-});
-$('#people').replaceChildren(...chipRefs.map(c => c.chip));
+const isMine = npc => npc && session.myAgentId != null && npc.id === session.myAgentId;
 
-// Detailed NPC cards inside collapsible RL drawer
-const detailRefs = state.npcs.map((npc, idx) => {
-  const card = document.createElement('button');
-  card.type = 'button';
-  card.className = 'npc-detail';
-  card.setAttribute('aria-pressed', String(idx === selectedNpcIdx));
-  const head = document.createElement('div');
-  head.className = 'npc-head';
-  const name = document.createElement('strong');
-  name.textContent = npc.name;
-  const biomeTag = document.createElement('span');
-  head.append(name, biomeTag);
-  const needs = document.createElement('p');
-  const task = document.createElement('p');
-  card.append(head, needs, task);
-  card.addEventListener('click', () => lockCameraOnNpc(idx));
-  return { card, biomeTag, needs, task, lastBiome: '', lastNeeds: '', lastTask: '', lastPressed: '' };
-});
-$('#people-details').replaceChildren(...detailRefs.map(c => c.card));
+function npcRole(npc) {
+  if (isMine(npc)) return 'nhân vật của bạn';
+  if (npc.ownerId != null) return npc.online ? 'người chơi · online' : 'người chơi · offline';
+  return 'dân làng';
+}
+
+/** NPCs listed in the dock and the drawer: your own agent first, then the 4 villagers. */
+function listedNpcs() {
+  const mine = findNpc(session.myAgentId);
+  const villagers = state.npcs.filter(n => n.ownerId == null);
+  return mine ? [mine, ...villagers] : villagers;
+}
+
+// ---------- NPC chips (dock) and cards (drawer), rebuilt when the list changes ----------
+
+let chipRefs = new Map();
+let detailRefs = new Map();
+
+function rebuildLists() {
+  const npcs = listedNpcs();
+  const key = npcs.map(n => n.id).join(',');
+  if (uiCache.listKey === key) return;
+  uiCache.listKey = key;
+
+  chipRefs = new Map(
+    npcs.map(npc => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = isMine(npc) ? 'chip mine' : 'chip';
+      chip.setAttribute('aria-pressed', 'false');
+      const label = document.createElement('strong');
+      label.textContent = npc.name;
+      const biomeTag = document.createElement('span');
+      biomeTag.className = 'biome-tag';
+      chip.append(label, biomeTag);
+      chip.addEventListener('click', () => {
+        if (lockedNpcId === npc.id) unlockCamera();
+        else lockCameraOnNpc(npc.id);
+      });
+      return [npc.id, { chip, biomeTag, lastBiome: '', lastPressed: '' }];
+    })
+  );
+  $('#people').replaceChildren(...[...chipRefs.values()].map(c => c.chip));
+
+  detailRefs = new Map(
+    npcs.map(npc => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'npc-detail';
+      const head = document.createElement('div');
+      head.className = 'npc-head';
+      const name = document.createElement('strong');
+      name.textContent = isMine(npc) ? `★ ${npc.name}` : npc.name;
+      const biomeTag = document.createElement('span');
+      head.append(name, biomeTag);
+      const needs = document.createElement('p');
+      const task = document.createElement('p');
+      card.append(head, needs, task);
+      card.addEventListener('click', () => lockCameraOnNpc(npc.id));
+      return [npc.id, { card, biomeTag, needs, task, lastBiome: '', lastNeeds: '', lastTask: '', lastPressed: '' }];
+    })
+  );
+  $('#people-details').replaceChildren(...[...detailRefs.values()].map(c => c.card));
+}
 
 function clearBiomePressed() {
   for (const btn of document.querySelectorAll('[data-cam]')) {
@@ -147,27 +206,27 @@ function clearBiomePressed() {
 }
 
 function updateCamHeader(label) {
-  const isLocked = lockedNpcIdx !== null;
+  const isLocked = lockedNpcId !== null;
   camPillEl.classList.toggle('locked', isLocked);
   unlockCamBtn.hidden = !isLocked;
-  viewLabelEl.textContent = isLocked ? `Khóa: ${state.npcs[lockedNpcIdx]?.name || 'NPC'}` : label || 'Camera tự do';
+  viewLabelEl.textContent = isLocked ? `Khóa: ${findNpc(lockedNpcId)?.name || 'NPC'}` : label || 'Camera tự do';
 }
 
-function lockCameraOnNpc(idx) {
-  const npc = state.npcs[idx];
+function lockCameraOnNpc(id, { quiet = false } = {}) {
+  const npc = findNpc(id);
   if (!npc) return;
-  selectedNpcIdx = idx;
-  lockedNpcIdx = idx;
+  selectedNpcId = id;
+  lockedNpcId = id;
   clearBiomePressed();
-  world.setCameraTarget({ mode: 'npc', id: idx });
+  world.setCameraTarget({ mode: 'npc', id });
   updateCamHeader();
-  setMessage(`Đang khóa camera theo ${npc.name} · Nhấn WASD hoặc × để tự do`);
+  if (!quiet) setMessage(`Đang theo dõi ${npc.name} (${npcRole(npc)}) · Nhấn WASD hoặc × để tự do`);
   renderUi();
 }
 
 function unlockCamera(syncWorld = true) {
-  if (lockedNpcIdx === null && !syncWorld) return;
-  lockedNpcIdx = null;
+  if (lockedNpcId === null && !syncWorld) return;
+  lockedNpcId = null;
   clearBiomePressed();
   if (syncWorld) world.setCameraTarget({ mode: 'free' });
   updateCamHeader('Camera tự do');
@@ -175,7 +234,7 @@ function unlockCamera(syncWorld = true) {
 }
 
 function focusBiome(biomeId) {
-  lockedNpcIdx = null;
+  lockedNpcId = null;
   world.setCameraTarget({ mode: 'biome', id: biomeId });
   for (const btn of document.querySelectorAll('[data-cam]')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.cam === `biome:${biomeId}`));
@@ -188,7 +247,9 @@ function setTextIfChanged(el, key, value) {
   if (uiCache[key] !== value) {
     uiCache[key] = value;
     el.textContent = value;
+    return true;
   }
+  return false;
 }
 
 function setMessage(text) {
@@ -204,14 +265,26 @@ function setDrawerOpen(open) {
 }
 
 function renderInspector() {
-  const npc = state.npcs[selectedNpcIdx] || state.npcs[0];
+  const npc = findNpc(selectedNpcId) || findNpc(session.myAgentId) || state.npcs[0];
   const rl = npc.rl;
   const avg = rollingAverageReward(rl);
-  const titleText = `Tâm trí RL · ${npc.name} (${biomeNameById[npc.currentBiome] || 'Trại'})`;
+  const titleText = `Tâm trí RL · ${npc.name} — ${npcRole(npc)} (${biomeNameById[npc.currentBiome] || 'Trại'})`;
   const statsText = `ε=${rl.epsilon.toFixed(2)} · Cập nhật: ${rl.updates} · TB: ${avg.toFixed(1)} · Tổng: ${Math.round(rl.totalReward)}`;
   setTextIfChanged(inspTitleEl, 'inspTitle', titleText);
   setTextIfChanged(inspStatsEl, 'inspStats', statsText);
   setTextIfChanged(inspStateEl, 'inspState', describeState(npc.lastStateKey));
+
+  // Reward / punish only works on your own agent (admins and offline play: any NPC).
+  const allowed = session.canFeedback(npc);
+  const feedbackKey = `${npc.id}:${allowed}`;
+  if (uiCache.feedbackKey !== feedbackKey) {
+    uiCache.feedbackKey = feedbackKey;
+    const tip = allowed ? '' : 'Bạn chỉ được thưởng/phạt nhân vật của chính mình';
+    for (const btn of [feedbackGoodEl, feedbackBadEl]) {
+      btn.disabled = !allowed;
+      btn.title = tip;
+    }
+  }
 
   const qKey = npc.topChoices?.length
     ? `${npc.id}:${npc.topChoices.map(c => `${c.action}=${c.q.toFixed(1)}`).join(',')}`
@@ -251,7 +324,7 @@ function renderInspector() {
     }
   }
 
-  const lessonsKey = rl.lessons?.length ? rl.lessons.join('\n') : 'empty';
+  const lessonsKey = `${npc.id}:${rl.lessons?.length ? rl.lessons.join('\n') : 'empty'}`;
   if (uiCache.inspLessonsKey !== lessonsKey) {
     uiCache.inspLessonsKey = lessonsKey;
     if (rl.lessons?.length) {
@@ -264,7 +337,7 @@ function renderInspector() {
       );
     } else {
       const li = document.createElement('li');
-      li.textContent = 'Chưa có bài học nổi bật — thử tua nhanh 10× hoặc kích hoạt biến cố.';
+      li.textContent = 'Chưa có bài học nổi bật — hãy khen khi nó làm tốt, nhắc khi nó làm dở.';
       inspLessonsEl.replaceChildren(li);
     }
   }
@@ -278,6 +351,14 @@ function renderUi() {
   setTextIfChanged(gardenEl, 'garden', state.gardenReady ? 'Có' : 'Chưa');
   setTextIfChanged(hearthEl, 'hearth', state.stoneHearth ? 'Có' : 'Chưa');
 
+  // Speed and priority are shared values: mirror what the server says.
+  if (setTextIfChanged(speedEl, 'speed', `${state.speed}×`)) {
+    speedEl.setAttribute('aria-pressed', String(state.speed > 1));
+  }
+  if (document.activeElement !== priorityEl && priorityEl.value !== state.priority) {
+    priorityEl.value = state.priority;
+  }
+
   const incName = state.incident?.name || 'Trời yên';
   const incActive = Boolean(state.incident?.type && state.incident.type !== 'none');
   setTextIfChanged(incPillEl, 'incText', incName);
@@ -286,24 +367,25 @@ function renderUi() {
     incPillEl.classList.toggle('active', incActive);
   }
 
-  for (let idx = 0; idx < state.npcs.length; idx++) {
-    const npc = state.npcs[idx];
+  rebuildLists();
+  for (const npc of listedNpcs()) {
     const biomeStr = biomeNameById[npc.currentBiome] || 'Trại';
-    const chipRef = chipRefs[idx];
-    const isLocked = lockedNpcIdx === idx;
-    const lockStr = String(isLocked);
-    if (chipRef.lastPressed !== lockStr) {
-      chipRef.lastPressed = lockStr;
-      chipRef.chip.setAttribute('aria-pressed', lockStr);
-    }
-    if (chipRef.lastBiome !== biomeStr) {
-      chipRef.lastBiome = biomeStr;
-      chipRef.biomeTag.textContent = biomeStr;
+    const chipRef = chipRefs.get(npc.id);
+    if (chipRef) {
+      const lockStr = String(lockedNpcId === npc.id);
+      if (chipRef.lastPressed !== lockStr) {
+        chipRef.lastPressed = lockStr;
+        chipRef.chip.setAttribute('aria-pressed', lockStr);
+      }
+      if (chipRef.lastBiome !== biomeStr) {
+        chipRef.lastBiome = biomeStr;
+        chipRef.biomeTag.textContent = biomeStr;
+      }
     }
 
-    if (!drawerEl.hidden) {
-      const ref = detailRefs[idx];
-      const selStr = String(idx === selectedNpcIdx);
+    const ref = detailRefs.get(npc.id);
+    if (!drawerEl.hidden && ref) {
+      const selStr = String(npc.id === selectedNpcId);
       if (ref.lastPressed !== selStr) {
         ref.lastPressed = selStr;
         ref.card.setAttribute('aria-pressed', selStr);
@@ -331,7 +413,9 @@ function renderUi() {
     ? state.outcome
     : state.milestone7
       ? state.outcome
-      : 'Sống qua 7 ngày, xây nơi trú và huấn luyện NPC thích nghi biến cố.';
+      : session.mode === 'remote'
+        ? 'Huấn luyện nhân vật của bạn sống sót và đóng góp cho trại qua các biến cố.'
+        : 'Sống qua 7 ngày, xây nơi trú và huấn luyện NPC thích nghi biến cố.';
   setTextIfChanged(goalEl, 'goal', goalText);
 
   const logKey = state.log.join('\n');
@@ -349,20 +433,13 @@ function renderUi() {
   renderInspector();
 }
 
-function scheduleSave() {
-  const persist = () => {
-    try {
-      const slimState = {
-        ...state,
-        npcs: state.npcs.map(({ path, topChoices, ...rest }) => rest),
-      };
-      localStorage.setItem(saveKey, JSON.stringify({ version: 6, state: slimState }));
-    } catch {
-      /* Storage can be disabled in private browsing. */
-    }
-  };
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(persist, { timeout: 1000 });
-  else setTimeout(persist, 0);
+/** Sends a command to the world (server or offline) and shows the answer. */
+async function runCommand(cmd) {
+  const result = await session.send(cmd);
+  state = session.state;
+  if (result.message) setMessage(result.message);
+  renderUi();
+  return result;
 }
 
 function loop(now) {
@@ -389,27 +466,21 @@ function loop(now) {
       Number(keys.has('KeyD') || keys.has('ArrowRight') || touches.has('right')) -
       Number(keys.has('KeyA') || keys.has('ArrowLeft') || touches.has('left'));
     if (fwd || right) {
-      if (lockedNpcIdx !== null) unlockCamera(false);
+      if (lockedNpcId !== null) unlockCamera(false);
       else clearBiomePressed();
       if (viewLabelEl.textContent !== 'Camera tự do') updateCamHeader('Camera tự do');
       world.panCamera(fwd, right, dt || 0.016);
     }
-
-    if (!state.finished) {
-      for (let i = 0; i < state.speed; i++) stepGame(state, dt);
-    }
   }
 
+  session.tick(dt);
+  state = session.state;
+
   world.render(state, dt);
-  uiTime += dt;
+  uiTime += rawDt; // real time, so the HUD stays fresh even on slow devices
   if (uiTime > 0.25) {
     renderUi();
     uiTime = 0;
-  }
-  saveTime += dt;
-  if (saveTime > 8) {
-    scheduleSave();
-    saveTime = 0;
   }
   if (messageTime && now > messageTime) {
     messageTime = 0;
@@ -419,12 +490,12 @@ function loop(now) {
 }
 
 addEventListener('keydown', event => {
-  if (event.target instanceof HTMLSelectElement) return;
+  if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) {
     event.preventDefault();
   }
   if (event.code === 'Escape' && !event.repeat) {
-    if (lockedNpcIdx !== null) unlockCamera();
+    if (lockedNpcId !== null) unlockCamera();
     else if (!drawerEl.hidden) setDrawerOpen(false);
   }
   keys.add(event.code);
@@ -458,64 +529,53 @@ $('#drawer-close').addEventListener('click', () => setDrawerOpen(false));
 $('#map-in').addEventListener('click', () => world.changeZoom(0.8));
 $('#map-out').addEventListener('click', () => world.changeZoom(1.25));
 
-$('#speed').addEventListener('click', () => {
-  const next = speedSteps[(speedSteps.indexOf(state.speed) + 1) % speedSteps.length];
-  setSpeed(state, next);
-  $('#speed').textContent = `${state.speed}×`;
-  $('#speed').setAttribute('aria-pressed', String(state.speed > 1));
+speedEl.addEventListener('click', () => {
+  const next = SPEED_STEPS[(SPEED_STEPS.indexOf(state.speed) + 1) % SPEED_STEPS.length];
+  runCommand({ type: 'speed', value: next });
 });
 
-$('#priority').addEventListener('change', event => setPriority(state, event.target.value));
-$('#priority').value = state.priority;
+priorityEl.addEventListener('change', event => {
+  runCommand({ type: 'priority', value: event.target.value });
+});
+priorityEl.value = state.priority;
 
 $('#trigger-incident').addEventListener('click', () => {
-  const inc = $('#incident-select').value;
-  triggerIncident(state, inc);
-  setMessage(`Đã kích hoạt: ${state.incident.name}`);
-  renderUi();
+  runCommand({ type: 'incident', value: $('#incident-select').value });
 });
 
 $('#beacon-btn').addEventListener('click', () => {
-  const targetPos = lockedNpcIdx !== null && state.npcs[lockedNpcIdx] ? state.npcs[lockedNpcIdx] : world.getFocus();
-  const added = toggleBeacon(state, targetPos.x, targetPos.z);
-  setMessage(added ? 'Đã cắm biển cảnh báo tại tâm camera (RL sẽ tránh vùng này).' : 'Đã gỡ biển cảnh báo.');
-  renderUi();
+  const locked = findNpc(lockedNpcId);
+  const targetPos = locked || world.getFocus();
+  runCommand({ type: 'beacon', x: targetPos.x, z: targetPos.z });
 });
 
-$('#feedback-good').addEventListener('click', () => {
-  const ok = giveFeedback(state, selectedNpcIdx, 15);
-  setMessage(ok ? `Đã khen ${state.npcs[selectedNpcIdx].name} (+15)` : 'NPC chưa có hành động RL gần nhất để khen.');
-  renderUi();
+feedbackGoodEl.addEventListener('click', () => {
+  runCommand({ type: 'feedback', npc: selectedNpcId, sign: 1 });
 });
 
-$('#feedback-bad').addEventListener('click', () => {
-  const ok = giveFeedback(state, selectedNpcIdx, -15);
-  setMessage(ok ? `Đã nhắc nhở ${state.npcs[selectedNpcIdx].name} (-15)` : 'NPC chưa có hành động RL gần nhất để nhắc.');
-  renderUi();
+feedbackBadEl.addEventListener('click', () => {
+  runCommand({ type: 'feedback', npc: selectedNpcId, sign: -1 });
 });
 
-$('#restart').addEventListener('click', () => {
-  state = createGame(false);
-  try {
-    localStorage.removeItem(saveKey);
-  } catch {}
-  $('#priority').value = 'balanced';
-  $('#speed').textContent = '1×';
-  $('#speed').setAttribute('aria-pressed', 'false');
-  unlockCamera();
-  focusBiome('lake_camp');
-  setMessage('Ván mới bắt đầu.');
-  renderUi();
+$('#restart').addEventListener('click', async () => {
+  if (session.mode === 'remote' && !confirm('Bắt đầu ván mới cho TẤT CẢ người chơi? (Agent của người chơi vẫn giữ trí nhớ)')) return;
+  const result = await runCommand({ type: 'restart' });
+  if (!result.ok) return;
+  if (session.myAgentId != null) lockCameraOnNpc(session.myAgentId, { quiet: true });
+  else {
+    unlockCamera();
+    focusBiome('lake_camp');
+  }
 });
 
 $('#reset-rl').addEventListener('click', () => {
-  resetRL(state);
-  setMessage('Đã đặt lại trí nhớ RL của cả 4 NPC.');
-  renderUi();
+  if (session.mode === 'remote' && !confirm('Xóa trí nhớ RL của MỌI nhân vật, kể cả của người chơi?')) return;
+  runCommand({ type: 'resetRL' });
 });
 
 window.__GAME__ = {
   getState: () => state,
+  session,
   world,
   ACTION_LABELS,
   getPerf: () => ({ fps: currentFps, avgFrameMs: Number(avgFrameMs.toFixed(2)), ...world.getStats() }),
@@ -526,4 +586,9 @@ window.__GAME__ = {
 
 updateCamHeader('Camera tự do');
 renderUi();
+// Online: start by watching your own character.
+if (session.myAgentId != null) {
+  lockCameraOnNpc(session.myAgentId, { quiet: true });
+  setMessage(`Chào ${session.account?.name || 'bạn'}! Đây là nhân vật của bạn (vòng xanh). Mở "RL & Cài đặt" để khen / nhắc nó.`);
+}
 requestAnimationFrame(loop);

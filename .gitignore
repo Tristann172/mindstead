@@ -4,3 +4,12 @@ Thumbs.db
 *.log
 *.tmp
 *.zip
+
+# Build outputs (npm run build / build:exe) — publish them via GitHub Releases instead
+dist/
+
+# Shared world save written by the server
+data/
+
+# Local secrets
+.env

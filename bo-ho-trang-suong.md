@@ -4,7 +4,7 @@
 
 [Xem bộ 8 góc 360°](./bo-ho-trang-suong-360.html)
 
-[Xoay mô hình 3D](./lake-model/xem-mo-hinh.html) · [Tải mô hình GLB](./lake-model/bo-ho-trang-suong.glb)
+[Xoay mô hình 3D](./dist/xem-mo-hinh.html) · [Tải mô hình GLB](./client/model/bo-ho-trang-suong.glb)
 
 ## Bố cục chơi
 

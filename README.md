@@ -27,6 +27,33 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân
 
 ---
 
+## Chơi chung một thế giới (front-end + back-end)
+
+- **Back-end** (`server/`, Node.js): giữ **một thế giới duy nhất**, chạy mô phỏng 20 lần/giây, gửi vị trí NPC 10 lần/giây và dữ liệu HUD/RL 2 lần/giây qua WebSocket, tự lưu vào `data/world.json` mỗi 15 giây.
+- **Front-end** (`client/`): chỉ hiển thị 3D và gửi **lệnh** lên server; không tự chạy mô phỏng.
+- **Dùng chung** (`shared/`): luật game `sim.mjs` và xử lý lệnh `commands.mjs`, cả server lẫn bản offline đều dùng.
+
+### Tài khoản & nhân vật
+
+- Lần đầu vào, người chơi **tạo tài khoản** (tên 3–20 ký tự, mật khẩu ≥ 6 ký tự). Mỗi tài khoản được sinh ra **một nhân vật (agent) riêng** mang tên người chơi, dùng một trong 4 kiểu ngoại hình.
+- Lần sau **đăng nhập** là camera tự khóa vào nhân vật của mình (có vòng xanh dưới chân, dấu ★ trên thanh dưới). Đăng nhập được giữ 30 ngày.
+- Nhân vật **vẫn sống và tự học khi chủ offline**.
+- 4 NPC gốc (An Kha, Phúc, Lành, Mộc) là dân làng AI, không thuộc về ai.
+- Bảo mật: mật khẩu băm bằng scrypt; phiên đăng nhập là cookie `HttpOnly; SameSite=Strict` (thêm `Secure` khi chạy HTTPS); file `data/accounts.json` chỉ lưu hash của mật khẩu và token. Đăng nhập sai bị giới hạn 8 lần/tài khoản và 40 lần/IP mỗi 15 phút.
+
+### Phân quyền
+
+| Chức năng | Người chơi | Quản trị viên |
+| --- | --- | --- |
+| Khen / Nhắc **nhân vật của mình** | ✅ (4 giây/lần) | ✅ (mọi nhân vật) |
+| Khen / Nhắc nhân vật khác, dân làng | ❌ | ✅ |
+| Kích hoạt biến cố, cắm biển cảnh báo, đổi ưu tiên tài nguyên | ❌ | ✅ |
+| Tua tốc độ, Ván mới, Reset RL | ❌ | ✅ |
+
+Biến cố vẫn **tự xảy ra theo chu kỳ**. Quản trị viên đăng nhập như người chơi rồi mở `http://<địa-chỉ>/?admin=<ADMIN_KEY>`; khóa được xoá khỏi thanh địa chỉ ngay sau khi tải (`?logout` để bỏ quyền admin ở tab đó). Ván mới giữ nguyên nhân vật của người chơi cùng trí nhớ RL; khi mọi nhân vật kiệt sức, sau 60 giây thế giới tự sang ván mới và mọi nhân vật giữ trí nhớ.
+
+---
+
 ## Điều khiển
 
 | Thao tác | Chức năng |
@@ -40,61 +67,74 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân
 
 ---
 
-## Cách chạy trò chơi
+## Cách chạy
 
-### Cách 1: Chạy trực tiếp trên Windows (`.exe`)
-Mở trực tiếp file [`Mindstead.exe`](Mindstead.exe). Trình khởi chạy sẽ tự mở máy chủ cục bộ nội bộ và hiển thị trò chơi ở cửa sổ ứng dụng (dùng Microsoft Edge / Chrome hoặc trình duyệt mặc định), tự động tắt máy chủ khi bạn đóng cửa sổ.
-
-### Cách 2: Chạy qua trình duyệt (Dev / Web)
-Vì game sử dụng ES Modules và tải mô hình `.glb`, hãy chạy qua một máy chủ tĩnh cục bộ tại thư mục gốc dự án:
+Yêu cầu **Node.js 20.11+**.
 
 ```bash
-python -m http.server 8000
+npm install
+npm start                      # http://localhost:8080
 ```
 
-Sau đó mở trình duyệt vào:
-- `http://localhost:8000/index.html` (bản phát triển tải trực tiếp các module `.mjs` và `.glb`), hoặc
-- `http://localhost:8000/play.html` (bản HTML đơn file đã đóng gói sẵn).
+Lần chạy đầu nếu chưa đặt `ADMIN_KEY`, server in ra một khóa quản trị tạm thời trong console.
+
+Biến môi trường:
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `PORT` | `8080` | Cổng HTTP/WebSocket |
+| `ADMIN_KEY` | ngẫu nhiên mỗi lần chạy | Khóa mở chức năng quản trị — **bắt buộc đặt khi chạy public** |
+| `SAVE_FILE` | `data/world.json` | Nơi lưu thế giới |
+| `ACCOUNTS_FILE` | `data/accounts.json` | Nơi lưu tài khoản & phiên đăng nhập |
+| `TRUST_PROXY` | tắt | Đặt `1` khi chạy sau reverse proxy (Render, Railway, nginx…) để lấy đúng IP và nhận HTTPS |
+| `ALLOWED_ORIGINS` | cùng host với trang | Danh sách origin được mở WebSocket, ngăn cách bằng dấu phẩy |
+| `MAX_PLAYERS` | `200` | Giới hạn số kết nối |
+
+`npm run dev` tự khởi động lại server khi sửa `server/` hoặc `shared/`. Thêm `?offline` vào URL để chơi đơn không cần server.
+
+### Deploy public
+
+Cần nơi chạy được tiến trình Node liên tục và hỗ trợ WebSocket (Render, Railway, Fly.io, VPS…). Lệnh chạy: `npm start`. Đặt `ADMIN_KEY` và giữ thư mục `data/` trên ổ đĩa bền (persistent volume) để thế giới không mất khi deploy lại. Chạy sau HTTPS thì client tự dùng `wss://`. Endpoint kiểm tra sức khỏe: `/healthz`.
+
+### Bản chơi đơn offline
+
+```bash
+npm run build:model   # (khi sửa tools/lake-model/scene.mjs) -> client/model/*.glb + dist/xem-mo-hinh.html
+npm run build:play    # -> dist/play.html (một file, tự chạy mô phỏng, không cần server)
+npm run build:exe     # -> dist/Mindstead.exe (cần .NET Framework 4.x csc.exe trên Windows)
+```
+
+`dist/` không được commit; hãy phát hành `play.html` / `Mindstead.exe` qua GitHub Releases.
 
 ---
 
-## Đóng gói lại từ mã nguồn
-
-Yêu cầu **Node.js** (để build mô hình `.glb` và `play.html`), và **.NET Framework 4.x `csc.exe`** (có sẵn trên Windows) nếu đóng gói lại file `.exe`:
-
-```powershell
-# 1. Build mô hình 3D GLB và trình xem trong lake-model/
-node lake-model/build.mjs
-
-# 2. Đóng gói bản HTML đơn file play.html
-node build.mjs
-
-# 3. Đóng gói Mindstead.exe từ play.html và scripts/launcher.cs
-node build-exe.mjs
-```
-
----
-
-## Cấu trúc thư mục chính
+## Cấu trúc thư mục
 
 ```text
 mindstead/
-├── index.html                  # Giao diện chính toàn màn hình (WebGL2 + HUD + Drawer RL)
-├── game.mjs                    # Vòng lặp game, điều khiển camera WASD, sự kiện UI & lưu localStorage
-├── world.mjs                   # Dựng cảnh Three.js từ GLB, batch InstancedMesh, raycast chọn NPC
-├── motion.mjs                  # Hàm nội suy mượt (ease)
-├── play.html                   # Bản HTML tự chứa (inline toàn bộ JS + GLB nén gzip)
-├── Mindstead.exe               # File chạy Windows đóng gói từ play.html
-├── build.mjs                   # Script đóng gói index.html + modules + GLB -> play.html
-├── build-exe.mjs               # Script biên dịch BenSuongSurvival.exe bằng csc.exe
-├── scripts/
-│   └── launcher.cs             # Launcher C# (.NET WinExe) mở HttpListener + cửa sổ ứng dụng
-├── lake-model/
-│   ├── sim.mjs                 # Luật sinh tồn 5 vùng, tìm đường, biến cố & Q-Learning cho 4 NPC
-│   ├── scene.mjs               # Dựng scene 3D 5 vùng địa hình & 4 nhân vật
-│   ├── build.mjs               # Xuất bo-ho-trang-suong.glb & xem-mo-hinh.html
-│   ├── viewer-template.html    # Giao diện trình xem mô hình lake-model
-│   └── bo-ho-trang-suong.glb   # Tài nguyên cảnh 3D đã đóng gói
-├── assets/                     # Texture địa hình, mặt nước, phông nền & ảnh tham chiếu
-└── vendor/                     # Three.js và bộ khung hình học nhân vật
+├── client/                     # FRONT-END (server phục vụ tĩnh)
+│   ├── index.html              # Giao diện toàn màn hình (WebGL2 + HUD + Drawer RL)
+│   ├── game.mjs                # Vòng lặp hiển thị, camera, sự kiện UI → gửi lệnh
+│   ├── session.mjs             # Kết nối WebSocket + nội suy vị trí NPC / chế độ offline
+│   ├── auth.mjs                # Màn hình đăng nhập / tạo tài khoản
+│   ├── world.mjs               # Dựng cảnh Three.js từ GLB, raycast chọn NPC
+│   ├── motion.mjs              # Hàm nội suy mượt (ease)
+│   ├── model/bo-ho-trang-suong.glb
+│   └── vendor/three/           # Three.js
+├── server/                     # BACK-END (Node.js)
+│   ├── index.mjs               # HTTP tĩnh + API đăng nhập + WebSocket, chặn origin lạ
+│   ├── accounts.mjs            # Tài khoản, băm mật khẩu, phiên đăng nhập, chống dò mật khẩu
+│   ├── room.mjs                # Thế giới chung: tick mô phỏng, phân quyền, cooldown, broadcast
+│   └── storage.mjs             # Lưu / nạp data/world.json
+├── shared/                     # Dùng chung cho server và client
+│   ├── sim.mjs                 # Luật sinh tồn 5 vùng, tìm đường, biến cố & Q-Learning
+│   └── commands.mjs            # Kiểm tra & áp dụng lệnh người chơi
+├── tools/                      # Script build (không chạy lúc chơi)
+│   ├── lake-model/             # Dựng scene 3D → GLB, trình xem mô hình
+│   ├── build-play.mjs          # → dist/play.html
+│   ├── build-exe.mjs           # → dist/Mindstead.exe
+│   └── launcher.cs             # Launcher C# cho .exe
+├── assets/                     # Texture & ảnh tham chiếu gốc
+├── data/                       # (tự tạo, không commit) thế giới đã lưu
+└── dist/                       # (tự tạo, không commit) bản build offline
 ```

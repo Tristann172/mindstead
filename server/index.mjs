@@ -1,0 +1,374 @@
+// Mindstead back-end: serves the front-end files and runs the shared world over WebSocket.
+//
+//   PORT=8080 ADMIN_KEY=... node server/index.mjs
+//
+// Environment:
+//   PORT             HTTP port (default 8080)
+//   HOST             bind address (default 0.0.0.0)
+//   ADMIN_KEY        key that unlocks admin-only commands (environment, speed, new game, reset RL).
+//                    If missing, a random key is generated and printed at start-up.
+//   SAVE_FILE        where the world is saved (default data/world.json)
+//   ACCOUNTS_FILE    where accounts and login sessions are saved (default data/accounts.json)
+//   ALLOWED_ORIGINS  comma-separated list of origins allowed to open the WebSocket / call the API
+//                    (default: same host as the page)
+//   MAX_PLAYERS      connection limit (default 200)
+//   TRUST_PROXY      set to 1 behind a reverse proxy (Render, Railway, nginx…) so the real
+//                    client IP and https are read from X-Forwarded-* headers
+import { createServer } from 'node:http';
+import { createReadStream } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { extname, join, normalize, resolve, sep } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { WebSocketServer } from 'ws';
+import { Room } from './room.mjs';
+import { Accounts, AttemptLimiter, AuthError } from './accounts.mjs';
+
+const ROOT = resolve(import.meta.dirname, '..');
+const PORT = Number(process.env.PORT) || 8080;
+const HOST = process.env.HOST || '0.0.0.0';
+const SAVE_FILE = resolve(ROOT, process.env.SAVE_FILE || 'data/world.json');
+const ACCOUNTS_FILE = resolve(ROOT, process.env.ACCOUNTS_FILE || 'data/accounts.json');
+const MAX_PLAYERS = Number(process.env.MAX_PLAYERS) || 200;
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+const SESSION_COOKIE = 'ms_session';
+
+let ADMIN_KEY = process.env.ADMIN_KEY || '';
+if (!ADMIN_KEY) {
+  ADMIN_KEY = randomBytes(12).toString('base64url');
+  console.warn(`[server] Chưa đặt ADMIN_KEY. Khóa quản trị tạm thời cho lần chạy này: ${ADMIN_KEY}`);
+}
+
+// URL prefix -> folder on disk. Only these folders are ever served.
+const MOUNTS = [
+  ['/shared/', resolve(ROOT, 'shared')],
+  ['/', resolve(ROOT, 'client')],
+];
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.glb': 'model/gltf-binary',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.txt': 'text/plain; charset=utf-8',
+};
+const COMPRESSIBLE = new Set(['.html', '.mjs', '.js', '.css', '.json', '.glb', '.txt']);
+const gzipCache = new Map(); // path -> { mtimeMs, body }
+
+function resolveFile(urlPath) {
+  for (const [prefix, dir] of MOUNTS) {
+    if (!urlPath.startsWith(prefix)) continue;
+    const rel = normalize(decodeURIComponent(urlPath.slice(prefix.length)) || 'index.html');
+    const file = resolve(dir, rel);
+    // Block "../" tricks: the file must stay inside its mount folder.
+    if (file !== dir && !file.startsWith(dir + sep)) return null;
+    return file;
+  }
+  return null;
+}
+
+async function serveStatic(req, res) {
+  let file;
+  try {
+    file = resolveFile(new URL(req.url, 'http://x').pathname);
+  } catch {
+    file = null;
+  }
+  if (!file) return sendText(res, 400, 'Bad request');
+
+  let info;
+  try {
+    info = await stat(file);
+    if (info.isDirectory()) {
+      file = join(file, 'index.html');
+      info = await stat(file);
+    }
+  } catch {
+    return sendText(res, 404, 'Not found');
+  }
+
+  const ext = extname(file).toLowerCase();
+  // Code is always revalidated so players get new versions right away;
+  // unchanged files cost only a 304 thanks to Last-Modified.
+  const lastModified = new Date(Math.floor(info.mtimeMs / 1000) * 1000).toUTCString();
+  const headers = {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-cache',
+    'Last-Modified': lastModified,
+  };
+  if (req.headers['if-modified-since'] === lastModified) {
+    res.writeHead(304, headers);
+    return res.end();
+  }
+
+  if (COMPRESSIBLE.has(ext) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    let cached = gzipCache.get(file);
+    if (!cached || cached.mtimeMs !== info.mtimeMs) {
+      cached = { mtimeMs: info.mtimeMs, body: gzipSync(await readFile(file)) };
+      gzipCache.set(file, cached);
+    }
+    res.writeHead(200, { ...headers, 'Content-Encoding': 'gzip', 'Content-Length': cached.body.length, Vary: 'Accept-Encoding' });
+    return res.end(req.method === 'HEAD' ? undefined : cached.body);
+  }
+
+  res.writeHead(200, { ...headers, 'Content-Length': info.size });
+  if (req.method === 'HEAD') return res.end();
+  createReadStream(file).pipe(res);
+}
+
+function sendText(res, status, text) {
+  res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end(text);
+}
+
+function isAdminKey(given) {
+  if (typeof given !== 'string' || !given) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(ADMIN_KEY);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function originAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // non-browser clients
+  if (ALLOWED_ORIGINS.length) return ALLOWED_ORIGINS.includes(origin);
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+// ---------- accounts & login API ----------
+
+function readCookie(req, name) {
+  for (const part of (req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return null;
+}
+
+function isHttps(req) {
+  return Boolean(req.socket.encrypted) || (TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https');
+}
+
+function clientIp(req) {
+  if (TRUST_PROXY) {
+    const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (forwarded) return forwarded;
+  }
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function sessionCookie(req, token, maxAge) {
+  const parts = [`${SESSION_COOKIE}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAge}`];
+  if (isHttps(req)) parts.push('Secure');
+  return parts.join('; ');
+}
+
+function sendJson(res, status, body, extraHeaders = {}) {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Length': Buffer.byteLength(text),
+    ...extraHeaders,
+  });
+  res.end(text);
+}
+
+async function readJsonBody(req, limit = 2048) {
+  if (!String(req.headers['content-type'] || '').startsWith('application/json')) {
+    throw new AuthError(415, 'Cần gửi JSON.');
+  }
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new AuthError(413, 'Dữ liệu quá lớn.');
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new AuthError(400, 'JSON không hợp lệ.');
+  }
+}
+
+const publicUser = user => ({ id: user.id, name: user.name });
+
+async function handleApi(req, res, path) {
+  if (path === '/api/me' && req.method === 'GET') {
+    const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
+    return user ? sendJson(res, 200, { user: publicUser(user) }) : sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+  }
+
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  // Browsers always send Origin on POST; refusing other sites blocks cross-site requests.
+  if (!originAllowed(req)) return sendJson(res, 403, { error: 'Không được phép.' });
+
+  if (path === '/api/logout') {
+    await accounts.revoke(readCookie(req, SESSION_COOKIE));
+    return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, '', 0) });
+  }
+
+  if (path === '/api/register' || path === '/api/login') {
+    const ip = clientIp(req);
+    const body = await readJsonBody(req);
+    let user;
+    if (path === '/api/register') {
+      const wait = registerLimiter.waitFor(ip);
+      if (wait) return sendJson(res, 429, { error: `Tạo quá nhiều tài khoản. Chờ ${wait} giây.` });
+      user = await accounts.register(body?.username, body?.password);
+      registerLimiter.hit(ip);
+    } else {
+      // Only failed logins count: per IP (many names) and per IP + name (one account).
+      const nameKey = `${ip}|${String(body?.username || '').normalize('NFC').trim().toLocaleLowerCase('vi')}`;
+      const wait = Math.max(failedByIp.waitFor(ip), failedByName.waitFor(nameKey));
+      if (wait) return sendJson(res, 429, { error: `Sai quá nhiều lần. Chờ ${wait} giây.` });
+      try {
+        user = await accounts.login(body?.username, body?.password);
+      } catch (error) {
+        failedByIp.hit(ip);
+        failedByName.hit(nameKey);
+        throw error;
+      }
+    }
+    room.ensureAgent(user);
+    const { token, maxAge } = await accounts.createSession(user.id);
+    console.log(`[accounts] ${path === '/api/register' ? 'Tạo tài khoản' : 'Đăng nhập'}: ${user.name} (#${user.id})`);
+    return sendJson(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(req, token, maxAge) });
+  }
+
+  return sendJson(res, 404, { error: 'Not found' });
+}
+
+const accounts = new Accounts(ACCOUNTS_FILE);
+await accounts.load();
+// Failed logins: 8 per account and 40 per IP every 15 minutes. New accounts: 30 per IP per hour.
+const failedByName = new AttemptLimiter({ max: 8, windowMs: 15 * 60_000 });
+const failedByIp = new AttemptLimiter({ max: 40, windowMs: 15 * 60_000 });
+const registerLimiter = new AttemptLimiter({ max: 30, windowMs: 60 * 60_000 });
+
+const room = new Room({ saveFile: SAVE_FILE });
+await room.start();
+
+const LOG_REQUESTS = process.env.LOG_REQUESTS === '1';
+
+const server = createServer((req, res) => {
+  const path = new URL(req.url, 'http://x').pathname;
+  if (LOG_REQUESTS) res.on('finish', () => console.log(`[http] ${req.method} ${req.url} → ${res.statusCode}`));
+  if (path === '/healthz') return sendText(res, 200, `ok ${room.players.size}`);
+  if (path.startsWith('/api/')) {
+    handleApi(req, res, path).catch(error => {
+      if (error instanceof AuthError) return sendJson(res, error.status, { error: error.message });
+      console.error('[api]', error);
+      if (!res.headersSent) sendJson(res, 500, { error: 'Lỗi máy chủ.' });
+    });
+    return;
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'Method not allowed');
+  serveStatic(req, res).catch(error => {
+    console.error('[http]', error);
+    if (!res.headersSent) sendText(res, 500, 'Server error');
+    else res.destroy();
+  });
+});
+
+const wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 });
+
+function refuseUpgrade(socket, status) {
+  socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
+  socket.destroy();
+}
+
+server.on('upgrade', (req, socket, head) => {
+  if (new URL(req.url, 'http://x').pathname !== '/ws' || !originAllowed(req)) {
+    console.log(`[ws] Từ chối: sai đường dẫn hoặc origin (${req.headers.origin || 'không có origin'})`);
+    return refuseUpgrade(socket, '403 Forbidden');
+  }
+  // Only logged-in players can join the world.
+  const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
+  if (!user) {
+    console.log(`[ws] Từ chối: chưa đăng nhập (${clientIp(req)})`);
+    return refuseUpgrade(socket, '401 Unauthorized');
+  }
+  if (room.players.size >= MAX_PLAYERS) return refuseUpgrade(socket, '503 Service Unavailable');
+  wss.handleUpgrade(req, socket, head, ws => {
+    ws.user = user;
+    wss.emit('connection', ws, req);
+  });
+});
+
+wss.on('connection', ws => {
+  let joined = false;
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+
+  // The first message must be { t: 'hello', adminKey? } within 5 seconds.
+  const helloTimer = setTimeout(() => ws.close(4000, 'hello timeout'), 5000);
+
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) return ws.close(1003, 'text only');
+    const text = data.toString();
+    if (!joined) {
+      let hello;
+      try {
+        hello = JSON.parse(text);
+      } catch {
+        return ws.close(4001, 'bad hello');
+      }
+      if (hello?.t !== 'hello') return ws.close(4001, 'bad hello');
+      clearTimeout(helloTimer);
+      joined = true;
+      room.join(ws, { user: ws.user, isAdmin: isAdminKey(hello.adminKey) });
+      return;
+    }
+    if (!room.handleMessage(ws, text)) ws.close(4008, 'too many messages');
+  });
+
+  ws.on('close', () => {
+    clearTimeout(helloTimer);
+    room.leave(ws);
+  });
+  ws.on('error', () => ws.terminate());
+});
+
+// Drop connections that stopped answering (closed laptop, lost network…).
+const heartbeat = setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.isAlive) {
+      ws.terminate();
+      continue;
+    }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, 30_000);
+
+server.listen(PORT, HOST, () => {
+  console.log(`[server] Mindstead đang chạy: http://localhost:${PORT}`);
+  console.log(`[server] Lưu thế giới tại: ${SAVE_FILE}`);
+});
+
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  console.log('\n[server] Đang tắt, lưu thế giới…');
+  clearInterval(heartbeat);
+  for (const ws of wss.clients) ws.close(1001, 'server restart');
+  await room.stop();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2000).unref();
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

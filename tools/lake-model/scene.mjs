@@ -1,7 +1,7 @@
 import * as T from 'ben-three';
-import {makeCourier} from '../vendor/character.mjs';
-import {makePhuc,makeLanh,makeMoc} from '../vendor/ben-suong-models.mjs';
-import {BIOMES,CORRIDORS,pointInCorridor} from './sim.mjs';
+import {makeCourier} from './character.mjs';
+import {makePhuc,makeLanh,makeMoc} from './ben-suong-models.mjs';
+import {BIOMES,CORRIDORS,pointInCorridor} from '../../shared/sim.mjs';
 
 export const scene=new T.Group();
 let zone=scene,seed=9275;

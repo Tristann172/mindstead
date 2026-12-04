@@ -1,0 +1,140 @@
+// Player commands, validated and applied to a game state.
+// Used by the server (shared world) and by the offline client (play.html / .exe),
+// so both modes follow exactly the same rules.
+import {
+  startNewRound,
+  findNpc,
+  setPriority,
+  setSpeed,
+  triggerIncident,
+  toggleBeacon,
+  giveFeedback,
+  resetRL,
+  INCIDENT_DEFS,
+} from './sim.mjs';
+
+export const FEEDBACK_DELTA = 15;
+export const MAP_LIMIT = 90;
+export const SPEED_STEPS = [1, 4, 10, 20];
+export const PRIORITY_VALUES = ['balanced', 'water', 'food', 'shelter', 'coal'];
+
+/**
+ * Commands that change the shared environment. In the online world only admins may use them;
+ * normal players can only reward or punish their own agent ('feedback').
+ */
+export const ADMIN_COMMANDS = new Set(['speed', 'restart', 'resetRL', 'priority', 'incident', 'beacon']);
+
+const finite = v => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * Checks the shape of a command coming from an untrusted client.
+ * Returns a clean copy, or null when the command is malformed.
+ */
+export function sanitizeCommand(raw) {
+  if (!raw || typeof raw !== 'object' || typeof raw.type !== 'string') return null;
+  switch (raw.type) {
+    case 'priority':
+      return PRIORITY_VALUES.includes(raw.value) ? { type: 'priority', value: raw.value } : null;
+    case 'incident':
+      return typeof raw.value === 'string' && Object.hasOwn(INCIDENT_DEFS, raw.value) ? { type: 'incident', value: raw.value } : null;
+    case 'beacon':
+      if (!finite(raw.x) || !finite(raw.z)) return null;
+      return {
+        type: 'beacon',
+        x: Math.max(-MAP_LIMIT, Math.min(MAP_LIMIT, raw.x)),
+        z: Math.max(-MAP_LIMIT, Math.min(MAP_LIMIT, raw.z)),
+      };
+    case 'feedback':
+      if (!Number.isInteger(raw.npc) || raw.npc < 0 || raw.npc > 1e9) return null;
+      if (raw.sign !== 1 && raw.sign !== -1) return null;
+      return { type: 'feedback', npc: raw.npc, sign: raw.sign };
+    case 'speed':
+      return SPEED_STEPS.includes(raw.value) ? { type: 'speed', value: raw.value } : null;
+    case 'restart':
+    case 'resetRL':
+      return { type: raw.type };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Applies a sanitized command.
+ * Returns { ok, message, state } — `state` is the (possibly replaced) game state.
+ */
+export function applyCommand(state, cmd, actor = 'Người chơi') {
+  switch (cmd.type) {
+    case 'priority':
+      setPriority(state, cmd.value);
+      return { ok: true, message: 'Đã đổi ưu tiên tài nguyên.', state };
+    case 'incident':
+      triggerIncident(state, cmd.value);
+      return { ok: true, message: `Đã kích hoạt: ${state.incident.name}`, state };
+    case 'beacon': {
+      const added = toggleBeacon(state, cmd.x, cmd.z);
+      return {
+        ok: true,
+        message: added ? 'Đã cắm biển cảnh báo tại tâm camera (RL sẽ tránh vùng này).' : 'Đã gỡ biển cảnh báo.',
+        state,
+      };
+    }
+    case 'feedback': {
+      const npc = findNpc(state, cmd.npc);
+      if (!npc) return { ok: false, message: 'Không tìm thấy nhân vật.', state };
+      const ok = giveFeedback(state, cmd.npc, cmd.sign * FEEDBACK_DELTA);
+      if (!ok) return { ok: false, message: 'NPC chưa có hành động RL gần nhất để đánh giá.', state };
+      const verb = cmd.sign > 0 ? `${actor} khen` : `${actor} nhắc nhở`;
+      const target = npc.name === actor ? 'nhân vật của mình' : npc.name;
+      return { ok: true, message: `${verb} ${target} (${cmd.sign > 0 ? '+' : '-'}${FEEDBACK_DELTA})`, state };
+    }
+    case 'speed':
+      setSpeed(state, cmd.value);
+      return { ok: true, message: `Tốc độ ${state.speed}×`, state };
+    case 'restart':
+      return { ok: true, message: 'Ván mới bắt đầu. Agent của người chơi vẫn giữ trí nhớ.', state: startNewRound(state) };
+    case 'resetRL':
+      resetRL(state);
+      return { ok: true, message: 'Đã đặt lại trí nhớ RL của cả 4 NPC.', state };
+    default:
+      return { ok: false, message: 'Lệnh không hợp lệ.', state };
+  }
+}
+
+/** The part of the state that clients need (drops the large Q-tables and paths). */
+export function publicState(state) {
+  return {
+    ...state,
+    npcs: state.npcs.map(({ path, rl, ...npc }) => ({
+      ...npc,
+      rl: {
+        epsilon: rl.epsilon,
+        updates: rl.updates,
+        totalReward: rl.totalReward,
+        recentRewards: rl.recentRewards,
+        lessons: rl.lessons,
+      },
+    })),
+  };
+}
+
+/** Compact per-NPC motion data, sent often. */
+export function motionFrame(state) {
+  return {
+    time: state.time,
+    day: state.day,
+    npcs: state.npcs.map(n => [
+      n.id,
+      Math.round(n.x * 100) / 100,
+      Math.round(n.z * 100) / 100,
+      Math.round(n.heading * 1000) / 1000,
+      Math.round((n.moveSpeed ?? 0) * 100) / 100,
+      n.phase,
+      n.task,
+    ]),
+  };
+}
+
+/** State to write to disk: everything except per-frame helpers. */
+export function saveableState(state) {
+  return { ...state, npcs: state.npcs.map(({ path, topChoices, ...rest }) => rest) };
+}

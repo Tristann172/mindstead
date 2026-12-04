@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mindstead · Sinh tồn Đa Địa Hình & RL</title>
+<link rel="icon" href="data:,">
 <style>
   *{box-sizing:border-box}
   html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#131d19;color:#f3ead6;font:14px/1.38 system-ui,sans-serif}
@@ -28,6 +29,25 @@
   .cam-pill.locked{border-color:#e5bf7d;background:rgba(66,52,32,0.88);color:#ffe9bf}
   .cam-unlock{background:none;border:none;color:#ffe4af;padding:0 2px;min-height:auto;font-size:15px;line-height:1;cursor:pointer}
   .cam-unlock[hidden]{display:none}
+  .net-pill{font-variant-numeric:tabular-nums}
+  .net-pill.offline{border-color:#c9826a;color:#ffd9c8}
+  [hidden]{display:none !important}
+  button:disabled{opacity:.55;cursor:not-allowed}
+
+  .auth{position:absolute;inset:0;display:grid;place-items:center;z-index:50;background:radial-gradient(ellipse at 50% 35%,rgba(38,62,50,0.78),rgba(12,20,17,0.94));padding:16px}
+  .auth-card{width:min(380px,100%);padding:22px 22px 18px;display:flex;flex-direction:column;gap:12px}
+  .auth-card h1{margin:0;font-size:26px}
+  .auth-sub{margin:0;font-size:13px;color:#c7d8cb;line-height:1.5}
+  .auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .auth-card label{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:#c9d7c9}
+  .auth-card input{font:inherit;font-size:15px;color:#f3ead6;background:rgba(10,18,15,0.7);border:1px solid rgba(124,152,130,0.6);border-radius:8px;padding:9px 11px;min-height:42px}
+  .auth-card input:focus-visible{outline:2px solid #f0cf96;outline-offset:1px}
+  .auth-error{margin:0;min-height:1.2em;font-size:12.5px;color:#ffb39c}
+  .auth-card button.primary{min-height:42px;font-size:14px;font-weight:600;background:rgba(104,82,55,0.95);border-color:#e5bf7d;color:#fff2d6}
+  .auth-hint{margin:0;font-size:11.5px;color:#9fb5a5}
+  .chip.mine{border-color:#9fe0a8}
+  .chip.mine strong::before{content:"★ ";color:#9fe0a8}
+  .env-note{font-size:12px;color:#b7c9bb;background:rgba(28,44,36,0.6);border:1px dashed rgba(124,152,130,0.45);border-radius:8px;padding:6px 9px;margin:0 0 10px}
 
   button,select{font:inherit;font-size:12.5px;color:#f3ead6;background:rgba(28,44,36,0.84);border:1px solid rgba(124,152,130,0.55);border-radius:8px;padding:6px 10px;min-height:34px;cursor:pointer;transition:background .15s,border-color .15s}
   button:hover{background:rgba(48,72,58,0.92);border-color:#9bb6a0}
@@ -93,6 +113,28 @@
 <body>
 <div class="viewport">
   <canvas id="scene" aria-label="Bản đồ sinh tồn 3D 5 vùng địa hình với các NPC tự học bằng Reinforcement Learning"></canvas>
+  <div id="auth" class="auth" hidden>
+    <form id="auth-form" class="auth-card glass" novalidate>
+      <h1 class="brand">Mindstead</h1>
+      <p class="auth-sub">Mỗi tài khoản sở hữu <strong>một nhân vật</strong> sống trong thế giới chung. Nó tự học bằng Reinforcement Learning — kể cả khi bạn offline — và chỉ bạn được thưởng hay phạt nó.</p>
+      <div class="auth-tabs">
+        <button type="button" data-auth-mode="login" aria-pressed="true">Đăng nhập</button>
+        <button type="button" data-auth-mode="register" aria-pressed="false">Tạo tài khoản</button>
+      </div>
+      <label>Tên nhân vật
+        <input id="auth-name" name="username" autocomplete="username" minlength="3" maxlength="20" required spellcheck="false">
+      </label>
+      <label>Mật khẩu
+        <input id="auth-pass" name="password" type="password" autocomplete="current-password" minlength="6" maxlength="128" required>
+      </label>
+      <label id="auth-pass2-row" hidden>Nhập lại mật khẩu
+        <input id="auth-pass2" type="password" autocomplete="new-password" minlength="6" maxlength="128">
+      </label>
+      <p id="auth-error" class="auth-error" role="alert"></p>
+      <button id="auth-submit" type="submit" class="primary">Đăng nhập</button>
+      <p class="auth-hint">Tên dài 3–20 ký tự, mật khẩu ít nhất 6 ký tự.</p>
+    </form>
+  </div>
   <div id="loading" class="loading-msg">Đang tải mô hình 3D Bờ Hồ Trăng Sương…</div>
 
   <div class="hud-tl glass">
@@ -109,12 +151,14 @@
   </div>
 
   <div class="hud-tr">
+    <span id="net-pill" class="glass cam-pill net-pill" role="status" aria-live="polite">Đang kết nối…</span>
     <div id="cam-pill" class="glass cam-pill">
       <span id="view-label">Camera tự do</span>
       <button id="unlock-cam" class="cam-unlock" type="button" title="Mở khóa camera (WASD / Esc)" hidden>×</button>
     </div>
     <button id="speed" aria-pressed="false">1×</button>
     <button id="drawer-toggle" type="button" aria-expanded="false">RL &amp; Cài đặt</button>
+    <button id="logout" type="button" hidden>Đăng xuất</button>
   </div>
 
   <div class="touch" aria-label="Di chuyển camera">
@@ -150,7 +194,8 @@
     </div>
     <p class="drawer-sub" id="goal">Sống qua 7 ngày, xây nơi trú và huấn luyện NPC thích nghi biến cố.</p>
 
-    <div class="bar">
+    <p id="env-note" class="env-note" hidden>Thời tiết, biến cố và tài nguyên do hệ thống tự vận hành. Bạn huấn luyện nhân vật của mình bằng 👍 Khen / ⚠️ Nhắc bên dưới.</p>
+    <div class="bar" data-admin>
       <label>Ưu tiên
         <select id="priority">
           <option value="balanced">Cân bằng</option>
@@ -171,8 +216,8 @@
       </label>
       <button id="trigger-incident" type="button">Kích hoạt biến cố</button>
       <button id="beacon-btn" type="button">Cắm biển cảnh báo</button>
-      <button id="restart" type="button">Ván mới</button>
-      <button id="reset-rl" type="button">Reset RL</button>
+      <button id="restart" type="button" data-admin>Ván mới</button>
+      <button id="reset-rl" type="button" data-admin>Reset RL</button>
     </div>
 
     <div class="status-grid" id="people-details"></div>

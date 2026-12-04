@@ -1,5 +1,5 @@
 import * as T from 'ben-three';
-import { BIOMES, NODES, DAY_SECONDS, daylightAt } from './lake-model/sim.mjs';
+import { BIOMES, NODES, DAY_SECONDS, daylightAt } from '../shared/sim.mjs';
 import { ease } from './motion.mjs';
 
 const LIGHT_POOL_SIZE = 2;
@@ -23,7 +23,7 @@ async function loadGlbBuffer() {
     const packed = Uint8Array.from(atob(globalThis.__LAKE_GLB_B64__), c => c.charCodeAt(0));
     return await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   }
-  const res = await fetch('./lake-model/bo-ho-trang-suong.glb');
+  const res = await fetch('./model/bo-ho-trang-suong.glb');
   if (!res.ok) throw new Error(`Không tải được mô hình 3D (${res.status})`);
   return await res.arrayBuffer();
 }
@@ -416,15 +416,26 @@ export async function createWorld(canvas, options = {}) {
   const hitMat = new T.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
   const hitTargets = [];
 
-  const workers = residents.map((root, i) => {
+  // The 4 baked characters are templates ("looks"). Every NPC in the state gets its own clone,
+  // so player agents can join the world at any time.
+  const templates = residents.map(root => {
+    root.removeFromParent();
     root.rotation.set(0, 0, 0);
+    return root;
+  });
+  const visuals = new Map(); // npc id -> visual
+  const pickTargets = [];
+
+  function createVisual(npc) {
+    const look = Number.isInteger(npc.look) ? npc.look % templates.length : npc.id % templates.length;
+    const root = templates[look].clone(true);
     root.traverse(obj => {
-      obj.userData.npcIndex = i;
+      obj.userData.npcId = npc.id;
     });
+    scene.add(root);
     const hitbox = new T.Mesh(hitGeo, hitMat);
-    hitbox.userData.npcIndex = i;
+    hitbox.userData.npcId = npc.id;
     scene.add(hitbox);
-    hitTargets.push(hitbox);
 
     const named = name => root.getObjectByName(name);
     const joints = Object.fromEntries(
@@ -434,19 +445,53 @@ export async function createWorld(canvas, options = {}) {
       ])
     );
     const rest = Object.fromEntries(Object.entries(joints).map(([name, joint]) => [name, joint ? joint.rotation.z : 0]));
-    return {
+    const visual = {
+      id: npc.id,
+      look,
       root,
       hitbox,
       joints,
       rest,
-      pouch: i === 0 ? named('Letter pouch') : null,
-      bucket: i === 1 ? named('Water bucket') : null,
-      phase: i * 0.7,
+      pouch: look === 0 ? named('Letter pouch') : null,
+      bucket: look === 1 ? named('Water bucket') : null,
+      phase: (npc.id % 9) * 0.7,
       cadence: 2,
       placed: false,
     };
-  });
-  const pickTargets = [...hitTargets, ...residents];
+    visuals.set(npc.id, visual);
+    hitTargets.push(hitbox);
+    pickTargets.push(hitbox, root);
+    return visual;
+  }
+
+  function removeVisual(visual) {
+    visual.root.removeFromParent();
+    visual.hitbox.removeFromParent();
+    visuals.delete(visual.id);
+    for (const [list, obj] of [[hitTargets, visual.hitbox], [pickTargets, visual.hitbox], [pickTargets, visual.root]]) {
+      const i = list.indexOf(obj);
+      if (i >= 0) list.splice(i, 1);
+    }
+  }
+
+  /** Adds visuals for new NPCs and removes those that left. */
+  function syncVisuals(state) {
+    for (const npc of state.npcs) if (!visuals.has(npc.id)) createVisual(npc);
+    if (visuals.size !== state.npcs.length) {
+      const alive = new Set(state.npcs.map(n => n.id));
+      for (const visual of [...visuals.values()]) if (!alive.has(visual.id)) removeVisual(visual);
+    }
+  }
+
+  // Marks the player's own agent with a soft green ring.
+  let ownNpcId = null;
+  const ownRing = new T.Mesh(
+    new T.RingGeometry(0.62, 0.74, 28),
+    new T.MeshBasicMaterial({ color: 0x9fe0a8, side: T.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false })
+  );
+  ownRing.rotation.x = -Math.PI / 2;
+  ownRing.visible = false;
+  scene.add(ownRing);
 
   const selectRing = new T.Mesh(
     new T.RingGeometry(0.76, 0.98, 28),
@@ -593,7 +638,7 @@ export async function createWorld(canvas, options = {}) {
       dist = target.id === 'lake_camp' ? 42 : 34;
       return;
     }
-    cameraTarget = { mode: 'npc', id: target.mode === 'player' ? 0 : Number(target.id) || 0 };
+    cameraTarget = { mode: 'npc', id: Number(target.id) || 0 };
     biomeFlyGoal = null;
     dist = Math.min(dist, 26);
   }
@@ -661,10 +706,11 @@ export async function createWorld(canvas, options = {}) {
     }
 
     // Update character rigs
-    for (let i = 0; i < workers.length; i++) {
-      const visual = workers[i];
+    syncVisuals(state);
+    for (let i = 0; i < state.npcs.length; i++) {
       const npc = state.npcs[i];
-      if (!npc) continue;
+      const visual = visuals.get(npc.id);
+      if (!visual) continue;
       const { root, hitbox, joints, rest } = visual;
       const motion = state.finished ? 'idle' : npc.phase;
       const walking = motion === 'walk';
@@ -697,7 +743,7 @@ export async function createWorld(canvas, options = {}) {
       const workReach = working && !resting ? 0.48 + 0.13 * reach : 0;
       limb('Arm Far', actuallyMoving ? 0.32 * cycle * moveFactor : workReach);
       limb('Elbow Far', actuallyMoving ? 0.14 * Math.max(0, cycle) * moveFactor : working && !resting ? 0.2 : 0);
-      if (i === 1 && visual.bucket && joints.Chest && joints['Arm Near'] && joints['Elbow Near']) {
+      if (visual.bucket && joints.Chest && joints['Arm Near'] && joints['Elbow Near']) {
         limb('Arm Near', 0);
         limb('Elbow Near', 0);
         visual.bucket.quaternion
@@ -713,8 +759,12 @@ export async function createWorld(canvas, options = {}) {
     }
 
     // Camera follow / free-pan target & lock ring
-    const lockedIdx = cameraTarget.mode === 'npc' ? cameraTarget.id : cameraTarget.mode === 'player' ? 0 : -1;
-    const lockedNpc = lockedIdx >= 0 ? state.npcs[lockedIdx] : null;
+    const ownVisual = ownNpcId != null ? visuals.get(ownNpcId) : null;
+    ownRing.visible = Boolean(ownVisual);
+    if (ownVisual) ownRing.position.set(ownVisual.root.position.x, 0.085, ownVisual.root.position.z);
+
+    const lockedId = cameraTarget.mode === 'npc' ? cameraTarget.id : null;
+    const lockedNpc = lockedId != null ? state.npcs.find(n => n.id === lockedId) || null : null;
     if (lockedNpc) {
       const follow = 1 - Math.exp(-8 * Math.max(0, dt));
       if (snapNextFrame) {
@@ -725,7 +775,7 @@ export async function createWorld(canvas, options = {}) {
         focus.z += (lockedNpc.z - focus.z) * follow;
         focus.y += (1.45 - focus.y) * follow;
       }
-      const lockedVisual = workers[lockedIdx];
+      const lockedVisual = visuals.get(lockedId);
       selectRing.visible = true;
       selectRing.position.set(lockedVisual ? lockedVisual.root.position.x : lockedNpc.x, 0.09, lockedVisual ? lockedVisual.root.position.z : lockedNpc.z);
       selectRing.material.opacity = 0.7 + 0.25 * Math.sin(elapsed * 4.5);
@@ -807,6 +857,7 @@ export async function createWorld(canvas, options = {}) {
   const raycaster = new T.Raycaster();
   const pointerNdc = new T.Vector2();
 
+  /** Returns the id of the NPC under the pointer, or -1. */
   function pickNpcAt(clientX, clientY, targets = pickTargets) {
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return -1;
@@ -817,7 +868,7 @@ export async function createWorld(canvas, options = {}) {
     for (let i = 0; i < hits.length; i++) {
       let obj = hits[i].object;
       while (obj) {
-        if (typeof obj.userData?.npcIndex === 'number') return obj.userData.npcIndex;
+        if (typeof obj.userData?.npcId === 'number') return obj.userData.npcId;
         obj = obj.parent;
       }
     }
@@ -844,8 +895,8 @@ export async function createWorld(canvas, options = {}) {
     const moved = Math.hypot(event.clientX - dragging.startX, event.clientY - dragging.startY);
     dragging = null;
     if (moved < 6) {
-      const idx = pickNpcAt(event.clientX, event.clientY, pickTargets);
-      if (idx >= 0) options?.onSelectNpc?.(idx);
+      const id = pickNpcAt(event.clientX, event.clientY, pickTargets);
+      if (id >= 0) options?.onSelectNpc?.(id);
     }
   });
   canvas.addEventListener('pointercancel', event => {
@@ -892,6 +943,7 @@ export async function createWorld(canvas, options = {}) {
     setCameraTarget,
     panCamera,
     getFocus: () => ({ x: focus.x, z: focus.z }),
+    setOwnNpc: id => { ownNpcId = id; },
     getCameraTarget: () => ({ ...cameraTarget }),
     setYaw,
     getStats,

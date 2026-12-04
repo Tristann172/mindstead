@@ -1,8 +1,8 @@
 import {registerHooks} from 'node:module';
-import {readFile,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {gzipSync} from 'node:zlib';
 registerHooks({resolve(specifier,context,next){
- if(specifier==='ben-three')return {url:new URL('../vendor/three/three.module.js',import.meta.url).href,shortCircuit:true};
+ if(specifier==='ben-three')return {url:new URL('../../client/vendor/three/three.module.js',import.meta.url).href,shortCircuit:true};
  return next(specifier,context);
 }});
 const {scene}=await import('./scene.mjs');
@@ -26,7 +26,7 @@ function accessor(attr,semantic){
 }
 const textures=new Map();
 for(const name of ['grass-detail.png','earth-detail.png','bo-ho-trang-suong-concept.png','mountain-backdrop.png']){
- const id=doc.images.length;doc.images.push({name,bufferView:view(await readFile(local('../assets/'+name))),mimeType:'image/png'});
+ const id=doc.images.length;doc.images.push({name,bufferView:view(await readFile(local('../../assets/'+name))),mimeType:'image/png'});
  doc.textures.push({source:id});textures.set(name,id)
 }
 const surfaces=new Map(),shapes=new Map(),meshes=new Map();
@@ -61,21 +61,22 @@ doc.buffers=[{byteLength:size}];const json=Buffer.from(JSON.stringify(doc));
 const jsonSize=(json.length+3)&~3,glb=Buffer.alloc(28+jsonSize+size);glb.write('glTF');glb.writeUInt32LE(2,4);glb.writeUInt32LE(glb.length,8);
 glb.writeUInt32LE(jsonSize,12);glb.write('JSON',16);glb.fill(32,20,20+jsonSize);json.copy(glb,20);
 glb.writeUInt32LE(size,20+jsonSize);glb.write('BIN\0',24+jsonSize);Buffer.concat(chunks).copy(glb,28+jsonSize);
-await writeFile(local('bo-ho-trang-suong.glb'),glb);
+await writeFile(local('../../client/model/bo-ho-trang-suong.glb'),glb);
 const read=name=>readFile(local(name),'utf8');
 const template=await read('viewer-template.html');
 const modules=await Promise.all([
-  read('../vendor/three/three.core.js'),
-  read('../vendor/three/three.module.js'),
+  read('../../client/vendor/three/three.core.js'),
+  read('../../client/vendor/three/three.module.js'),
 ]);
-const simCode=await read('sim.mjs');
+const simCode=await read('../../shared/sim.mjs');
 const code=JSON.stringify([...modules,simCode]).replaceAll('<','\\u003c');
-const reference=await readFile(local('../assets/bo-ho-trang-suong-360/225-tay-nam-tham-chieu.png'));
-const license=await readFile(local('../vendor/three/LICENSE.txt'),'utf8');
+const reference=await readFile(local('../../assets/bo-ho-trang-suong-360/225-tay-nam-tham-chieu.png'));
+const license=await readFile(local('../../client/vendor/three/LICENSE.txt'),'utf8');
 const html=template.replace('/* MODULES */null',()=>code)
 .replace('MODEL_DATA',()=>gzipSync(glb).toString('base64')).replace('REFERENCE_DATA',()=>reference.toString('base64'))
 .replace('<!-- THREE_LICENSE -->',()=> '<!--\n'+license+'\n-->');
 
-await writeFile(local('xem-mo-hinh.html'),html);
+await mkdir(local('../../dist/'),{recursive:true});
+await writeFile(local('../../dist/xem-mo-hinh.html'),html);
 console.log(doc.nodes.length+' nodes, '+doc.meshes.length+' reusable meshes, '+glb.length+' bytes');
 

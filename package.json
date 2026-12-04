@@ -1,0 +1,21 @@
+{
+  "name": "mindstead",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Mindstead: thế giới sinh tồn 3D chung nhiều người chơi, NPC tự học bằng Q-Learning",
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "start": "node server/index.mjs",
+    "dev": "node --watch-path=server --watch-path=shared server/index.mjs",
+    "build:model": "node tools/lake-model/build.mjs",
+    "build:play": "node tools/build-play.mjs",
+    "build:exe": "node tools/build-exe.mjs",
+    "build": "npm run build:model && npm run build:play"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

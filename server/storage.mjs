@@ -1,0 +1,26 @@
+// Saves and loads the shared world as a JSON file.
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { hydrateGame } from '../shared/sim.mjs';
+import { saveableState } from '../shared/commands.mjs';
+
+const SAVE_VERSION = 1;
+
+export async function loadWorld(file) {
+  try {
+    const data = JSON.parse(await readFile(file, 'utf8'));
+    if (data?.version !== SAVE_VERSION) return null;
+    return hydrateGame(data.state, false);
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.warn(`[storage] Không đọc được ${file}:`, error.message);
+    return null;
+  }
+}
+
+/** Writes to a temp file first, then renames, so a crash never leaves a half-written save. */
+export async function saveWorld(file, state) {
+  await mkdir(dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  await writeFile(tmp, JSON.stringify({ version: SAVE_VERSION, savedAt: new Date().toISOString(), state: saveableState(state) }));
+  await rename(tmp, file);
+}

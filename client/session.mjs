@@ -1,0 +1,302 @@
+// Where the game state comes from.
+//  - RemoteSession: the shared world on the server (WebSocket). The browser only renders and sends commands.
+//  - LocalSession:  offline single-player (play.html / Mindstead.exe), runs the simulation in the page.
+// Both expose the same interface to game.mjs.
+import { createGame, hydrateGame, stepGame, DAY_SECONDS } from '../shared/sim.mjs';
+import { applyCommand, sanitizeCommand, saveableState } from '../shared/commands.mjs';
+
+const INTERP_DELAY_MS = 150;
+const COMMAND_TIMEOUT_MS = 6000;
+const ADMIN_KEY_STORAGE = 'mindstead-admin-key';
+
+/** Returns the session right away; wait for `session.ready` before reading `session.state`. */
+export function isOfflineMode() {
+  return globalThis.__MINDSTEAD_OFFLINE__ === true || new URLSearchParams(location.search).has('offline') || location.protocol === 'file:';
+}
+
+export function createSession() {
+  return isOfflineMode() ? new LocalSession() : new RemoteSession(new URLSearchParams(location.search));
+}
+
+class BaseSession {
+  constructor() {
+    this.state = null;
+    this.isAdmin = false;
+    this.myAgentId = null; // the agent owned by this account (online only)
+    this.listeners = new Set();
+    this.status = { online: false, players: 0, text: '' };
+  }
+
+  /** cb({ online, players, text }) whenever the connection status changes. */
+  onStatus(cb) {
+    this.listeners.add(cb);
+    cb(this.status);
+  }
+
+  /** Whether this player may reward / punish that NPC. */
+  canFeedback(npc) {
+    return Boolean(npc) && (this.isAdmin || (this.myAgentId != null && npc.id === this.myAgentId));
+  }
+
+  setStatus(patch) {
+    this.status = { ...this.status, ...patch };
+    for (const cb of this.listeners) cb(this.status);
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+class LocalSession extends BaseSession {
+  static SAVE_KEY = 'ben-suong-survival-v6';
+
+  constructor() {
+    super();
+    this.mode = 'local';
+    this.isAdmin = true;
+    this.state = LocalSession.load();
+    this.saveTimer = 0;
+    this.ready = Promise.resolve();
+    this.status = { online: false, players: 1, text: 'Chơi đơn (ngoại tuyến)' };
+  }
+
+  static load() {
+    try {
+      const data = JSON.parse(localStorage.getItem(LocalSession.SAVE_KEY));
+      if (data?.version === 6 && data.state) {
+        const hydrated = hydrateGame(data.state, false);
+        if (hydrated) return hydrated;
+      }
+    } catch {
+      /* A fresh game still works when browser storage is unavailable. */
+    }
+    return createGame(false);
+  }
+
+  save() {
+    const persist = () => {
+      try {
+        localStorage.setItem(LocalSession.SAVE_KEY, JSON.stringify({ version: 6, state: saveableState(this.state) }));
+      } catch {
+        /* Storage can be disabled in private browsing. */
+      }
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(persist, { timeout: 1000 });
+    else setTimeout(persist, 0);
+  }
+
+  tick(dt) {
+    if (document.hidden) return;
+    if (!this.state.finished) {
+      for (let i = 0; i < this.state.speed; i++) stepGame(this.state, dt);
+    }
+    this.saveTimer += dt;
+    if (this.saveTimer > 8) {
+      this.saveTimer = 0;
+      this.save();
+    }
+  }
+
+  async send(rawCmd) {
+    const cmd = sanitizeCommand(rawCmd);
+    if (!cmd) return { ok: false, message: 'Lệnh không hợp lệ.' };
+    const result = applyCommand(this.state, cmd, 'Bạn');
+    this.state = result.state;
+    if (cmd.type === 'restart') {
+      try {
+        localStorage.removeItem(LocalSession.SAVE_KEY);
+      } catch {}
+    }
+    return { ok: result.ok, message: result.message };
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+class RemoteSession extends BaseSession {
+  constructor(params) {
+    super();
+    this.mode = 'remote';
+    this.url = params.get('server') || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+    this.adminKey = RemoteSession.takeAdminKey(params);
+    this.socket = null;
+    this.retryMs = 1000;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.frames = []; // recent motion frames for smooth interpolation
+    this.ready = new Promise(resolve => { this.resolveReady = resolve; });
+    this.status = { online: false, players: 0, text: 'Đang kết nối máy chủ…' };
+    this.connect();
+  }
+
+  /** Reads ?admin=KEY once, keeps it for this tab and removes it from the address bar. */
+  static takeAdminKey(params) {
+    const fromUrl = params.get('admin');
+    try {
+      // ?logout drops the admin key kept in this tab.
+      if (params.has('logout')) {
+        sessionStorage.removeItem(ADMIN_KEY_STORAGE);
+        params.delete('logout');
+        const query = params.toString();
+        history.replaceState(null, '', location.pathname + (query ? `?${query}` : '') + location.hash);
+        return '';
+      }
+      if (fromUrl) {
+        sessionStorage.setItem(ADMIN_KEY_STORAGE, fromUrl);
+        params.delete('admin');
+        const query = params.toString();
+        history.replaceState(null, '', location.pathname + (query ? `?${query}` : '') + location.hash);
+      }
+      return sessionStorage.getItem(ADMIN_KEY_STORAGE) || fromUrl || '';
+    } catch {
+      return fromUrl || '';
+    }
+  }
+
+  connect() {
+    let socket;
+    try {
+      socket = new WebSocket(this.url);
+    } catch (error) {
+      this.setStatus({ online: false, text: `Không kết nối được: ${error.message}` });
+      return;
+    }
+    this.socket = socket;
+
+    socket.addEventListener('open', () => {
+      socket.send(JSON.stringify({ t: 'hello', adminKey: this.adminKey || undefined }));
+    });
+
+    socket.addEventListener('message', event => {
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      this.handle(msg);
+    });
+
+    socket.addEventListener('close', event => {
+      if (this.socket !== socket) return;
+      this.socket = null;
+      for (const [, p] of this.pending) p.resolve({ ok: false, message: 'Mất kết nối máy chủ.' });
+      this.pending.clear();
+      const reason = event.code === 4008 ? 'Gửi lệnh quá nhanh, đang kết nối lại…' : 'Mất kết nối, đang thử lại…';
+      this.setStatus({ online: false, text: reason });
+      // A refused connection can mean the login expired: check before retrying.
+      fetch('/api/me', { credentials: 'same-origin' })
+        .then(res => { if (res.status === 401) this.setStatus({ needLogin: true, text: 'Phiên đăng nhập đã hết hạn.' }); })
+        .catch(() => {});
+      setTimeout(() => this.connect(), this.retryMs);
+      this.retryMs = Math.min(this.retryMs * 2, 10_000);
+    });
+  }
+
+  handle(msg) {
+    switch (msg.t) {
+      case 'welcome':
+        this.retryMs = 1000;
+        this.isAdmin = Boolean(msg.you?.isAdmin);
+        this.account = { id: msg.you?.accountId, name: msg.you?.name };
+        this.myAgentId = msg.you?.agentId ?? null;
+        this.state = msg.state;
+        this.frames = [];
+        this.pushFrame(msg.motion);
+        this.applyMotion(performance.now());
+        this.setStatus({ online: true, players: msg.players, text: '' });
+        this.resolveReady();
+        break;
+      case 'state':
+        this.state = msg.state;
+        this.applyMotion(performance.now());
+        break;
+      case 'motion':
+        this.pushFrame(msg.motion);
+        break;
+      case 'players':
+        this.setStatus({ players: msg.count });
+        break;
+      case 'ack': {
+        const p = this.pending.get(msg.id);
+        if (p) {
+          this.pending.delete(msg.id);
+          clearTimeout(p.timer);
+          p.resolve({ ok: msg.ok, message: msg.message });
+        }
+        break;
+      }
+    }
+  }
+
+  pushFrame(motion) {
+    if (!motion) return;
+    this.frames.push({ ...motion, at: performance.now(), index: null });
+    if (this.frames.length > 12) this.frames.shift();
+  }
+
+  tick() {
+    if (this.state) this.applyMotion(performance.now());
+  }
+
+  /** Places NPCs between the two server frames around (now - delay), so movement looks smooth. */
+  applyMotion(now) {
+    const frames = this.frames;
+    if (!frames.length || !this.state) return;
+    const renderAt = now - INTERP_DELAY_MS;
+    let a = frames[0];
+    let b = frames[frames.length - 1];
+    for (let i = frames.length - 1; i > 0; i--) {
+      if (frames[i - 1].at <= renderAt) {
+        a = frames[i - 1];
+        b = frames[i];
+        break;
+      }
+    }
+    const span = b.at - a.at;
+    const k = span > 0 ? Math.max(0, Math.min(1, (renderAt - a.at) / span)) : 1;
+
+    let timeB = b.time;
+    if (timeB < a.time - DAY_SECONDS / 2) timeB += DAY_SECONDS; // crossed midnight
+    this.state.time = (a.time + (timeB - a.time) * k) % DAY_SECONDS;
+    this.state.day = k < 1 ? a.day : b.day;
+
+    // Frames list NPCs as [id, x, z, heading, speed, phase, task]; match them by id
+    // because agents can join between two frames.
+    const byIdA = frameIndex(a);
+    const byIdB = frameIndex(b);
+    for (const npc of this.state.npcs) {
+      const pb = byIdB.get(npc.id);
+      if (!pb) continue;
+      const pa = byIdA.get(npc.id) || pb;
+      npc.x = pa[1] + (pb[1] - pa[1]) * k;
+      npc.z = pa[2] + (pb[2] - pa[2]) * k;
+      let dh = pb[3] - pa[3];
+      dh = Math.atan2(Math.sin(dh), Math.cos(dh)); // shortest turn
+      npc.heading = pa[3] + dh * k;
+      npc.moveSpeed = pb[4];
+      npc.phase = pb[5];
+      npc.task = pb[6];
+    }
+  }
+
+  send(cmd) {
+    const socket = this.socket;
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({ ok: false, message: 'Chưa kết nối được máy chủ.' });
+    }
+    const id = this.nextId++;
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        resolve({ ok: false, message: 'Máy chủ không phản hồi.' });
+      }, COMMAND_TIMEOUT_MS);
+      this.pending.set(id, { resolve, timer });
+      socket.send(JSON.stringify({ t: 'cmd', id, cmd }));
+    });
+  }
+}
+
+function frameIndex(frame) {
+  if (!frame.index) frame.index = new Map(frame.npcs.map(row => [row[0], row]));
+  return frame.index;
+}

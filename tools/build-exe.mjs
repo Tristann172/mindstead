@@ -2,13 +2,13 @@ import { existsSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 
-const root = resolve('.');
-const playHtml = resolve(root, 'play.html');
-const sourceCs = resolve(root, 'scripts/launcher.cs');
-const outExe = resolve(root, 'Mindstead.exe');
+const root = resolve(import.meta.dirname, '..');
+const playHtml = resolve(root, 'dist/play.html');
+const sourceCs = resolve(root, 'tools/launcher.cs');
+const outExe = resolve(root, 'dist/Mindstead.exe');
 
 if (!existsSync(playHtml)) {
-  throw new Error('play.html not found — run `node build.mjs` first.');
+  throw new Error('play.html not found — run `npm run build:play` first.');
 }
 
 const cscCandidates = [

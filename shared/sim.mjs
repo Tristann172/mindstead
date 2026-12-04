@@ -557,6 +557,76 @@ const PRIORITIES = {
 const clamp = v => Math.max(0, Math.min(100, v));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
+/** Number of character looks baked into the 3D model (An Kha, Phúc, Lành, Mộc). */
+export const LOOK_COUNT = 4;
+/** Ids below this belong to the 4 village NPCs; player agents get ids from here up. */
+export const FIRST_PLAYER_NPC_ID = 100;
+
+function makeNpc({ id, name, skill, look, x, z, ownerId = null }) {
+  return {
+    id, name, skill, look, ownerId, spawnX: x, spawnZ: z, x, z,
+    heading: Math.atan2(2.85 - z, -1 - x), moveSpeed: 0,
+    hunger: 88, thirst: 88, energy: 92, warmth: 92, carry: null, carryAmount: 0,
+    task: null, action: null, path: [], targetKey: '', phase: 'idle', work: 0, recover: 0, actionElapsed: 0, repathCooldown: 0,
+    activity: 'Ở trại', currentBiome: 'lake_camp', rl: createAgentMemory(name),
+    pendingReward: 0, pendingReason: '', lastStateKey: null, lastAction: null, topChoices: [],
+  };
+}
+
+export function findNpc(state, id) {
+  return state.npcs.find(n => n.id === id) || null;
+}
+
+/** Picks a walkable spot around the camp for a new player agent. */
+function playerSpawn(state, id) {
+  for (let k = 0; k < 24; k++) {
+    const a = id * 2.39996 + k * 0.7;
+    const r = 6 + (k % 4) * 1.5;
+    const x = Math.cos(a) * r, z = 4 + Math.sin(a) * r;
+    if (canWalk(x, z, state)) return { x, z };
+  }
+  return { x: 0.8, z: 5.8 };
+}
+
+/**
+ * Adds the agent that belongs to a player account (or returns the existing one).
+ * Each account owns exactly one agent; it stays in the world while the player is offline.
+ */
+export function addPlayerAgent(state, ownerId, name) {
+  const existing = state.npcs.find(n => n.ownerId === ownerId);
+  if (existing) return existing;
+  const id = Math.max(FIRST_PLAYER_NPC_ID, state.nextNpcId || FIRST_PLAYER_NPC_ID);
+  state.nextNpcId = id + 1;
+  const look = id % LOOK_COUNT;
+  const spot = playerSpawn(state, id);
+  const npc = makeNpc({ id, name, skill: SKILLS[look], look, x: spot.x, z: spot.z, ownerId });
+  state.npcs.push(npc);
+  log(state, `${name} gia nhập trại.`);
+  return npc;
+}
+
+/**
+ * New round: fresh world, village NPCs reset, player agents come back to camp.
+ * Player agents always keep what they learned; village NPCs keep it only if asked.
+ */
+export function startNewRound(prev, { keepVillagerMemory = false } = {}) {
+  const next = createGame(false);
+  next.nextNpcId = prev.nextNpcId;
+  if (keepVillagerMemory) {
+    for (const npc of next.npcs) {
+      const old = findNpc(prev, npc.id);
+      if (old) npc.rl = old.rl;
+    }
+  }
+  for (const old of prev.npcs) {
+    if (old.ownerId == null) continue;
+    const npc = makeNpc({ id: old.id, name: old.name, skill: old.skill, look: old.look, x: old.spawnX, z: old.spawnZ, ownerId: old.ownerId });
+    npc.rl = old.rl;
+    next.npcs.push(npc);
+  }
+  return next;
+}
+
 export function createGame(controlled = false) {
   return {
     time: 85,
@@ -577,21 +647,28 @@ export function createGame(controlled = false) {
     incident: { type: 'none', name: 'Trời yên', remaining: 0, cooldown: DAY_SECONDS * 0.42 },
     beacons: [],
     nodes: NODES.map(n => ({ ...n })),
-    npcs: NAMES.map((name, i) => ({
-      id: i, name, skill: SKILLS[i], x: SPAWN[i][0], z: SPAWN[i][1],
-      heading: Math.atan2(2.85 - SPAWN[i][1], -1 - SPAWN[i][0]), moveSpeed: 0,
-      hunger: 88, thirst: 88, energy: 92, warmth: 92, carry: null, carryAmount: 0,
-      task: null, action: null, path: [], targetKey: '', phase: 'idle', work: 0, recover: 0, actionElapsed: 0, repathCooldown: 0,
-      activity: 'Ở trại', currentBiome: 'lake_camp', rl: createAgentMemory(name),
-      pendingReward: 0, pendingReason: '', lastStateKey: null, lastAction: null, topChoices: [],
-    })),
+    nextNpcId: FIRST_PLAYER_NPC_ID,
+    npcs: NAMES.map((name, i) => makeNpc({ id: i, name, skill: SKILLS[i], look: i, x: SPAWN[i][0], z: SPAWN[i][1] })),
     log: ['Ngày 1 · Mô hình 3D 5 vùng khởi động với Reinforcement Learning cho từng nhân vật.'],
   };
 }
 
 export function hydrateGame(saved, defaultControlled = false) {
-  if (!saved || !Array.isArray(saved.npcs) || saved.npcs.length !== 4) return null;
+  if (!saved || !Array.isArray(saved.npcs) || saved.npcs.length < NAMES.length) return null;
   const fresh = createGame(defaultControlled);
+  const restoreRl = (name, old) => old.rl && typeof old.rl === 'object'
+    ? { ...createAgentMemory(name), ...old.rl, recentRewards: (old.rl.recentRewards || []).slice(-25), lessons: (old.rl.lessons || []).slice(0, 5) }
+    : createAgentMemory(name);
+  const transient = { path: [], targetKey: '', repathCooldown: 0, moveSpeed: 0 };
+  // Saves from before accounts existed have villagers at index 0-3 without ids beyond that.
+  const savedVillager = i => saved.npcs.find(n => n.id === i && n.ownerId == null) || saved.npcs[i] || {};
+  const players = saved.npcs
+    .filter(n => n && n.ownerId != null && Number.isInteger(n.id))
+    .map(old => {
+      const base = makeNpc({ id: old.id, name: old.name, skill: old.skill, look: old.look ?? old.id % LOOK_COUNT, x: old.spawnX ?? 0.8, z: old.spawnZ ?? 5.8, ownerId: old.ownerId });
+      return { ...base, ...old, ...transient, rl: restoreRl(base.name, old) };
+    });
+  const maxPlayerId = players.reduce((m, n) => Math.max(m, n.id + 1), FIRST_PLAYER_NPC_ID);
   return {
     ...fresh,
     ...saved,
@@ -604,13 +681,14 @@ export function hydrateGame(saved, defaultControlled = false) {
       const old = Array.isArray(saved.nodes) ? saved.nodes.find(n => n.id === base.id) : null;
       return old ? { ...base, amount: old.amount ?? base.amount } : base;
     }),
-    npcs: fresh.npcs.map((base, i) => {
-      const old = saved.npcs[i] || {};
-      const rl = old.rl && typeof old.rl === 'object'
-        ? { ...createAgentMemory(base.name), ...old.rl, recentRewards: (old.rl.recentRewards || []).slice(-25), lessons: (old.rl.lessons || []).slice(0, 5) }
-        : createAgentMemory(base.name);
-      return { ...base, ...old, id: i, name: base.name, skill: base.skill, path: [], targetKey: '', repathCooldown: 0, moveSpeed: 0, rl };
-    }),
+    nextNpcId: Math.max(maxPlayerId, Number.isInteger(saved.nextNpcId) ? saved.nextNpcId : 0),
+    npcs: [
+      ...fresh.npcs.map((base, i) => {
+        const old = savedVillager(i);
+        return { ...base, ...old, ...transient, id: i, name: base.name, skill: base.skill, look: base.look, ownerId: null, spawnX: base.spawnX, spawnZ: base.spawnZ, rl: restoreRl(base.name, old) };
+      }),
+      ...players,
+    ],
   };
 }
 
@@ -671,8 +749,8 @@ export function toggleBeacon(state, x, z, label = 'Biển cảnh báo') {
   return true;
 }
 
-export function giveFeedback(state, npcIdx, delta) {
-  const npc = state.npcs[npcIdx];
+export function giveFeedback(state, npcId, delta) {
+  const npc = findNpc(state, npcId);
   if (!npc || !npc.lastStateKey || !npc.lastAction) return false;
   const agent = npc.rl;
   if (!agent.q[npc.lastStateKey]) agent.q[npc.lastStateKey] = {};
@@ -773,10 +851,12 @@ function turnToward(current, target, maxStep) {
 
 function personalTarget(state, npc, rawTarget, isCamp = false, radius = 1.45) {
   if (isCamp) {
-    const slot = CAMP_SLOTS[npc.id % CAMP_SLOTS.length];
-    if (canWalk(slot.x, slot.z, state)) return slot;
+    // The 4 villagers have fixed seats by the fire; player agents spread out around them.
+    const slot = npc.id < CAMP_SLOTS.length ? CAMP_SLOTS[npc.id] : null;
+    if (slot && canWalk(slot.x, slot.z, state)) return slot;
+    if (!slot) radius = 2.6 + (npc.id % 3) * 1.1;
   }
-  const baseAngle = npc.id * (Math.PI / 2) + 0.35;
+  const baseAngle = npc.id < CAMP_SLOTS.length ? npc.id * (Math.PI / 2) + 0.35 : npc.id * 2.39996;
   const offsets = [0, 0.55, -0.55, 1.1, -1.1, 1.75, -1.75, Math.PI];
   for (let k = 0; k < offsets.length; k++) {
     const a = baseAngle + offsets[k];
@@ -1013,7 +1093,7 @@ function stepNpc(state, npc, dt) {
     state.exhaustions++;
     log(state, `${npc.name} kiệt sức tại ${terrain.biome.name}, đưa về trại hồi phục!`);
     finishRLStep(state, npc, -26, 'Kiệt sức ngoài trời');
-    npc.x = SPAWN[npc.id][0]; npc.z = SPAWN[npc.id][1];
+    npc.x = npc.spawnX; npc.z = npc.spawnZ;
     npc.energy = 58; npc.warmth = 78; npc.carry = null; npc.carryAmount = 0; npc.recover = 3;
     npc.phase = 'work'; npc.activity = 'Hồi phục tại trại';
     if (state.npcs.every(n => n.energy < 8)) {
@@ -1028,7 +1108,7 @@ function stepNpc(state, npc, dt) {
   if (npc.actionElapsed > 48 && !npc.carry) { finishRLStep(state, npc, -4, 'Hết giờ hoàn thành mục tiêu'); return; }
 
   if (npc.task?.startsWith('assist:')) {
-    const ally = state.npcs[Number(npc.task.split(':')[1])];
+    const ally = findNpc(state, Number(npc.task.split(':')[1]));
     if (!ally || ally.energy >= 55) { finishRLStep(state, npc, 4); return; }
     if (!move(state, npc, ally, dt, terrain, 2.25)) { npc.phase = 'walk'; npc.activity = `Đến hỗ trợ ${ally.name}`; return; }
     npc.phase = 'work';
