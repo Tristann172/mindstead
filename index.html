@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bờ Hồ Trăng Sương · Sinh tồn Đa Địa Hình & RL</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#131d19;color:#f3ead6;font:14px/1.38 system-ui,sans-serif}
+  .viewport{position:relative;width:100vw;height:100dvh;overflow:hidden;background:#263932}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+  canvas:active{cursor:grabbing}
+  .loading-msg{position:absolute;inset:0;display:grid;place-items:center;background:#14201ce8;color:#f3ead6;font-size:15px;z-index:40}
+  .loading-msg[hidden]{display:none}
+
+  .glass{background:rgba(14,24,20,0.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(116,144,121,0.42);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,0.28)}
+
+  .hud-tl{position:absolute;top:12px;left:12px;padding:8px 12px;max-width:min(540px,calc(100vw - 260px));z-index:10;pointer-events:auto}
+  .hud-row1{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .brand{font:600 16px/1.1 'Cambria','Times New Roman',serif;color:#f4ce90;letter-spacing:0.2px}
+  .meta{font-size:12.5px;color:#c7d8cb;font-variant-numeric:tabular-nums}
+  .pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:rgba(36,56,45,0.85);border:1px solid rgba(114,144,121,0.55);font-size:12px;color:#f3ead6;font-variant-numeric:tabular-nums}
+  .pill.active{background:rgba(116,52,38,0.92);border-color:#eb9b78;color:#ffe6d6}
+  .hud-row2{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:5px;font-size:12.5px;color:#dbe6dc}
+  .hud-row2 strong{color:#f0cf96;font-weight:600}
+
+  .hud-tr{position:absolute;top:12px;right:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;z-index:15}
+  .cam-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;font-size:12.5px;color:#f3ead6}
+  .cam-pill.locked{border-color:#e5bf7d;background:rgba(66,52,32,0.88);color:#ffe9bf}
+  .cam-unlock{background:none;border:none;color:#ffe4af;padding:0 2px;min-height:auto;font-size:15px;line-height:1;cursor:pointer}
+  .cam-unlock[hidden]{display:none}
+
+  button,select{font:inherit;font-size:12.5px;color:#f3ead6;background:rgba(28,44,36,0.84);border:1px solid rgba(124,152,130,0.55);border-radius:8px;padding:6px 10px;min-height:34px;cursor:pointer;transition:background .15s,border-color .15s}
+  button:hover{background:rgba(48,72,58,0.92);border-color:#9bb6a0}
+  button[aria-pressed=true]{background:rgba(104,82,55,0.92);border-color:#e5bf7d;color:#fff2d6}
+  button:focus-visible,select:focus-visible{outline:2px solid #f0cf96;outline-offset:2px}
+
+  .dock-bottom{position:absolute;left:12px;right:12px;bottom:12px;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;z-index:10}
+  .hint{padding:4px 11px;border-radius:999px;font-size:12px;color:#d6e4d8;background:rgba(14,24,20,0.68);border:1px solid rgba(116,144,121,0.34);pointer-events:none;text-align:center;max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dock-bar{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;padding:6px 8px;pointer-events:auto;max-width:100%}
+  .chips{display:flex;gap:5px;flex-wrap:wrap;justify-content:center}
+  .chip{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;min-height:32px;border-radius:8px;font-size:12.5px;background:rgba(29,45,37,0.85)}
+  .chip .biome-tag{font-size:11px;color:#9cc0ad}
+  .chip[aria-pressed=true]{background:rgba(104,82,55,0.95);border-color:#e5bf7d}
+  .sep{width:1px;height:20px;background:rgba(124,152,130,0.35)}
+  .map-tools{display:flex;gap:4px;flex-wrap:wrap;justify-content:center}
+  .map-tools button{padding:5px 8px;min-height:32px;min-width:32px;font-size:12px}
+  .map-tools button.zoom-btn{font-size:16px;padding:3px 9px}
+
+  .drawer{position:absolute;top:56px;right:12px;width:min(410px,calc(100vw - 24px));max-height:calc(100dvh - 156px);overflow-y:auto;padding:12px;z-index:25}
+  .drawer[hidden]{display:none}
+  .drawer-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+  .drawer-head h2{margin:0;font:600 16px/1.2 'Cambria','Times New Roman',serif;color:#f4ce90}
+  .drawer-sub{font-size:12px;color:#b7c9bb;margin:0 0 8px}
+  .bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+  .bar label{display:flex;gap:5px;align-items:center;font-size:12px;color:#c9d7c9}
+  .status-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:10px}
+  .npc-detail{background:rgba(28,44,36,0.82);border:1px solid rgba(112,140,118,0.45);border-radius:8px;padding:7px 9px;text-align:left;width:100%}
+  .npc-detail[aria-pressed=true]{border-color:#e5bf7d;background:rgba(70,56,36,0.68)}
+  .npc-head{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+  .npc-head strong{color:#f4ce90;font-size:13px}.npc-head span{font-size:11px;color:#9fc2af}
+  .npc-detail p{margin:3px 0 0;font-size:11.5px;color:#cddacd}
+  .inspector{background:rgba(20,33,27,0.82);border:1px solid rgba(102,130,108,0.45);border-radius:8px;padding:10px}
+  .insp-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+  .insp-top h3{margin:0;font:600 14.5px/1.2 'Cambria','Times New Roman',serif;color:#f4ce90}
+  .insp-stats{font-size:11.5px;color:#c0d3c4;margin-bottom:6px}
+  .insp-actions{display:flex;gap:6px;flex-wrap:wrap}
+  .insp-actions button{min-height:30px;padding:4px 8px;font-size:12px}
+  .q-list{display:flex;flex-direction:column;gap:5px;margin-bottom:8px}
+  .q-item{background:rgba(32,48,39,0.82);border:1px solid rgba(84,110,90,0.5);border-radius:6px;padding:5px 8px;font-size:12px}
+  .q-row{display:flex;justify-content:space-between;margin-bottom:3px}
+  .q-bar{height:5px;background:#101914;border-radius:3px;overflow:hidden}.q-fill{height:100%;background:#e3b973}
+  .lessons{margin:4px 0 0;padding-left:17px;font-size:12px;color:#c8d8ca}
+  .lessons li{margin:2px 0}
+  .log{color:#bfcfbe;padding-top:8px;font-size:12.5px}.log summary{cursor:pointer}.log ul{margin:6px 0 0;padding-left:18px;font-size:12px}
+
+  .touch{display:none;position:absolute;left:12px;bottom:92px;z-index:12;pointer-events:auto}
+  .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+  .pad button{min-width:40px;min-height:40px;padding:0}
+  .pad button:first-child{grid-column:2}.pad button:nth-child(2){grid-column:1;grid-row:2}.pad button:nth-child(3){grid-column:2;grid-row:2}.pad button:nth-child(4){grid-column:3;grid-row:2}
+
+  @media(max-width:860px){
+    .hud-tl{top:8px;left:8px;right:8px;max-width:none;padding:6px 9px}
+    .hud-tr{top:auto;right:8px;bottom:108px}
+    .sep{display:none}
+    .hint{display:none}
+    .dock-bottom{left:8px;right:8px;bottom:8px}
+    .dock-bar{padding:5px 6px;gap:5px}
+    .drawer{top:8px;right:8px;width:calc(100vw - 16px);max-height:calc(100dvh - 120px)}
+    .touch{display:block;bottom:108px;left:8px}
+  }
+</style>
+</head>
+<body>
+<div class="viewport">
+  <canvas id="scene" aria-label="Bản đồ sinh tồn 3D 5 vùng địa hình với các NPC tự học bằng Reinforcement Learning"></canvas>
+  <div id="loading" class="loading-msg">Đang tải mô hình 3D Bờ Hồ Trăng Sương…</div>
+
+  <div class="hud-tl glass">
+    <div class="hud-row1">
+      <span class="brand">Bờ Hồ Trăng Sương</span>
+      <span class="meta" id="day-label">Ngày 1 · 06:00</span>
+      <span id="fps-badge" class="pill">-- FPS</span>
+      <span id="incident-pill" class="pill">Trời yên</span>
+    </div>
+    <div class="hud-row2">
+      <span id="stock"></span>
+      <span>Trú <strong id="shelter"></strong> · Vườn <strong id="garden"></strong> · Bếp <strong id="hearth"></strong></span>
+    </div>
+  </div>
+
+  <div class="hud-tr">
+    <div id="cam-pill" class="glass cam-pill">
+      <span id="view-label">Camera tự do</span>
+      <button id="unlock-cam" class="cam-unlock" type="button" title="Mở khóa camera (WASD / Esc)" hidden>×</button>
+    </div>
+    <button id="speed" aria-pressed="false">1×</button>
+    <button id="drawer-toggle" type="button" aria-expanded="false">RL &amp; Cài đặt</button>
+  </div>
+
+  <div class="touch" aria-label="Di chuyển camera">
+    <div class="pad">
+      <button type="button" data-hold="up">↑</button>
+      <button type="button" data-hold="left">←</button>
+      <button type="button" data-hold="down">↓</button>
+      <button type="button" data-hold="right">→</button>
+    </div>
+  </div>
+
+  <div class="dock-bottom">
+    <div class="hint" id="hint">WASD di chuyển camera tự do · Bấm vào nhân vật để khóa góc nhìn · Kéo chuột xoay · Lăn chuột zoom</div>
+    <div class="dock-bar glass">
+      <div class="chips" id="people" aria-label="Chọn nhân vật để khóa camera"></div>
+      <span class="sep" aria-hidden="true"></span>
+      <div class="map-tools" aria-label="Chuyển vùng và thu phóng">
+        <button type="button" data-cam="biome:lake_camp">Trại</button>
+        <button type="button" data-cam="biome:deep_forest">Rừng</button>
+        <button type="button" data-cam="biome:rocky_gorge">Bãi đá</button>
+        <button type="button" data-cam="biome:reed_marsh">Đầm lầy</button>
+        <button type="button" data-cam="biome:ancient_ruins">Tàn tích</button>
+        <button id="map-out" class="zoom-btn" type="button" aria-label="Thu nhỏ bản đồ">−</button>
+        <button id="map-in" class="zoom-btn" type="button" aria-label="Phóng to bản đồ">+</button>
+      </div>
+    </div>
+  </div>
+
+  <aside class="drawer glass" id="drawer" aria-label="Bảng điều khiển và tâm trí RL" hidden>
+    <div class="drawer-head">
+      <h2>Điều phối &amp; Tâm trí RL</h2>
+      <button id="drawer-close" type="button" aria-label="Đóng bảng">Đóng</button>
+    </div>
+    <p class="drawer-sub" id="goal">Sống qua 7 ngày, xây nơi trú và huấn luyện NPC thích nghi biến cố.</p>
+
+    <div class="bar">
+      <label>Ưu tiên
+        <select id="priority">
+          <option value="balanced">Cân bằng</option>
+          <option value="water">Nước</option>
+          <option value="food">Thức ăn</option>
+          <option value="shelter">Nơi trú &amp; gỗ</option>
+          <option value="coal">Than &amp; đá</option>
+        </select>
+      </label>
+      <label>Biến cố
+        <select id="incident-select">
+          <option value="storm">Đêm Bão Lớn</option>
+          <option value="fog">Sương Mù Dày</option>
+          <option value="drought">Hạn Hán</option>
+          <option value="rockslide">Đá Lở</option>
+          <option value="none">Trời yên</option>
+        </select>
+      </label>
+      <button id="trigger-incident" type="button">Kích hoạt biến cố</button>
+      <button id="beacon-btn" type="button">Cắm biển cảnh báo</button>
+      <button id="restart" type="button">Ván mới</button>
+      <button id="reset-rl" type="button">Reset RL</button>
+    </div>
+
+    <div class="status-grid" id="people-details"></div>
+
+    <section class="inspector" id="rl-inspector" aria-label="Bảng tâm trí Reinforcement Learning của NPC">
+      <div class="insp-top">
+        <h3 id="insp-title">Tâm trí RL · An Kha</h3>
+        <div class="insp-actions">
+          <button id="feedback-good" type="button">👍 Khen (+15)</button>
+          <button id="feedback-bad" type="button">⚠️ Nhắc (-15)</button>
+        </div>
+      </div>
+      <div class="insp-stats" id="insp-stats"></div>
+      <div style="font-size:12px;color:#b7c9bb;margin-bottom:5px">Trạng thái: <strong id="insp-state" style="color:#f3ead6"></strong></div>
+      <div class="q-list" id="insp-q"></div>
+      <div style="font-size:12px;color:#b7c9bb;margin-bottom:3px">Bài học vừa rút ra từ biến cố:</div>
+      <ul class="lessons" id="insp-lessons"></ul>
+    </section>
+
+    <details class="log"><summary>Nhật ký trại &amp; biến cố</summary><ul id="events"></ul></details>
+  </aside>
+</div>
+<script type="importmap">{"imports":{"ben-three":"./vendor/three/three.module.js"}}</script>
+<script type="module" src="./game.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bờ Hồ Trăng Sương · Bộ ảnh 360°</title>
+<style>
+  *{box-sizing:border-box}body{margin:0;background:#15221f;color:#f6efd9;font:16px/1.5 system-ui,sans-serif}
+  main{max-width:1500px;margin:auto;padding:22px}h1{font:clamp(30px,4vw,54px)/1.05 Georgia,serif;margin:0 0 8px}
+  p{margin:0 0 18px;color:#c4d3c4}.viewer{background:#0d1715;border:1px solid #647b6b;overflow:hidden}
+  .viewer img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;user-select:none;touch-action:pan-y;cursor:grab}
+  .viewer img:active{cursor:grabbing}.controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0 24px}
+  button,.download{border:1px solid #8aa08a;background:#2b4236;color:#f6efd9;padding:9px 14px;font:inherit;cursor:pointer;text-decoration:none}
+  button:hover,.download:hover,button[aria-current=true]{background:#6b573d;border-color:#e7c383}
+  input[type=range]{flex:1;min-width:180px;accent-color:#e8c488}#angle{min-width:155px;font-weight:700;color:#f1d69c}
+  .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.tile{padding:0;text-align:left;overflow:hidden}
+  .tile img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}.tile span{display:block;padding:7px 10px}
+  small{display:block;margin:20px 0;color:#afc1b6}@media(max-width:800px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:12px}}
+</style>
+</head>
+<body><main>
+  <h1>Bờ Hồ Trăng Sương · 360°</h1>
+  <p>8 góc nhìn cách nhau 45° quanh trại. Kéo ảnh, dùng phím ← → hoặc chọn ảnh bên dưới để xem trọn vòng.</p>
+  <div class="viewer"><img id="hero" src="./assets/bo-ho-trang-suong-360/000-bac.png" alt="Góc Bắc, nhìn từ rừng thông về trại" draggable="false"></div>
+  <div class="controls">
+    <button id="prev" type="button" aria-label="Góc trước">←</button>
+    <strong id="angle" aria-live="polite">0° · Bắc</strong>
+    <input id="dial" type="range" min="0" max="7" step="1" value="0" aria-label="Góc nhìn 360 độ">
+    <button id="next" type="button" aria-label="Góc tiếp theo">→</button>
+    <a class="download" id="original" href="./assets/bo-ho-trang-suong-360/000-bac.png" download>Tải ảnh góc này</a>
+    <a class="download" href="./bo-ho-trang-suong-360.zip" download>Tải cả 8 ảnh</a>
+  </div>
+  <div class="grid" id="grid" aria-label="Tám góc nhìn"></div>
+  <small>Đây là bộ ảnh concept cho 8 hướng quan sát, gồm ảnh tham chiếu bạn gửi ở góc Tây Nam. Các ảnh được tạo riêng từng góc nên chi tiết nhỏ chưa khớp tuyệt đối như ảnh chụp từ một mô hình 3D duy nhất.</small>
+</main>
+<script>
+const views=[
+  [0,'Bắc','000-bac.png','Rừng thông và khu nhặt gỗ'],
+  [45,'Đông Bắc','045-dong-bac.png','Mạch nước và bờ hồ'],
+  [90,'Đông','090-dong.png','Mặt hồ nhìn về trại'],
+  [135,'Đông Nam','135-dong-nam.png','Bờ hồ và vườn trồng'],
+  [180,'Nam','180-nam.png','Vườn trồng nhìn về trại'],
+  [225,'Tây Nam','225-tay-nam-tham-chieu.png','Góc tham chiếu bạn gửi'],
+  [270,'Tây','270-tay.png','Vườn quả nhìn ra hồ'],
+  [315,'Tây Bắc','315-tay-bac.png','Rừng thông và bụi quả'],
+];
+const base='./assets/bo-ho-trang-suong-360/';
+const hero=document.querySelector('#hero'),angle=document.querySelector('#angle');
+const dial=document.querySelector('#dial'),original=document.querySelector('#original');
+const grid=document.querySelector('#grid');
+let selected=0,dragX=null;
+views.forEach(([degree,name,file,detail],index)=>{
+  const button=document.createElement('button');button.type='button';button.className='tile';
+  button.setAttribute('aria-label',`${degree} độ, ${name}: ${detail}`);
+  const image=document.createElement('img');image.src=base+file;image.alt='';image.loading='lazy';
+  const caption=document.createElement('span');caption.textContent=`${degree}° · ${name}`;
+  button.append(image,caption);button.addEventListener('click',()=>show(index));grid.append(button);
+});
+function show(index){
+  selected=(index+views.length)%views.length;
+  const [degree,name,file,detail]=views[selected];
+  hero.src=base+file;hero.alt=`${degree} độ, ${name}: ${detail}`;
+  angle.textContent=`${degree}° · ${name}`;dial.value=selected;original.href=base+file;
+  [...grid.children].forEach((button,i)=>button.setAttribute('aria-current',String(i===selected)));
+}
+document.querySelector('#prev').addEventListener('click',()=>show(selected-1));
+document.querySelector('#next').addEventListener('click',()=>show(selected+1));
+dial.addEventListener('input',()=>show(Number(dial.value)));
+document.addEventListener('keydown',event=>{
+  if(event.target===dial)return;
+  if(event.key==='ArrowLeft'){show(selected-1);event.preventDefault();}
+  if(event.key==='ArrowRight'){show(selected+1);event.preventDefault();}
+});
+hero.addEventListener('pointerdown',event=>{dragX=event.clientX;hero.setPointerCapture(event.pointerId);});
+hero.addEventListener('pointermove',event=>{
+  if(dragX===null)return;
+  const delta=event.clientX-dragX;
+  if(Math.abs(delta)>75){show(selected+(delta<0?1:-1));dragX=event.clientX;}
+});
+for(const type of ['pointerup','pointercancel','lostpointercapture'])hero.addEventListener(type,()=>{dragX=null;});
+show(0);
+</script>
+</body></html>

@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bờ Hồ Trăng Sương · Phác thảo 360° Địa hình Mở rộng</title>
+<style>
+  *{box-sizing:border-box}body{margin:0;background:#15221f;color:#f6efd9;font:16px/1.5 system-ui,sans-serif}
+  main{max-width:1500px;margin:auto;padding:22px}h1{font:clamp(28px,4vw,50px)/1.08 Georgia,serif;margin:0 0 8px}
+  p{margin:0 0 16px;color:#c4d3c4}
+  .tabs{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 18px}
+  .tab{border:1px solid #647b6b;background:#1d2f29;color:#f6efd9;padding:10px 15px;font:inherit;cursor:pointer;display:flex;align-items:center;gap:8px}
+  .tab:hover,.tab[aria-selected=true]{background:#6b573d;border-color:#e7c383}
+  .badge{font-size:12px;padding:2px 7px;border-radius:999px;background:#2b4236;color:#d6e3d6}
+  .tab[aria-selected=true] .badge{background:#473824;color:#f6e2b3}
+  .meta{background:#101c19;border:1px solid #496054;padding:14px 16px;margin:0 0 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+  .meta strong{display:block;color:#f1d69c;font-size:13px;text-transform:uppercase;letter-spacing:.04em}
+  .meta span{font-size:14px;color:#d3dfd6}
+  .viewer{background:#0d1715;border:1px solid #647b6b;overflow:hidden;position:relative}
+  .viewer img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;user-select:none;touch-action:pan-y;cursor:grab}
+  .viewer img:active{cursor:grabbing}
+  .placeholder{aspect-ratio:16/9;display:grid;place-items:center;text-align:center;padding:32px;color:#b8cabd;background:radial-gradient(circle at 50% 35%,#1d312b,#0d1715)}
+  .placeholder h2{font:26px/1.2 Georgia,serif;color:#f1d69c;margin:0 0 10px}
+  .controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0 22px}
+  button,.download{border:1px solid #8aa08a;background:#2b4236;color:#f6efd9;padding:9px 14px;font:inherit;cursor:pointer;text-decoration:none}
+  button:hover,.download:hover,button[aria-current=true]{background:#6b573d;border-color:#e7c383}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  input[type=range]{flex:1;min-width:180px;accent-color:#e8c488}#angle{min-width:185px;font-weight:700;color:#f1d69c}
+  .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+  .tile{padding:0;text-align:left;overflow:hidden;background:#1a2b25}
+  .tile img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+  .tile .empty{aspect-ratio:16/9;display:grid;place-items:center;padding:12px;text-align:center;font-size:13px;color:#9eb3a5;background:#101c19}
+  .tile span{display:block;padding:8px 10px;font-size:14px}
+  .tile small{display:block;margin:2px 0 0;color:#adc0b3;font-size:12px}
+  footer{margin:24px 0 8px;color:#afc1b6;font-size:14px}
+  footer a{color:#f1d69c}
+  @media(max-width:800px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:12px}}
+</style>
+</head>
+<body><main>
+  <h1>Phác thảo 360° · Địa hình Mở rộng</h1>
+  <p>Giữ nguyên phong cách low-poly dịu mắt của <a href="./bo-ho-trang-suong-360.html" style="color:#f1d69c">Bờ Hồ Trăng Sương</a> và tuân thủ skill <code>author-game-levels</code>: một mặt phẳng di chuyển duy nhất, lối vòng rõ ràng, cảnh báo rủi ro trực quan và ánh sáng gắn liền vật phát sáng.</p>
+
+  <div class="tabs" id="tabs" role="tablist" aria-label="Chọn vùng địa hình"></div>
+  <section class="meta" id="meta"></section>
+
+  <div class="viewer" id="viewer">
+    <img id="hero" src="" alt="" draggable="false">
+    <div class="placeholder" id="placeholder" hidden></div>
+  </div>
+
+  <div class="controls">
+    <button id="prev" type="button" aria-label="Góc trước">←</button>
+    <strong id="angle" aria-live="polite"></strong>
+    <input id="dial" type="range" min="0" max="3" step="1" value="0" aria-label="Góc nhìn 360 độ">
+    <button id="next" type="button" aria-label="Góc tiếp theo">→</button>
+    <a class="download" id="original" href="#" download>Tải ảnh góc này</a>
+  </div>
+
+  <div class="grid" id="grid" aria-label="Bốn hướng quan sát"></div>
+
+  <footer>
+    Cả bốn vùng địa hình đều có đủ bốn góc nhìn Bắc, Đông, Nam và Tây.
+  </footer>
+</main>
+<script>
+const biomes = [
+  {
+    id: 'tan-tich-co',
+    name: 'Bãi Bồi Tàn Tích Cổ',
+    status: '4/4 góc',
+    resources: 'Hạt giống quý cổ, dụng cụ cũ tăng tốc thu hoạch, gỗ trôi bờ sông',
+    hazards: 'Hành lang cột đổ sương mù dày phía Tây; khoảng cách xa trại cần tính thể lực đi-về',
+    lighting: 'Đèn lồng ba chân thám hiểm đặt trên nền đá phẳng trung tâm',
+    views: [
+      [0, 'Bắc', './assets/mo-rong-360/tan-tich-co/000-bac.jpg', 'Từ luống hạt giống & giếng cổ nhìn về vòm đá trung tâm'],
+      [90, 'Đông', './assets/mo-rong-360/tan-tich-co/090-dong.jpg', 'Từ khúc sông bãi bồi nhìn sang quảng trường đá và tàn tích Tây'],
+      [180, 'Nam', './assets/mo-rong-360/tan-tich-co/180-nam.jpg', 'Từ lối mòn vào trại nhìn thẳng vào cổng vòm đá'],
+      [270, 'Tây', './assets/mo-rong-360/tan-tich-co/270-tay.jpg', 'Từ vùng cột đổ sương mù nhìn về phía bờ sông Đông'],
+    ]
+  },
+  {
+    id: 'rung-sau',
+    name: 'Rừng Sâu Phía Bắc',
+    status: '4/4 góc',
+    resources: 'Gỗ thông cổ thụ, nấm & thảo dược ở khoảng trống phía Đông',
+    hazards: 'Bụi gai độc phía Tây (có cọc gỗ chữ X cảnh báo), tối sớm hơn đồng cỏ',
+    lighting: 'Cột đèn gỗ và bếp lửa đá tại trạm tiều phu trung tâm',
+    views: [
+      [0, 'Bắc', './assets/mo-rong-360/rung-sau/000-bac.jpg', 'Từ bãi gỗ đổ nhìn về trạm tiều phu và lối ra đồng cỏ hồ'],
+      [90, 'Đông', './assets/mo-rong-360/rung-sau/090-dong.jpg', 'Từ bãi nấm & thảo dược nhìn sang trạm trung tâm và rìa bụi gai Tây'],
+      [180, 'Nam', './assets/mo-rong-360/rung-sau/180-nam.jpg', 'Từ lối vào đồng cỏ nhìn sâu vào rừng cổ thụ'],
+      [270, 'Tây', './assets/mo-rong-360/rung-sau/270-tay.jpg', 'Từ rìa bụi gai độc nhìn sang bãi nấm phía Đông'],
+    ]
+  },
+  {
+    id: 'bai-da-khe-gio',
+    name: 'Bãi Đá & Khe Gió Phía Tây',
+    status: '4/4 góc',
+    resources: 'Đá khối & vỉa than đen để nâng cấp bếp lửa giữ ấm qua bão',
+    hazards: 'Vùng đá lở phía Bắc (có cọc cảnh báo), gió lạnh tốn năng lượng',
+    lighting: 'Lò đá giữ than và đèn treo chắn gió tại khu rèn trung tâm',
+    views: [
+      [0, 'Bắc', './assets/mo-rong-360/bai-da-khe-gio/000-bac.jpg', 'Từ vùng đá lở nhìn về lò than trung tâm và vách đá Tây không đi qua được'],
+      [90, 'Đông', './assets/mo-rong-360/bai-da-khe-gio/090-dong.jpg', 'Từ lối sỏi phía Đông nhìn qua lò than về vách đá phía Tây'],
+      [180, 'Nam', './assets/mo-rong-360/bai-da-khe-gio/180-nam.jpg', 'Từ hàng thông cao nguyên nhìn về lò đá trung tâm'],
+      [270, 'Tây', './assets/mo-rong-360/bai-da-khe-gio/270-tay.jpg', 'Từ vỉa than đá nhìn ra thung lũng sương phía Đông'],
+    ]
+  },
+  {
+    id: 'dam-lay-lau-say',
+    name: 'Đầm Lầy Lau Sậy Phía Nam',
+    status: '4/4 góc',
+    resources: 'Cá, củ thủy sinh, sen và lau sậy bó (gia cố mái trú ẩn nhanh)',
+    hazards: 'Bãi bùn lầy chậm bước phía Tây (làm tụt tốc độ và dễ nhiễm lạnh ban đêm)',
+    lighting: 'Cọc đèn gỗ trên bãi đất nổi trung tâm bên giàn phơi lau sậy',
+    views: [
+      [0, 'Bắc', './assets/mo-rong-360/dam-lay-lau-say/000-bac.jpg', 'Từ lối đất vào trại nhìn xuống đầm lau sậy'],
+      [90, 'Đông', './assets/mo-rong-360/dam-lay-lau-say/090-dong.jpg', 'Từ vùng đó bắt cá & hồ sen nhìn về bãi đất giữa'],
+      [180, 'Nam', './assets/mo-rong-360/dam-lay-lau-say/180-nam.jpg', 'Từ rặng lau cao nhìn ngược về rừng thông phía Bắc'],
+      [270, 'Tây', './assets/mo-rong-360/dam-lay-lau-say/270-tay.jpg', 'Từ bãi bùn lầy sương mù nhìn sang hồ sen phía Đông'],
+    ]
+  }
+];
+
+const tabsEl = document.querySelector('#tabs');
+const metaEl = document.querySelector('#meta');
+const heroEl = document.querySelector('#hero');
+const placeholderEl = document.querySelector('#placeholder');
+const angleEl = document.querySelector('#angle');
+const dialEl = document.querySelector('#dial');
+const originalEl = document.querySelector('#original');
+const gridEl = document.querySelector('#grid');
+
+let biomeIndex = 0;
+let viewIndex = 0;
+let dragX = null;
+
+function renderTabs() {
+  tabsEl.innerHTML = '';
+  biomes.forEach((b, i) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tab';
+    btn.role = 'tab';
+    btn.setAttribute('aria-selected', String(i === biomeIndex));
+    btn.innerHTML = `<span>${b.name}</span><span class="badge">${b.status}</span>`;
+    btn.addEventListener('click', () => selectBiome(i));
+    tabsEl.append(btn);
+  });
+}
+
+function selectBiome(i) {
+  biomeIndex = i;
+  viewIndex = 0;
+  renderTabs();
+  const b = biomes[biomeIndex];
+  metaEl.innerHTML = `
+    <div><strong>Tài nguyên &amp; Phần thưởng RL</strong><span>${b.resources}</span></div>
+    <div><strong>Rủi ro &amp; Biến cố</strong><span>${b.hazards}</span></div>
+    <div><strong>Ánh sáng &amp; Mặt phẳng (author-game-levels)</strong><span>1 mặt phẳng phẳng hoàn toàn · ${b.lighting}</span></div>
+  `;
+  gridEl.innerHTML = '';
+  b.views.forEach(([deg, name, src, detail], idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tile';
+    btn.innerHTML = src
+      ? `<img src="${src}" alt="" loading="lazy"><span>${deg}° · ${name}<small>${detail}</small></span>`
+      : `<div class="empty">Chờ quota tạo ảnh<br>${deg}° · ${name}</div><span>${deg}° · ${name}<small>${detail}</small></span>`;
+    btn.addEventListener('click', () => showView(idx));
+    gridEl.append(btn);
+  });
+  showView(0);
+}
+
+function showView(idx) {
+  const b = biomes[biomeIndex];
+  viewIndex = (idx + b.views.length) % b.views.length;
+  const [deg, name, src, detail] = b.views[viewIndex];
+  angleEl.textContent = `${deg}° · ${name}`;
+  dialEl.value = viewIndex;
+  if (src) {
+    heroEl.hidden = false;
+    placeholderEl.hidden = true;
+    heroEl.src = src;
+    heroEl.alt = `${b.name} — ${deg}° ${name}: ${detail}`;
+    originalEl.href = src;
+    originalEl.style.pointerEvents = '';
+    originalEl.style.opacity = '1';
+  } else {
+    heroEl.hidden = true;
+    placeholderEl.hidden = false;
+    placeholderEl.innerHTML = `<div><h2>${b.name} · ${deg}° (${name})</h2><p>${detail}</p><p style="font-size:14px;color:#8fa698">Góc này tạm dừng do mô hình tạo ảnh chạm giới hạn quota (429). Khi quota hồi lại, có thể tạo tiếp đúng góc này.</p></div>`;
+    originalEl.href = '#';
+    originalEl.style.pointerEvents = 'none';
+    originalEl.style.opacity = '.45';
+  }
+  [...gridEl.children].forEach((btn, i) => btn.setAttribute('aria-current', String(i === viewIndex)));
+}
+
+document.querySelector('#prev').addEventListener('click', () => showView(viewIndex - 1));
+document.querySelector('#next').addEventListener('click', () => showView(viewIndex + 1));
+dialEl.addEventListener('input', () => showView(Number(dialEl.value)));
+document.addEventListener('keydown', e => {
+  if (e.target === dialEl) return;
+  if (e.key === 'ArrowLeft') { showView(viewIndex - 1); e.preventDefault(); }
+  if (e.key === 'ArrowRight') { showView(viewIndex + 1); e.preventDefault(); }
+});
+heroEl.addEventListener('pointerdown', e => { dragX = e.clientX; heroEl.setPointerCapture(e.pointerId); });
+heroEl.addEventListener('pointermove', e => {
+  if (dragX === null) return;
+  const delta = e.clientX - dragX;
+  if (Math.abs(delta) > 75) { showView(viewIndex + (delta < 0 ? 1 : -1)); dragX = e.clientX; }
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  heroEl.addEventListener(type, () => { dragX = null; });
+}
+
+selectBiome(0);
+</script>
+</body></html>
