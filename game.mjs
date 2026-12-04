@@ -89,6 +89,142 @@ const inspStatsEl = $('#insp-stats');
 const inspStateEl = $('#insp-state');
 const inspQEl = $('#insp-q');
 const inspLessonsEl = $('#insp-lessons');
+const coopBadgeEl = $('#coop-badge');
+const coopServerEl = $('#coop-server');
+const coopRoomEl = $('#coop-room');
+const coopNameEl = $('#coop-name');
+const coopConnectEl = $('#coop-connect');
+const coopStatusEl = $('#coop-status');
+
+let coopSocket = null;
+let coopConnected = false;
+let coopPlayers = 0;
+let coopRoomId = 'default';
+let coopDb = false;
+let serverTarget = null;
+
+function normalizeWsUrl(raw) {
+  let base = (raw || '').trim();
+  if (!base && (location.protocol === 'http:' || location.protocol === 'https:')) {
+    base = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}`;
+  }
+  if (!base) return '';
+  if (base.startsWith('http://')) base = 'ws://' + base.slice(7);
+  else if (base.startsWith('https://')) base = 'wss://' + base.slice(8);
+  else if (!base.startsWith('ws://') && !base.startsWith('wss://')) base = 'wss://' + base;
+  return base.replace(/\/+$/, '');
+}
+
+function updateCoopUi() {
+  coopBadgeEl.hidden = !coopConnected;
+  if (coopConnected) {
+    coopBadgeEl.textContent = `🟢 ${coopPlayers} người · ${coopRoomId}`;
+    coopStatusEl.textContent = `Đã kết nối (${coopPlayers} người · ${coopDb ? 'PostgreSQL' : 'RAM'})`;
+    coopConnectEl.textContent = 'Ngắt kết nối';
+  } else {
+    coopStatusEl.textContent = 'Chế độ ngoại tuyến (lưu trên trình duyệt)';
+    coopConnectEl.textContent = 'Kết nối';
+  }
+}
+
+function applyServerSnapshot(snap) {
+  if (!snap || !Array.isArray(snap.npcs)) return;
+  const firstSnap = !serverTarget;
+  serverTarget = snap;
+  for (const key of ['time', 'day', 'priority', 'speed', 'finished', 'outcome', 'milestone7', 'exhaustions', 'shelter', 'gardenReady', 'stoneHearth', 'toolBonus']) {
+    if (snap[key] !== undefined) state[key] = snap[key];
+  }
+  state.stock = snap.stock;
+  state.incident = snap.incident;
+  state.beacons = snap.beacons;
+  state.nodes = snap.nodes;
+  state.log = snap.log;
+  $('#priority').value = state.priority;
+  $('#speed').textContent = `${state.speed}×`;
+  $('#speed').setAttribute('aria-pressed', String(state.speed > 1));
+
+  for (let i = 0; i < state.npcs.length; i++) {
+    const dst = state.npcs[i];
+    const src = snap.npcs[i];
+    if (!src) continue;
+    const prevX = dst.x, prevZ = dst.z, prevH = dst.heading;
+    Object.assign(dst, src);
+    if (!firstSnap && Math.hypot(src.x - prevX, src.z - prevZ) < 8) {
+      dst.x = prevX;
+      dst.z = prevZ;
+      dst.heading = prevH;
+    }
+  }
+}
+
+function disconnectCoop() {
+  if (coopSocket) {
+    try { coopSocket.close(); } catch {}
+    coopSocket = null;
+  }
+  coopConnected = false;
+  serverTarget = null;
+  updateCoopUi();
+}
+
+function connectCoop(rawServer, roomId, actorName) {
+  const wsBase = normalizeWsUrl(rawServer);
+  if (!wsBase) {
+    coopStatusEl.textContent = 'Nhập địa chỉ server (vd: wss://... hoặc http://localhost:3000)';
+    return;
+  }
+  disconnectCoop();
+  coopRoomId = (roomId || 'default').trim() || 'default';
+  const name = (actorName || 'Người chơi').trim() || 'Người chơi';
+  coopStatusEl.textContent = 'Đang kết nối...';
+  try {
+    localStorage.setItem('mindstead-coop', JSON.stringify({ server: rawServer || '', room: coopRoomId, name }));
+  } catch {}
+
+  const wsUrl = `${wsBase}/?room=${encodeURIComponent(coopRoomId)}&name=${encodeURIComponent(name)}`;
+  const ws = new WebSocket(wsUrl);
+  coopSocket = ws;
+
+  ws.addEventListener('open', () => {
+    coopConnected = true;
+    updateCoopUi();
+    setMessage(`Đã vào phòng Co-op "${coopRoomId}"`);
+  });
+
+  ws.addEventListener('message', event => {
+    try {
+      const msg = JSON.parse(String(event.data));
+      if (msg.type === 'state') {
+        coopPlayers = msg.players || 1;
+        coopRoomId = msg.roomId || coopRoomId;
+        coopDb = Boolean(msg.db);
+        applyServerSnapshot(msg.state);
+        updateCoopUi();
+      } else if (msg.type === 'notice' && msg.text) {
+        setMessage(msg.text);
+      }
+    } catch {}
+  });
+
+  ws.addEventListener('close', () => {
+    if (coopSocket === ws) {
+      coopSocket = null;
+      coopConnected = false;
+      serverTarget = null;
+      updateCoopUi();
+    }
+  });
+
+  ws.addEventListener('error', () => {
+    coopStatusEl.textContent = 'Không kết nối được tới server Co-op.';
+  });
+}
+
+function sendCoopCmd(cmd, extra = {}) {
+  if (!coopConnected || !coopSocket || coopSocket.readyState !== WebSocket.OPEN) return false;
+  coopSocket.send(JSON.stringify({ type: 'cmd', cmd, ...extra }));
+  return true;
+}
 
 const world = await createWorld($('#scene'), {
   onSelectNpc: idx => {
@@ -395,7 +531,18 @@ function loop(now) {
       world.panCamera(fwd, right, dt || 0.016);
     }
 
-    if (!state.finished) {
+    if (coopConnected && serverTarget) {
+      const lerp = 1 - Math.exp(-15 * (dt || 0.016));
+      for (let i = 0; i < state.npcs.length; i++) {
+        const dst = state.npcs[i];
+        const tgt = serverTarget.npcs[i];
+        if (!tgt) continue;
+        dst.x += (tgt.x - dst.x) * lerp;
+        dst.z += (tgt.z - dst.z) * lerp;
+        const turn = Math.atan2(Math.sin(tgt.heading - dst.heading), Math.cos(tgt.heading - dst.heading));
+        dst.heading += turn * lerp;
+      }
+    } else if (!state.finished) {
       for (let i = 0; i < state.speed; i++) stepGame(state, dt);
     }
   }
@@ -408,7 +555,7 @@ function loop(now) {
   }
   saveTime += dt;
   if (saveTime > 8) {
-    scheduleSave();
+    if (!coopConnected) scheduleSave();
     saveTime = 0;
   }
   if (messageTime && now > messageTime) {
@@ -419,7 +566,7 @@ function loop(now) {
 }
 
 addEventListener('keydown', event => {
-  if (event.target instanceof HTMLSelectElement) return;
+  if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) {
     event.preventDefault();
   }
@@ -460,16 +607,21 @@ $('#map-out').addEventListener('click', () => world.changeZoom(1.25));
 
 $('#speed').addEventListener('click', () => {
   const next = speedSteps[(speedSteps.indexOf(state.speed) + 1) % speedSteps.length];
+  if (sendCoopCmd('speed', { value: next })) return;
   setSpeed(state, next);
   $('#speed').textContent = `${state.speed}×`;
   $('#speed').setAttribute('aria-pressed', String(state.speed > 1));
 });
 
-$('#priority').addEventListener('change', event => setPriority(state, event.target.value));
+$('#priority').addEventListener('change', event => {
+  if (sendCoopCmd('priority', { value: event.target.value })) return;
+  setPriority(state, event.target.value);
+});
 $('#priority').value = state.priority;
 
 $('#trigger-incident').addEventListener('click', () => {
   const inc = $('#incident-select').value;
+  if (sendCoopCmd('incident', { value: inc })) return;
   triggerIncident(state, inc);
   setMessage(`Đã kích hoạt: ${state.incident.name}`);
   renderUi();
@@ -477,24 +629,32 @@ $('#trigger-incident').addEventListener('click', () => {
 
 $('#beacon-btn').addEventListener('click', () => {
   const targetPos = lockedNpcIdx !== null && state.npcs[lockedNpcIdx] ? state.npcs[lockedNpcIdx] : world.getFocus();
+  if (sendCoopCmd('beacon', { x: targetPos.x, z: targetPos.z })) return;
   const added = toggleBeacon(state, targetPos.x, targetPos.z);
   setMessage(added ? 'Đã cắm biển cảnh báo tại tâm camera (RL sẽ tránh vùng này).' : 'Đã gỡ biển cảnh báo.');
   renderUi();
 });
 
 $('#feedback-good').addEventListener('click', () => {
+  if (sendCoopCmd('feedback', { npcIdx: selectedNpcIdx, reward: 15 })) return;
   const ok = giveFeedback(state, selectedNpcIdx, 15);
   setMessage(ok ? `Đã khen ${state.npcs[selectedNpcIdx].name} (+15)` : 'NPC chưa có hành động RL gần nhất để khen.');
   renderUi();
 });
 
 $('#feedback-bad').addEventListener('click', () => {
+  if (sendCoopCmd('feedback', { npcIdx: selectedNpcIdx, reward: -15 })) return;
   const ok = giveFeedback(state, selectedNpcIdx, -15);
   setMessage(ok ? `Đã nhắc nhở ${state.npcs[selectedNpcIdx].name} (-15)` : 'NPC chưa có hành động RL gần nhất để nhắc.');
   renderUi();
 });
 
 $('#restart').addEventListener('click', () => {
+  if (sendCoopCmd('restart')) {
+    unlockCamera();
+    focusBiome('lake_camp');
+    return;
+  }
   state = createGame(false);
   try {
     localStorage.removeItem(saveKey);
@@ -509,10 +669,45 @@ $('#restart').addEventListener('click', () => {
 });
 
 $('#reset-rl').addEventListener('click', () => {
+  if (sendCoopCmd('resetRL')) return;
   resetRL(state);
   setMessage('Đã đặt lại trí nhớ RL của cả 4 NPC.');
   renderUi();
 });
+
+coopConnectEl.addEventListener('click', () => {
+  if (coopConnected) disconnectCoop();
+  else connectCoop(coopServerEl.value, coopRoomEl.value, coopNameEl.value);
+});
+
+async function initCoop() {
+  const params = new URLSearchParams(location.search);
+  let savedCfg = {};
+  try {
+    savedCfg = JSON.parse(localStorage.getItem('mindstead-coop') || '{}') || {};
+  } catch {}
+  coopServerEl.value = params.get('server') || savedCfg.server || '';
+  coopRoomEl.value = params.get('room') || savedCfg.room || 'default';
+  coopNameEl.value = params.get('name') || savedCfg.name || 'Người chơi';
+  updateCoopUi();
+
+  if (params.get('server')) {
+    connectCoop(params.get('server'), coopRoomEl.value, coopNameEl.value);
+    return;
+  }
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 1200);
+      const res = await fetch('/health', { signal: ctrl.signal });
+      clearTimeout(t);
+      if (res.ok) {
+        const info = await res.json();
+        if (info?.ok) connectCoop('', coopRoomEl.value, coopNameEl.value);
+      }
+    } catch {}
+  }
+}
 
 window.__GAME__ = {
   getState: () => state,
@@ -522,8 +717,12 @@ window.__GAME__ = {
   lockCameraOnNpc,
   unlockCamera,
   setDrawerOpen,
+  connectCoop,
+  disconnectCoop,
+  isCoopConnected: () => coopConnected,
 };
 
 updateCamHeader('Camera tự do');
 renderUi();
+initCoop();
 requestAnimationFrame(loop);

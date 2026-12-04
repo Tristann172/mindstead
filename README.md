@@ -58,6 +58,31 @@ Sau đó mở trình duyệt vào:
 
 ---
 
+## Chơi cùng bạn (Co-op Server + Cloud PostgreSQL)
+
+Dự án đã tích hợp sẵn máy chủ WebSocket đồng bộ trạng thái (`server/index.mjs`) và lưu trữ lâu dài trên **PostgreSQL** (`server/db.mjs`, bảng `rooms` lưu toàn bộ trạng thái trại & Q-table RL của 4 NPC dưới dạng `JSONB`, cùng bảng `incident_events` ghi lịch sử biến cố/phản hồi).
+
+### 1. Chạy Server trên máy để test với PostgreSQL
+1. Tạo database PostgreSQL miễn phí trên **Neon** (`neon.tech`) hoặc **Supabase** (`supabase.com`) và lấy chuỗi kết nối `DATABASE_URL`.
+2. Cài dependencies và cấu hình biến môi trường:
+   ```bash
+   npm install
+   cp .env.example .env
+   # Sửa DATABASE_URL trong .env bằng chuỗi PostgreSQL của bạn
+   ```
+3. Khởi động server:
+   ```bash
+   npm start
+   ```
+4. Mở `http://localhost:3000` trên nhiều tab/máy — trò chơi tự động kết nối vào phòng Co-op (có thể đổi **Phòng** và **Tên bạn** trong ngăn kéo **RL & Cài đặt**). Nếu chưa đặt `DATABASE_URL`, server vẫn chạy bình thường ở chế độ bộ nhớ tạm (RAM) để test nhanh.
+
+### 2. Đưa lên Cloud (Render / Railway / Docker)
+- **Render**: Đẩy repo lên GitHub → chọn **New Blueprint** hoặc **Web Service** (đã có sẵn `render.yaml` và `Dockerfile`), thêm biến môi trường `DATABASE_URL`, sau đó deploy.
+- **Railway / Fly.io**: Deploy trực tiếp từ repo (tự nhận `Dockerfile` hoặc `package.json`), gắn biến môi trường `DATABASE_URL` và mở cổng `3000` (hoặc biến `PORT`).
+- **Kết nối từ `Mindstead.exe` / `play.html`**: Mở ngăn kéo **RL & Cài đặt** → nhập địa chỉ server Cloud (ví dụ `wss://mindstead-coop.onrender.com`) vào ô Server → bấm **Kết nối**.
+
+---
+
 ## Đóng gói lại từ mã nguồn
 
 Yêu cầu **Node.js** (để build mô hình `.glb` và `play.html`), và **.NET Framework 4.x `csc.exe`** (có sẵn trên Windows) nếu đóng gói lại file `.exe`:
