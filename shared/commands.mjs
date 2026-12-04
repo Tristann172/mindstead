@@ -15,6 +15,7 @@ import {
   FEEDBACK_WEIGHT,
   currentStateKey,
   currentQRow,
+  saveableRl,
 } from './sim.mjs';
 
 export const FEEDBACK_DELTA = 15;
@@ -86,6 +87,7 @@ export function applyCommand(state, cmd, actor = 'Người chơi') {
     case 'feedback': {
       const npc = findNpc(state, cmd.npc);
       if (!npc) return { ok: false, message: 'Không tìm thấy nhân vật.', state };
+      if (npc.dead) return { ok: false, message: `${npc.name} đã mất, không thể huấn luyện nữa.`, state };
       const ok = giveFeedback(state, cmd.npc, cmd.sign * FEEDBACK_DELTA, cmd.action);
       if (!ok) return { ok: false, message: 'Không đánh giá được việc này.', state };
       const verb = cmd.sign > 0 ? `${actor} khen` : `${actor} nhắc`;
@@ -110,7 +112,7 @@ export function applyCommand(state, cmd, actor = 'Người chơi') {
 export function publicState(state) {
   return {
     ...state,
-    npcs: state.npcs.map(({ path, rl, ...npc }) => ({
+    npcs: state.npcs.map(({ path, rl, lastFeatures, ...npc }) => ({
       ...npc,
       // The situation the agent is in right now and what it has learned about it:
       // the feedback panel shows this next to each action.
@@ -146,5 +148,5 @@ export function motionFrame(state) {
 
 /** State to write to disk: everything except per-frame helpers. */
 export function saveableState(state) {
-  return { ...state, npcs: state.npcs.map(({ path, topChoices, ...rest }) => rest) };
+  return { ...state, npcs: state.npcs.map(({ path, topChoices, lastFeatures, rl, ...rest }) => ({ ...rest, rl: saveableRl(rl) })) };
 }

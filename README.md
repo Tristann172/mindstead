@@ -1,53 +1,84 @@
 # Mindstead · Sinh Tồn Đa Địa Hình & Reinforcement Learning
 
-Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân vật (**An Kha**, **Phúc**, **Lành**, **Mộc**) tự sinh tồn, khai thác tài nguyên, xây dựng trại và **tự học thích nghi qua biến cố bằng mô hình Q-Learning (Reinforcement Learning) riêng cho từng NPC**.
+Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân vật (**An Kha**, **Phúc**, **Lành**, **Mộc**) tự sinh tồn, khai thác tài nguyên, xây dựng trại và **tự học thích nghi qua biến cố bằng một mạng Deep Q-Network (DQN) riêng cho từng NPC**.
 
 ---
 
 ## Tính năng chính
 
-- **Bản đồ 5 vùng địa hình liên thông**:
-  - **Bờ Hồ Trăng Sương** (Trung tâm): trại chính, bếp lửa, lều vải, luống rau, mạch nước và kho đồ.
+- **Bản đồ mở 5 vùng địa hình** (bán kính 80, không còn đường mòn nối vùng): đi đâu cũng được, chỉ phải vòng qua hồ, vách đá và **16 lùm cây** rải giữa các vùng. Mỗi nhân vật tự tìm đường (A* trên lưới 2 m, có chút ngẫu nhiên riêng theo người và theo ngày) nên không còn đi theo khuôn mẫu.
+  - **Bờ Hồ Trăng Sương** (Trung tâm): trại chính, bếp lửa với **chỉ 3 chỗ ngồi**, lều vải, luống rau, hồ nước.
   - **Rừng Sâu Phía Bắc**: gỗ thông cổ thụ, nấm & thảo dược, vùng bụi gai độc.
   - **Bãi Đá & Khe Gió (Tây)**: đá & vỉa than, vùng nguy hiểm đá lở.
-  - **Đầm Lầy Lau Sậy (Nam)**: đó cá & lau sậy, bãi bùn lầy làm chậm tốc độ.
+  - **Đầm Lầy Lau Sậy (Nam)**: đó cá & lau sậy, hồ nước thứ hai, bãi bùn lầy làm chậm tốc độ.
   - **Bãi Bồi Tàn Tích Cổ (Đông)**: hạt giống & cổ vật tăng năng suất, hành lang sương lạnh.
-- **Reinforcement Learning (Q-Learning) cho từng NPC**:
-  - Mỗi nhân vật có bộ nhớ Q-table, hệ số khám phá `ε`, lịch sử điểm thưởng và danh sách **bài học rút ra từ biến cố** riêng.
-  - Tự thích nghi trước 4 loại biến cố **xảy ra ngẫu nhiên** (không lặp lại liên tiếp, ~mỗi 0,35 ngày): **Đêm Bão Lớn**, **Sương Mù Dày**, **Hạn Hán**, **Đá Lở** (chặn đường nối Bắc–Tây).
+  - Giữa các vùng: **24 ô đất vuông** để xây nhà, thêm 4 bụi quả và 4 bãi gỗ.
+- **Tài nguyên có hạn và hồi chậm**: mỗi vườn quả, bãi gỗ, mỏ than, thảo dược, lau sậy, cổ vật có số lượng tối đa và mọc lại từ từ suốt ngày (vd. bụi quả tối đa 8, hồi 2,5/ngày; bãi gỗ tối đa 10, hồi 3,5/ngày). Hái hết thì tới đó không lấy được gì (−6 điểm) cho tới khi mọc lại; bụi quả và đống gỗ trên bản đồ vơi dần theo lượng còn lại.
+- **Hai hồ nước có thể bị ô nhiễm**: mỗi sáng mỗi hồ sạch có 22% bị ô nhiễm trong **1–2 ngày** (không bao giờ cả hai hồ cùng lúc). Hồ bẩn hiện lớp nước đục + nhãn ☣, HUD báo tên hồ; nhân vật chọn hồ còn sạch, ai lỡ tới hồ bẩn thì không lấy được nước (−8).
+- **Nhà riêng trên ô đất**: lần đầu xây, nhân vật chọn **ngẫu nhiên một ô đất trống** và dựng nhà ở đó (chết thì ô được bỏ trống). Nhà có 4 cấp, mỗi cấp tốn nhiều loại vật liệu hơn:
+
+  | Cấp | Tên | Vật liệu | Tác dụng thêm |
+  | --- | --- | --- | --- |
+  | 1 | Mái che | 6 gỗ, 4 lau | Có lửa nhà để sưởi; trong nhà không bị lạnh thêm khi bão; được làm vườn, bếp đá |
+  | 2 | Giường & bếp phụ | 8 gỗ, 4 lau, 3 than | Nghỉ hồi sức nhanh hơn; lửa nhà tốn ít củi hơn 20%; đêm bão chỉ đốt 1 gỗ |
+  | 3 | Bàn chế tạo & kho | 10 gỗ, 4 than, 3 thảo dược, 1 cổ vật | Làm việc nhanh hơn (+0,25); mỗi chuyến mang thêm 1 |
+  | 4 | Nhà hoàn chỉnh | 14 gỗ, 6 lau, 6 than, 2 cổ vật | Lửa nhà ấm gấp rưỡi |
+
+  - **Sức chứa kho** = 12 + 8 × cấp nhà (không nhà: 12, nhà cấp 4: 44). Đồ vượt sức chứa bị bỏ.
+  - **Lửa nhà giữ ấm như lửa trung tâm**: ngồi nghỉ trong nhà đốt gỗ/than của chính mình; bếp đá làm lửa nhà ấm hơn 40% và đốt ít hơn 25%. Tường nhà chắn lạnh (mỗi cấp bớt 20% độ lạnh).
+  - **Trung tâm chỉ 3 chỗ** quanh bếp lửa: đi nghỉ thì về nhà nếu có; chưa có nhà thì ngồi ghế trung tâm nếu còn chỗ; hết chỗ thì sang lửa trạm gần đó, nếu không thì nghỉ ở rìa trại (không có lửa). Nhãn "🔥 Trung tâm · n/3 chỗ" cho biết còn bao nhiêu ghế.
+- **Deep Q-Network (DQN) cho từng NPC** (`shared/dqn.mjs`, JavaScript thuần, chạy cả trên server lẫn bản offline):
+  - Mỗi nhân vật có một mạng nơ-ron riêng **53 → 64 → 64 → 10**: đầu vào là 53 con số về tình huống (sức, đói, khát, ấm, số mạng, giờ trong ngày, nhiệt độ, biến cố, từng loại đồ trong kho so với sức chứa, nhiên liệu, cấp nhà, vị trí, vùng địa hình, vùng nguy hiểm, lượng còn lại của từng loại tài nguyên, hồ nào đang ô nhiễm, số ghế trống ở trung tâm, ưu tiên của admin); đầu ra là giá trị Q của 10 việc. Đổi số đầu vào nên mạng đã lưu từ bản trước được làm mới.
+  - Học bằng experience replay (3000 trải nghiệm gần nhất), Double DQN với mạng mục tiêu (đồng bộ mỗi 150 bước), Huber loss, Adam (lr 0,001), γ = 0,9, 2 minibatch × 32 cho mỗi quyết định. `ε` giảm từ 0,38 xuống 0,05; khi mạng chưa học gì thì chọn ngẫu nhiên.
+  - Khen/nhắc của người chơi đẩy Q của việc đã chọn ±5,3 trong đúng tình huống hiện tại (vài bước gradient tập trung); mạng có thể dần "quên" nếu trải nghiệm thực tế nói ngược lại.
+  - Chỉ trọng số mạng được lưu (base64, ~43 KB mỗi nhân vật); bản lưu cũ dùng Q-table sẽ được nạp với mạng mới tinh.
+  - So sánh trên cùng luật (24 ngày mô phỏng): DQN đạt điểm trung bình mỗi quyết định cao hơn bảng Q khoảng 25% về lâu dài, nhưng 2–3 ngày đầu vụng hơn vì phải học từ đầu.
+  - Mỗi nhân vật vẫn có lịch sử điểm thưởng và danh sách **bài học rút ra từ biến cố** riêng.
+  - Tự thích nghi trước 4 loại biến cố **xảy ra ngẫu nhiên** (không lặp lại liên tiếp, ~mỗi 0,35 ngày): **Đêm Bão Lớn**, **Sương Mù Dày**, **Hạn Hán**, **Đá Lở** (chặn lối giữa Rừng Sâu và Bãi Đá).
   - Người chơi huấn luyện qua bảng **RL & Cài đặt**: **chọn một việc bất kỳ** trong 10 việc rồi khen 👍 hoặc nhắc ⚠️ việc đó trong tình huống hiện tại của nhân vật (±15 × trọng số 0,35 = ±5,3 vào Q, chờ 15 giây giữa hai lần). Quản trị viên còn chỉnh ưu tiên tài nguyên, kích hoạt biến cố, cắm biển cảnh báo, tua tốc độ `1× / 4× / 10× / 20×`.
-- **Mỗi nhân vật có kho riêng**: nước, thức ăn, gỗ, than, lau sậy, thảo dược, cổ vật, nơi trú, vườn và bếp đá đều của riêng từng nhân vật. Nhân vật chỉ ăn uống, sưởi lửa trại (cần củi/than của mình) và xây bằng đồ trong kho của mình. HUD hiện kho của nhân vật đang xem. Một loại tài nguyên đạt **20** thì nhân vật thôi đi lấy loại đó cho tới khi dùng bớt.
-- **Tiêu hao & độ ấm** (chỉnh trong `ECONOMY` ở `shared/sim.mjs`):
-  - Mỗi ngày một nhân vật đói ~80 và khát ~105; mỗi bữa ăn +40, mỗi lần uống +45, nên một ngày cần khoảng 3 phần thức ăn và 3 phần nước.
-  - **Độ ấm chỉ có được khi ngồi bên lửa** (việc "Ăn uống & sưởi ấm"); đi ngang qua lửa không được sưởi. Lửa trại đốt **gỗ/than của chính nhân vật** (50 độ ấm mỗi gỗ, 1 than = 3 gỗ, bếp đá đốt ít hơn 25% và sưởi nhanh hơn). Ngoài trời độ ấm giảm dần (ở trại giảm ít hơn, nơi trú chắn bớt gió; ban đêm, sương mù và bão lạnh hơn). Lạnh dưới 22 thì mất sức và bị trừ điểm.
-  - Mỗi sáng: thức ăn vượt 12 phần bị hỏng 25% phần dư; nơi trú xuống cấp 8% (bão 16%) và cần gỗ/lau sửa lại; vườn cần 1 nước mới cho thu hoạch; cứ 2 ngày một cổ vật (dụng cụ) bị mòn; lửa đêm đốt 1 gỗ (bão 2) hoặc 1 than nếu có bếp đá.
+- **Mỗi nhân vật có kho riêng**: nước, thức ăn, gỗ, than, lau sậy, thảo dược, cổ vật, nhà, vườn và bếp đá đều của riêng từng nhân vật. Nhân vật chỉ ăn uống, sưởi lửa (cần củi/than của mình) và xây bằng đồ trong kho của mình. HUD hiện kho, cấp nhà và sức chứa của nhân vật đang xem. Một loại đồ đầy sức chứa thì nhân vật thôi đi lấy loại đó.
+- **Tiêu hao & nhiệt độ** (chỉnh trong `ECONOMY` ở `shared/sim.mjs`):
+  - Mỗi ngày một nhân vật đói ~130 và khát ~170; mỗi bữa ăn +32, mỗi lần uống +36, nên một ngày cần khoảng 4 phần thức ăn và 5 phần nước.
+  - **Nhiệt độ theo giờ**: ấm nhất khoảng 13–14 giờ (~26°C), lạnh nhất sau nửa đêm (~2°C); vùng xa lạnh hơn (Rừng −2, Đầm −1, Tàn tích −3, Bãi đá −4°C), bão −6, sương −3, hạn +3. HUD hiện nhiệt độ cạnh đồng hồ.
+  - Trên 18°C nắng làm ấm dần (tối đa 85); dưới 18°C độ ấm tụt theo mức lạnh (ở trung tâm tụt 60%, trong nhà bớt theo cấp nhà, bão ngoài trời lạnh thêm). Muốn ấm hơn thì phải **ngồi bên lửa**: ghế trung tâm hoặc lửa nhà đốt **gỗ/than của chính nhân vật** (50 độ ấm mỗi gỗ, 1 than = 3 gỗ), lửa trạm ở các vùng xa miễn phí nhưng yếu. Lạnh dưới 22 thì mất sức và bị trừ điểm.
+  - Mỗi sáng: thức ăn vượt 75% sức chứa bị hỏng 25% phần dư; vườn cần 1 nước mới cho thu hoạch; cứ 2 ngày một cổ vật (dụng cụ) bị mòn; lửa đêm đốt 1 gỗ (bão 2, trừ khi có bếp đá hoặc nhà cấp 2) hoặc 1 than nếu có bếp đá. Nhà không còn bị xuống cấp.
   - Thảo dược: hồi sức khi mệt, pha trà +25 độ ấm khi bị lạnh.
+- **Mạng sống**: mỗi nhân vật có **3 mạng** (❤). Mỗi lần kiệt sức mất 1 mạng (−45 điểm; còn 1 mạng thì −75). Hết mạng là **chết hẳn** (−120), để lại bia mộ:
+  - Dân làng chết sẽ nằm đó tới ván sau, rồi sống lại với trí nhớ RL trắng.
+  - Nhân vật của người chơi chết thì sau 60 giây người chơi được cấp **nhân vật mới bắt đầu lại từ đầu** (kho, công trình, trí nhớ đều mất).
+  - Sống 3 ngày liền không kiệt sức thì hồi lại 1 mạng (tối đa 3). Mọi người đều chết thì ván kết thúc.
+- **Cứu người** (việc "Hỗ trợ đồng đội"): người cứu được **20% mỗi loại tài nguyên** trong kho của người được cứu (+30 sức, +22 ấm cho người được cứu). Một người đã được cứu thì phải 1/4 ngày sau mới được cứu tiếp.
 - **Vùng nguy hiểm hiện trên bản đồ**: vòng màu + nhãn ⚠ tại bụi gai, vùng đá lở, bãi bùn, hành lang sương. Vùng **lan rộng** khi có biến cố phù hợp (tới ×2,4) và ban đêm (×1,3). Khi đá lở, vòng đỏ ⛔ đánh dấu chỗ chặn đường. Bấm vào nhãn biến cố ở góc trên để bay camera tới vùng đang nguy hiểm.
 
-### Điểm thưởng / phạt (Q-Learning)
+### Điểm thưởng / phạt
 
 | Sự kiện | Điểm |
 | --- | --- |
+| Mất mạng (kiệt sức khi chỉ còn 1 mạng) | −120 |
+| Kiệt sức, còn 1 mạng | −75 |
 | Kiệt sức ngoài trời | −45 |
 | Bị đá lở đè | −20 |
 | Hết củi qua đêm | −14 |
 | Hết giờ không xong việc | −10 |
 | Kiệt quệ khi trời sáng | −10 |
-| Mỏ tài nguyên đã cạn | −6 |
+| Lấy nước ở hồ đang ô nhiễm | −8 |
+| Tới chỗ tài nguyên đã bị hái hết | −6 |
 | Xây khi thiếu vật liệu | −5 |
 | Nghỉ khi đang khỏe (ban ngày, kho còn thiếu) | −4 |
 | Đi ăn uống / sưởi nhưng kho riêng không còn đồ ăn hoặc củi | −5 |
-| Cất đồ khi kho đã đầy (≥ 20) / đã nhiều (≥ 14) | −6 / −2 |
+| Cất đồ khi kho đã đầy / đã trên 70% sức chứa | −6 / −2 |
+| Nâng nhà lên cấp 1 / 2 / 3 / 4 | +16 / +18 / +20 / +26 |
 | Cất đúng thứ đang thiếu nhất | +4 |
 | Trú đêm, tránh sương, nghỉ khi kho đã đủ | 0 |
 | Đứng trong vùng nguy hiểm | −2/giây (×1,6 ban đêm/bão/sương) |
 | Đi vào vùng biển cảnh báo | −3/giây |
 | Đói lả / khát khô | −1,5/giây |
 | Bị lạnh (độ ấm < 22): bão / đêm / ngày | −1,2 / −0,7 / −0,4 mỗi giây |
+| Cứu đồng đội | +18 (+2 mỗi loại đồ nhận được, tối đa +12) |
 | Khỏe mạnh khi trời sáng | +8 |
 | Vượt qua biến cố (còn sức / yếu) | +12 / +2 |
 - **Chuyển động & Điều hướng tự nhiên**:
-  - Tìm đường theo đồ thị waypoint có tính chi phí vùng nguy hiểm/biển cảnh báo và chặn đường khi đá lở.
+  - Tìm đường A* trên lưới 2 m có tính chi phí vùng nguy hiểm/biển cảnh báo, chặn lối khi đá lở, rồi kéo thẳng các đoạn đi được (không đi răng cưa).
   - Nhân vật xoay đúng hướng nhìn trước khi bước (`turn-before-walk`), né nhau khi di chuyển và tự giãn vị trí quanh lửa trại/mỏ tài nguyên để không đứng chụm.
 - **Giao diện tối giản tập trung vào đồ họa 3D**:
   - Canvas toàn màn hình (`100vw × 100dvh`) với HUD kính mờ gọn nhẹ ở các góc và ngăn kéo **RL & Cài đặt** ẩn mặc định.
@@ -93,7 +124,7 @@ Biến cố vẫn **tự xảy ra ngẫu nhiên**. Quản trị viên đăng nh�
 | Cuộn chuột / Nút `+` `−` | Phóng to / thu nhỏ |
 | Bấm vào nhân vật trên màn hình 3D hoặc chip tên ở thanh dưới | Khóa camera đi theo nhân vật đó |
 | `Esc` / Nút `×` / Bấm lại chip đang khóa | Mở khóa về camera tự do |
-| Nút **RL & Cài đặt** | Mở bảng điều phối, xem Q-values, bài học RL và nhật ký trại |
+| Nút **RL & Cài đặt** | Mở bảng điều phối, xem giá trị Q, bài học RL và nhật ký trại |
 
 ---
 
@@ -148,6 +179,7 @@ mindstead/
 │   ├── session.mjs             # Kết nối WebSocket + nội suy vị trí NPC / chế độ offline
 │   ├── auth.mjs                # Màn hình đăng nhập / tạo tài khoản
 │   ├── world.mjs               # Dựng cảnh Three.js từ GLB, raycast chọn NPC
+│   ├── homesteads.mjs          # Ô đất, nhà theo cấp, 3 ghế trung tâm, bụi quả/đống gỗ vơi dần, hồ ô nhiễm
 │   ├── motion.mjs              # Hàm nội suy mượt (ease)
 │   ├── model/bo-ho-trang-suong.glb
 │   └── vendor/three/           # Three.js
@@ -157,7 +189,8 @@ mindstead/
 │   ├── room.mjs                # Thế giới chung: tick mô phỏng, phân quyền, cooldown, broadcast
 │   └── storage.mjs             # Lưu / nạp data/world.json
 ├── shared/                     # Dùng chung cho server và client
-│   ├── sim.mjs                 # Luật sinh tồn 5 vùng, tìm đường, biến cố & Q-Learning
+│   ├── sim.mjs                 # Luật sinh tồn 5 vùng, tìm đường, biến cố, đặc trưng đầu vào DQN
+│   ├── dqn.mjs                 # Deep Q-Network: mạng nơ-ron, replay, Double DQN, Adam, lưu/nạp
 │   └── commands.mjs            # Kiểm tra & áp dụng lệnh người chơi
 ├── tools/                      # Script build (không chạy lúc chơi)
 │   ├── lake-model/             # Dựng scene 3D → GLB, trình xem mô hình

@@ -1,7 +1,9 @@
 import * as T from 'ben-three';
 import {makeCourier} from './character.mjs';
 import {makePhuc,makeLanh,makeMoc} from './ben-suong-models.mjs';
-import {BIOMES,CORRIDORS,pointInCorridor} from '../../shared/sim.mjs';
+import {BIOMES,GROVES,HOUSE_PLOTS,NODES,WORLD_RADIUS} from '../../shared/sim.mjs';
+// Pines on the side of a region that faces the open land are left out, so it can be entered from anywhere.
+const facesInside=(px,pz,cx,cz)=>{const d=Math.hypot(px-cx,pz-cz)||1,c=Math.hypot(cx,cz)||1;return ((px-cx)*-cx+(pz-cz)*-cz)/(d*c)>.45};
 
 export const scene=new T.Group();
 let zone=scene,seed=9275;
@@ -136,7 +138,6 @@ const u=yard.attributes.uv;for(let i=0;i<u.count;i++)u.setXY(i,u.getX(i)*34,u.ge
 mesh(yard,meadow);
 const path=groundRibbon([[-13,-9],[-6,-12],[2,-13],[9,-9],[10,-3],[8,3],[9,10],[4,12],[-3,10],[-11,8],[-15,4],[-13,0],[-16,-4]],.92);
 const branches=[[[8,3],[4,4],[-1,3],[-5,1]], [[-11,8],[-9,5],[-4,4],[0,4]], [[-15,4],[-18,7],[-18,12],[-13,13],[-11,8]], [[-3,10],[-6,13],[-5,18],[3,19],[9,16],[9,10]], [[-16,-4],[-19,-6],[-18,-10],[-13,-9]]].map(p=>groundRibbon(p,.66,false));
-for(const c of CORRIDORS)groundRibbon(c.points,1.25,false);
 const patch=new T.CircleGeometry(1,60);patch.rotateX(-Math.PI/2);
 for(let i=0;i<patch.attributes.uv.count;i++)patch.attributes.uv.setXY(i,patch.attributes.uv.getX(i)*1.6,patch.attributes.uv.getY(i)*1.3);
 mesh(patch,earth,-2,.046,-.4,6.8,1,5.15);
@@ -308,10 +309,16 @@ for(let i=0;i<72;i++){const x=range(-29,29),z=range(-23,24);if(inLake(x,z)||onPa
 section('Rừng xa và các dãy núi');
 function nearPlayable(x,z,pad=2.8){
  for(const b of BIOMES)if(Math.hypot(x-b.x,z-b.z)<b.radius+pad)return true;
- for(const c of CORRIDORS)if(pointInCorridor(x,z,{...c,halfWidth:c.halfWidth+pad}))return true;
+ for(const p of HOUSE_PLOTS)if(Math.abs(x-p.x)<3+pad&&Math.abs(z-p.z)<3+pad)return true;
+ for(const n of NODES)if(Math.hypot(x-n.x,z-n.z)<2.5+pad)return true;
  return false;
 }
-for(let i=0;i<220;i++){const a=(i*.61803398875%1)*tau,r=range(32,54),px=Math.cos(a)*r,pz=Math.sin(a)*r;if(!nearPlayable(px,pz,2.6))pine(px,pz,range(4.4,10))}
+// Groves: dense clumps of pines between the regions; characters walk around them (canWalk in sim.mjs).
+for(const g of GROVES){
+ const n=Math.round(g.r*g.r*.55)+3;
+ for(let i=0;i<n;i++){const a=rnd()*tau,d=Math.sqrt(rnd())*(g.r-.7);pine(g.x+Math.cos(a)*d,g.z+Math.sin(a)*d,range(5.2,10.5))}
+ for(let i=0;i<Math.round(g.r*5);i++){const a=rnd()*tau,d=g.r+range(-.4,.5);mesh(fernGeo,material(pick(greens),true),g.x+Math.cos(a)*d,0,g.z+Math.sin(a)*d,range(.8,1.3),range(.8,1.3),range(.8,1.3),rnd()*tau)}
+}
 for(let i=0;i<160;i++){const a=(i*.61803398875%1)*tau,r=range(85,108),px=Math.cos(a)*r,pz=Math.sin(a)*r;if(!nearPlayable(px,pz,3.0))pine(px,pz,range(5.2,11))}
 for(let layer=0;layer<3;layer++){
  const v=[],idx=[],c=[];const n=160,rad=116+layer*16;
@@ -367,7 +374,13 @@ for(let i=0;i<22;i++){const x=range(12,26),z=range(17,21);if(inLake(x,z))continu
  const r=range(.45,1.1);blob(x,.33*r,z,r,.63*r,r*.8,pick(rocks),rnd()*tau);
  mesh(fernGeo,material(pick(greens),true),x+r*.65,0,z,r*1.1,r*1.1,r*1.1,rnd()*tau)}
 section('Cây thông ngoài rìa');
-for(let j=0;j<230;j++){const a=j*2.4,r=range(38,55),px=Math.sin(a)*r,pz=Math.cos(a)*r;if(!nearPlayable(px,pz,2.6))pine(px,pz,range(3.7,8.2))}
+// Open land between the regions: only low plants and pebbles (nothing to walk around), pines beyond the world's edge.
+for(let j=0;j<520;j++){const a=j*2.4,r=range(28,WORLD_RADIUS-2),px=Math.sin(a)*r,pz=Math.cos(a)*r;
+ if(nearPlayable(px,pz,1.2)||GROVES.some(g=>Math.hypot(px-g.x,pz-g.z)<g.r+.6))continue;
+ if(j%4===0)blob(px,.05,pz,range(.1,.3),range(.04,.09),range(.1,.3),pick(rocks),rnd()*tau);
+ else if(j%4===1)mesh(pick(flowerVariants),coloredFlat,px,0,pz,range(.8,1.3),range(.8,1.3),range(.8,1.3),rnd()*tau);
+ else mesh(tuftGeo,material(pick(greens),true),px,.02,pz,range(.8,1.4),range(.8,1.4),range(.8,1.4),rnd()*tau)}
+for(let j=0;j<170;j++){const a=j*2.4,r=range(WORLD_RADIUS+3,WORLD_RADIUS+12),px=Math.sin(a)*r,pz=Math.cos(a)*r;pine(px,pz,range(4.6,9.5))}
 section('Nền trời quanh thung lũng');
 const backdrop=material(0xffffff,true).clone();backdrop.userData.texture='mountain-backdrop.png';backdrop.userData.unlit=true;
 const drum=new T.CylinderGeometry(176,176,130,120,1,true);
@@ -574,7 +587,7 @@ section('Rừng sâu phía Bắc');
  for(let i=0;i<54;i++){
   const a=i/54*tau+(i%3)*.06,r=18.2+(i%3)*2.9+range(-.6,.8),px=cx+Math.cos(a)*r,pz=cz+Math.sin(a)*r;
   if(!nearPlayable(px,pz,2.0)||Math.hypot(px-cx,pz-cz)>18.0){
-   if(!CORRIDORS.some(c=>pointInCorridor(px,pz,{...c,halfWidth:c.halfWidth+1.2})))pine(px,pz,range(5.6,9.8));
+   if(!facesInside(px,pz,cx,cz))pine(px,pz,range(5.6,9.8));
   }
  }
 }
@@ -641,7 +654,7 @@ section('Bãi đá và khe gió phía Tây');
  }
  for(let i=0;i<20;i++){
   const a=-Math.PI*.35+i/19*(Math.PI*1.35),r=16.5+(i%2)*2.8,px=cx+Math.cos(a)*r,pz=cz+Math.sin(a)*r;
-  if(px>-67&&!CORRIDORS.some(c=>pointInCorridor(px,pz,{...c,halfWidth:c.halfWidth+1.2})))pine(px,pz,range(4.4,7.2));
+  if(px>-67&&!facesInside(px,pz,cx,cz))pine(px,pz,range(4.4,7.2));
  }
 }
 
@@ -711,7 +724,7 @@ section('Đầm lầy lau sậy phía Nam');
  // Framing North/NW/NE pines & wildflowers
  for(let i=0;i<26;i++){
   const a=Math.PI+i/25*Math.PI,r=17.5+(i%2)*2.6,px=cx+Math.cos(a)*r,pz=cz+Math.sin(a)*r;
-  if(!CORRIDORS.some(c=>pointInCorridor(px,pz,{...c,halfWidth:c.halfWidth+1.2})))pine(px,pz,range(4.8,8.2));
+  if(!facesInside(px,pz,cx,cz))pine(px,pz,range(4.8,8.2));
  }
 }
 
@@ -792,27 +805,6 @@ section('Bãi bồi tàn tích cổ phía Đông');
  }
  for(let i=0;i<30;i++){
   const a=i/30*tau,r=17.5+(i%2)*2.6,px=cx+Math.cos(a)*r,pz=cz+Math.sin(a)*r;
-  if(!river.inside(px,pz)&&!CORRIDORS.some(c=>pointInCorridor(px,pz,{...c,halfWidth:c.halfWidth+1.2})))pine(px,pz,range(4.6,8.0));
+  if(!river.inside(px,pz)&&!facesInside(px,pz,cx,cz))pine(px,pz,range(4.6,8.0));
  }
 }
-
-// =====================================================================
-// CORRIDOR EDGE GRASS, WILDFLOWERS & PEBBLES (matches lake_camp roads)
-// =====================================================================
-section('Cỏ ven đường nối vùng');
-for(const c of CORRIDORS){
- const pts=new T.CatmullRomCurve3(c.points.map(([x,z])=>vec([x,0,z])),false,'centripetal').getPoints(32);
- for(let i=0;i<pts.length;i++){
-  const p=pts[i],n=pts[Math.min(pts.length-1,i+1)],p0=pts[Math.max(0,i-1)],tx=n.x-p0.x,tz=n.z-p0.z,len=Math.hypot(tx,tz)||1;
-  const nx=-tz/len,nz=tx/len;
-  for(const side of [-1,1]){
-   const x=p.x+nx*side*range(1.15,1.75),z=p.z+nz*side*range(1.15,1.75);
-   mesh(tuftGeo,material(pick(greens),true),x,.02,z,range(.85,1.3),range(.85,1.35),range(.85,1.3),rnd()*tau);
-   if(i%2===0&&rnd()<.42)mesh(pick(flowerVariants),coloredFlat,x+range(-.2,.2),.02,z+range(-.2,.2),1,1,1,rnd()*tau);
-  }
-  if(i%2===0)blob(p.x+range(-.9,.9),.052,p.z+range(-.9,.9),range(.07,.2),range(.03,.06),range(.07,.2),pick(rocks),rnd()*tau);
- }
-}
-
-
-

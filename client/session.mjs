@@ -37,7 +37,7 @@ class BaseSession {
 
   /** Whether this player may reward / punish that NPC. */
   canFeedback(npc) {
-    return Boolean(npc) && (this.isAdmin || (this.myAgentId != null && npc.id === this.myAgentId));
+    return Boolean(npc) && !npc.dead && (this.isAdmin || (this.myAgentId != null && npc.id === this.myAgentId));
   }
 
   setStatus(patch) {
@@ -211,6 +211,7 @@ class RemoteSession extends BaseSession {
         break;
       case 'state':
         this.state = msg.state;
+        this.followOwnAgent();
         this.applyMotion(performance.now());
         break;
       case 'motion':
@@ -229,6 +230,13 @@ class RemoteSession extends BaseSession {
         break;
       }
     }
+  }
+
+  /** After the account's character dies, the server gives it a new one: follow it. */
+  followOwnAgent() {
+    if (this.account?.id == null) return;
+    const own = this.state.npcs.find(n => n.ownerId === this.account.id && !n.dead);
+    if (own && own.id !== this.myAgentId) this.myAgentId = own.id;
   }
 
   pushFrame(motion) {

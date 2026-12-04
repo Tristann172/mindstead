@@ -1,6 +1,7 @@
 import * as T from 'ben-three';
 import { BIOMES, NODES, DAY_SECONDS, daylightAt, HAZARDS, ROCKSLIDE_BLOCK, hazardRadius } from '../shared/sim.mjs';
 import { ease } from './motion.mjs';
+import { createHomesteads } from './homesteads.mjs';
 
 const LIGHT_POOL_SIZE = 2;
 const RIG_JOINTS = new Set([
@@ -617,6 +618,28 @@ export async function createWorld(canvas, options = {}) {
   const rockslideZone = makeZone(ROCKSLIDE_BLOCK.x, ROCKSLIDE_BLOCK.z, 0xff3b2a, '⛔ Đá lở chặn đường');
   rockslideZone.group.visible = false;
 
+  // Plots & houses, centre seats, extra fruit bushes / wood piles, polluted lakes.
+  const homesteads = createHomesteads(scene, makeLabel);
+
+  // Graves for characters that died (hidden body, small stone marker where they fell).
+  const graveGeo = new T.BoxGeometry(0.7, 1.0, 0.22);
+  const graveMat = new T.MeshStandardMaterial({ color: 0x8d8a83, roughness: 0.95 });
+  const moundGeo = new T.CylinderGeometry(0.75, 0.95, 0.22, 14);
+  const moundMat = new T.MeshStandardMaterial({ color: 0x5b4632, roughness: 1 });
+  const gravePool = [];
+  function getGrave(i) {
+    if (gravePool[i]) return gravePool[i];
+    const g = new T.Group();
+    const stone = new T.Mesh(graveGeo, graveMat);
+    stone.position.set(0, 0.6, -0.55);
+    const mound = new T.Mesh(moundGeo, moundMat);
+    mound.position.y = 0.1;
+    g.add(stone, mound);
+    scene.add(g);
+    gravePool.push(g);
+    return g;
+  }
+
   // Drifting leaves & solar orb
   const leafGeo = new T.SphereGeometry(1, 5, 2);
   const leafMatA = new T.MeshStandardMaterial({ color: 0xac9a43 });
@@ -749,8 +772,9 @@ export async function createWorld(canvas, options = {}) {
     for (let i = 0; i < state.nodes.length; i++) {
       const node = state.nodes[i];
       const marker = markersById.get(node.id);
-      if (marker) marker.visible = node.amount > 0;
+      if (marker) marker.visible = node.amount >= 1;
     }
+    homesteads.update(state, elapsed);
 
     for (let i = 0; i < beaconPool.length; i++) beaconPool[i].visible = false;
     for (let i = 0; i < (state.beacons?.length || 0); i++) {
@@ -769,17 +793,27 @@ export async function createWorld(canvas, options = {}) {
 
     // Update character rigs
     syncVisuals(state);
+    let graves = 0;
+    for (const npc of state.npcs) {
+      if (!npc.dead) continue;
+      const g = getGrave(graves++);
+      g.visible = true;
+      g.position.set(npc.x, 0, npc.z);
+    }
+    for (let i = graves; i < gravePool.length; i++) gravePool[i].visible = false;
     for (let i = 0; i < state.npcs.length; i++) {
       const npc = state.npcs[i];
       const visual = visuals.get(npc.id);
       if (!visual) continue;
       const { root, hitbox, joints, rest } = visual;
+      root.visible = !npc.dead;
+      if (npc.dead) continue;
       const motion = state.finished ? 'idle' : npc.phase;
       const walking = motion === 'walk';
       const actuallyMoving = walking && (npc.moveSpeed === undefined || npc.moveSpeed > 0.35);
       const moveFactor = actuallyMoving ? Math.min(1, Math.max(0.35, (npc.moveSpeed ?? 3.6) / 3.4)) : 0;
       const working = motion === 'work';
-      const resting = working && (npc.task === 'eat_drink_rest' || npc.task === 'warm_spot');
+      const resting = working && npc.task === 'eat_drink_rest';
       visual.cadence = ease(visual.cadence, actuallyMoving ? 6 + 3.2 * moveFactor : working ? 5 : 2, 7, dt);
       visual.phase += dt * visual.cadence;
       const cycle = Math.sin(visual.phase);
@@ -1009,5 +1043,15 @@ export async function createWorld(canvas, options = {}) {
     getCameraTarget: () => ({ ...cameraTarget }),
     setYaw,
     getStats,
+    /** Puts the camera at a given spot / distance / angle (used for map overview shots). */
+    setView: v => {
+      cameraTarget = { mode: 'free' }; biomeFlyGoal = null;
+      if (Number.isFinite(v.x)) focus.x = v.x;
+      if (Number.isFinite(v.z)) focus.z = v.z;
+      if (Number.isFinite(v.dist)) dist = camDist = v.dist;
+      if (Number.isFinite(v.pitch)) pitch = v.pitch;
+      if (Number.isFinite(v.yaw)) yaw = v.yaw;
+      snapNextFrame = true;
+    },
   };
 }

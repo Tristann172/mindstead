@@ -1,4 +1,5 @@
-// Flat-world 5-biome level data, waypoint navigation, incidents, and per-NPC Q-Learning for lake-model/
+// Flat-world 5-biome level data, waypoint navigation, incidents, and a per-NPC Deep Q-Network (shared/dqn.mjs).
+import { createBrain, predictQ, remember, nudge, serializeBrain, deserializeBrain, untrained } from './dqn.mjs';
 
 export const DAY_SECONDS = 24 * 60;
 const NEED_RATE = 75 / DAY_SECONDS;
@@ -13,28 +14,50 @@ export const BIOMES = [
   { id: 'ancient_ruins', name: 'Bãi Bồi Tàn Tích Cổ', shortName: 'Tàn Tích', x: 62, z: 0, radius: 20, speedMult: 0.95, energyMult: 1.25, nightDanger: 0.95 },
 ];
 
-export const CORRIDORS = [
-  { id: 'spoke_north', kind: 'spoke', from: 'lake_camp', to: 'deep_forest', halfWidth: 2.8, rockslideBlockable: false, points: [[-2, -13], [0, -25], [0, -39], [0, -54]] },
-  { id: 'spoke_west', kind: 'spoke', from: 'lake_camp', to: 'rocky_gorge', halfWidth: 2.8, rockslideBlockable: false, points: [[-15, -2], [-28, 0], [-42, 0], [-54, 0]] },
-  { id: 'spoke_south', kind: 'spoke', from: 'lake_camp', to: 'reed_marsh', halfWidth: 2.8, rockslideBlockable: false, points: [[3, 19], [0, 30], [0, 42], [0, 54]] },
-  { id: 'spoke_east', kind: 'spoke', from: 'lake_camp', to: 'ancient_ruins', halfWidth: 2.8, rockslideBlockable: false, points: [[7.5, 12.5], [14, 21.5], [26, 23.5], [40, 22], [54, 17], [62, 12], [62, 6.5]] },
-  { id: 'ring_nw', kind: 'ring', from: 'deep_forest', to: 'rocky_gorge', halfWidth: 2.8, rockslideBlockable: true, points: [[-4, -55], [-15, -47], [-28, -45], [-41, -41], [-46, -27], [-50, -13], [-54, -4]] },
-  { id: 'ring_sw', kind: 'ring', from: 'rocky_gorge', to: 'reed_marsh', halfWidth: 2.8, rockslideBlockable: false, points: [[-54, 4], [-50, 14], [-46, 27], [-41, 41], [-27, 46], [-13, 48], [-4, 55]] },
-  { id: 'ring_se', kind: 'ring', from: 'reed_marsh', to: 'ancient_ruins', halfWidth: 2.8, rockslideBlockable: false, points: [[4, 55], [14, 48], [30, 45], [45, 40], [56, 28], [62, 12], [62, 6.5]] },
-  { id: 'ring_ne', kind: 'ring', from: 'ancient_ruins', to: 'deep_forest', halfWidth: 2.8, rockslideBlockable: false, points: [[56, -4], [51, -14], [47, -28], [41, -41], [27, -46], [13, -48], [4, -55]] },
+/** The open world: everything inside this radius is walkable, except obstacles below (no roads any more). */
+export const WORLD_RADIUS = 80;
+
+/** Clumps of trees between the regions: obstacles that make characters find their own way around. */
+export const GROVES = [
+  { x: -42, z: -24, r: 4 }, { x: -24, z: -46, r: 4 }, { x: -44, z: 24, r: 4 }, { x: -24, z: 46, r: 4 },
+  { x: 44, z: -20, r: 4 }, { x: 22, z: -48, r: 3.5 }, { x: 46, z: 20, r: 3.5 }, { x: 40, z: 47, r: 3.5 },
+  { x: -12, z: -45, r: 3 }, { x: 2, z: -37, r: 2.5 }, { x: 0, z: 37, r: 2.5 }, { x: 36.5, z: 2, r: 2.5 },
+  { x: -38, z: 41, r: 3 }, { x: -50, z: -40, r: 3.5 }, { x: 52, z: -40, r: 3.5 }, { x: -52, z: 40, r: 3 },
 ];
 
+/** Square building plots (PLOT_SIZE wide), away from the crowded centre. A character claims a free one at random. */
+export const PLOT_SIZE = 5;
+export const HOUSE_PLOTS = [
+  [-24, -24], [-32, -16], [-18, -33], [-31, -31],
+  [-24, 24], [-32, 16], [-18, 33], [-31, 31],
+  [16, -30], [26, -27], [36, -32], [25, -38],
+  [16, 31], [26, 29], [36, 33], [27, 40],
+  [-33, -6], [-33, 7], [-8, -33], [7, -33], [-8, 33], [7, 33], [37, -17], [41, 11],
+].map(([x, z], i) => ({ id: i, x, z }));
+
+// Resource spots. `rate` = how much grows back per game day (continuously); an empty spot gives nothing.
+// Water spots are lakes: they never run dry (except in a drought) but can get polluted.
 export const NODES = [
-  { id: 'camp_water', name: 'Mạch nước', x: 6.6, z: -12.6, kind: 'water', maximum: 99, amount: 99, rate: 0, biomeId: 'lake_camp' },
-  { id: 'camp_food', name: 'Vườn quả', x: -14.5, z: 9.6, kind: 'food', maximum: 30, amount: 30, rate: 16, biomeId: 'lake_camp' },
-  { id: 'camp_wood', name: 'Rừng gỗ rơi', x: -14.0, z: -6.2, kind: 'wood', maximum: 18, amount: 18, rate: 6, biomeId: 'lake_camp' },
+  { id: 'camp_water', name: 'Hồ Trăng Sương', x: 6.6, z: -12.6, kind: 'water', maximum: 99, amount: 99, rate: 0, biomeId: 'lake_camp' },
+  { id: 'marsh_water', name: 'Hồ Đầm Lầy', x: 7.4, z: 49.6, kind: 'water', maximum: 99, amount: 99, rate: 0, biomeId: 'reed_marsh' },
+  { id: 'camp_food', name: 'Vườn quả', x: -14.5, z: 9.6, kind: 'food', maximum: 10, amount: 10, rate: 3, biomeId: 'lake_camp' },
+  { id: 'berry_nw', name: 'Bụi mâm xôi Tây Bắc', x: -28, z: -40, kind: 'food', maximum: 8, amount: 8, rate: 2.5, biomeId: 'lake_camp' },
+  { id: 'berry_sw', name: 'Bụi dâu Tây Nam', x: -40, z: 32, kind: 'food', maximum: 8, amount: 8, rate: 2.5, biomeId: 'lake_camp' },
+  { id: 'berry_ne', name: 'Cây sim Đông Bắc', x: 34, z: -43, kind: 'food', maximum: 8, amount: 8, rate: 2.5, biomeId: 'lake_camp' },
+  { id: 'berry_se', name: 'Bụi việt quất Đông Nam', x: 46, z: 30, kind: 'food', maximum: 8, amount: 8, rate: 2.5, biomeId: 'lake_camp' },
+  { id: 'camp_wood', name: 'Rừng gỗ rơi', x: -14.0, z: -6.2, kind: 'wood', maximum: 10, amount: 10, rate: 3, biomeId: 'lake_camp' },
+  { id: 'deep_wood', name: 'Gỗ thông cổ thụ', x: 1.2, z: -67.8, kind: 'wood', yield: 2, maximum: 16, amount: 16, rate: 4, biomeId: 'deep_forest' },
+  { id: 'wood_nw', name: 'Bãi gỗ Tây Bắc', x: -36, z: -20, kind: 'wood', maximum: 10, amount: 10, rate: 3.5, biomeId: 'lake_camp' },
+  { id: 'wood_sw', name: 'Bãi gỗ Tây Nam', x: -49, z: 29, kind: 'wood', maximum: 10, amount: 10, rate: 3.5, biomeId: 'lake_camp' },
+  { id: 'wood_ne', name: 'Bãi gỗ Đông Bắc', x: 47, z: -26, kind: 'wood', maximum: 10, amount: 10, rate: 3.5, biomeId: 'lake_camp' },
+  { id: 'wood_se', name: 'Bãi gỗ Đông Nam', x: 35, z: 47, kind: 'wood', maximum: 10, amount: 10, rate: 3.5, biomeId: 'lake_camp' },
   { id: 'camp_garden', name: 'Luống rau', x: -1.5, z: 11.2, kind: 'garden', maximum: 0, amount: 0, rate: 0, biomeId: 'lake_camp' },
-  { id: 'deep_wood', name: 'Gỗ thông cổ thụ', x: 1.2, z: -67.8, kind: 'wood', yield: 2, maximum: 24, amount: 24, rate: 8, biomeId: 'deep_forest' },
-  { id: 'forest_herbs', name: 'Nấm & Thảo dược', x: 10.2, z: -57.5, kind: 'herbs', maximum: 16, amount: 16, rate: 6, biomeId: 'deep_forest' },
-  { id: 'gorge_coal', name: 'Đá & Vỉa than', x: -66.5, z: -1.2, kind: 'coal', maximum: 20, amount: 20, rate: 7, biomeId: 'rocky_gorge' },
-  { id: 'marsh_catch', name: 'Đó cá & Lau sậy', x: 7.6, z: 58.6, kind: 'reeds', alsoFood: true, maximum: 20, amount: 20, rate: 7, biomeId: 'reed_marsh' },
-  { id: 'ruins_relics', name: 'Hạt giống & Cổ vật', x: 62.0, z: -9.0, kind: 'relic', maximum: 12, amount: 12, rate: 4, biomeId: 'ancient_ruins' },
+  { id: 'forest_herbs', name: 'Nấm & Thảo dược', x: 10.2, z: -57.5, kind: 'herbs', maximum: 12, amount: 12, rate: 3, biomeId: 'deep_forest' },
+  { id: 'gorge_coal', name: 'Đá & Vỉa than', x: -66.5, z: -1.2, kind: 'coal', maximum: 16, amount: 16, rate: 4, biomeId: 'rocky_gorge' },
+  { id: 'marsh_catch', name: 'Đó cá & Lau sậy', x: 7.6, z: 58.6, kind: 'reeds', alsoFood: true, maximum: 14, amount: 14, rate: 4, biomeId: 'reed_marsh' },
+  { id: 'ruins_relics', name: 'Hạt giống & Cổ vật', x: 62.0, z: -9.0, kind: 'relic', maximum: 8, amount: 8, rate: 2, biomeId: 'ancient_ruins' },
 ];
+export const WATER_NODE_IDS = NODES.filter(n => n.kind === 'water').map(n => n.id);
 
 export const HAZARDS = [
   { id: 'bramble_hazard', name: 'Bụi gai độc', x: -10.5, z: -58, radius: 5.0, biomeId: 'deep_forest', speedMult: 0.72, energyDrain: 2.2 },
@@ -55,7 +78,6 @@ export const ROCKSLIDE_BLOCK = { x: -41, z: -41, radius: 5.5 };
 const ROCKSLIDE_RAD_SQ = ROCKSLIDE_BLOCK.radius * ROCKSLIDE_BLOCK.radius;
 const BIOME_RAD_SQ = BIOMES.map(b => b.radius * b.radius);
 const HAZARD_RAD_SQ = HAZARDS.map(h => h.radius * h.radius);
-const CORRIDOR_RAD_SQ = CORRIDORS.map(c => c.halfWidth * c.halfWidth);
 
 const LAKE_OUTLINE = [
   [8, -13], [11, -17], [18, -19], [26, -16], [30, -8], [31, 1], [28, 11], [24, 16],
@@ -74,48 +96,13 @@ function inEastLake(x, z) {
   return inside;
 }
 
-function distPointToSegSq(px, pz, ax, az, bx, bz) {
-  const vx = bx - ax, vz = bz - az;
-  const lenSq = vx * vx + vz * vz;
-  if (lenSq === 0) return (px - ax) * (px - ax) + (pz - az) * (pz - az);
-  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / lenSq));
-  const cx = ax + vx * t, cz = az + vz * t;
-  return (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
-}
-
-export function pointInCorridor(x, z, corridor) {
-  const maxSq = corridor.halfWidth * corridor.halfWidth;
-  const pts = corridor.points;
-  for (let i = 1; i < pts.length; i++) {
-    if (distPointToSegSq(x, z, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]) <= maxSq) return true;
-  }
-  return false;
-}
-
 export function canWalk(x, z, state = null) {
-  let inside = false;
-  for (let i = 0; i < BIOMES.length; i++) {
-    const b = BIOMES[i];
-    const dx = x - b.x, dz = z - b.z;
-    if (dx * dx + dz * dz <= BIOME_RAD_SQ[i]) {
-      inside = true;
-      break;
-    }
+  if (x * x + z * z > WORLD_RADIUS * WORLD_RADIUS) return false;
+  for (let i = 0; i < GROVES.length; i++) {
+    const g = GROVES[i];
+    const dx = x - g.x, dz = z - g.z;
+    if (dx * dx + dz * dz < g.r * g.r) return false; // trees
   }
-  if (!inside) {
-    for (let c = 0; c < CORRIDORS.length; c++) {
-      const pts = CORRIDORS[c].points;
-      const maxSq = CORRIDOR_RAD_SQ[c];
-      for (let i = 1; i < pts.length; i++) {
-        if (distPointToSegSq(x, z, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]) <= maxSq) {
-          inside = true;
-          break;
-        }
-      }
-      if (inside) break;
-    }
-  }
-  if (!inside) return false;
 
   // Center lake_camp obstacles
   if (inEastLake(x, z)) return false;
@@ -197,131 +184,22 @@ export function getTerrainAt(x, z, state = null) {
   return { biome, speedMult, energyMult, hazard, inBeacon };
 }
 
-export const NAV_WAYPOINTS = [
-  // Camp hub & exits
-  { id: 'camp_center', x: 0.8, z: 5.8 },
-  { id: 'camp_n', x: 1.5, z: -7.5 },
-  { id: 'camp_n_exit', x: -2, z: -13 },
-  { id: 'camp_w', x: -10, z: -2 },
-  { id: 'camp_w_exit', x: -15, z: -2 },
-  { id: 'camp_s', x: -7.5, z: 10.5 },
-  { id: 'camp_se', x: 6.0, z: 10.5 },
-  { id: 'camp_s_exit', x: 3, z: 19 },
-  { id: 'camp_e_exit', x: 7.5, z: 12.5 },
-
-  // Spokes
-  { id: 'spoke_n1', x: 0, z: -25 },
-  { id: 'spoke_n2', x: 0, z: -39 },
-  { id: 'spoke_w1', x: -28, z: 0 },
-  { id: 'spoke_w2', x: -42, z: 0 },
-  { id: 'spoke_s1', x: 0, z: 30 },
-  { id: 'spoke_s2', x: 0, z: 42 },
-  { id: 'spoke_e1', x: 14, z: 21.5 },
-  { id: 'spoke_e2', x: 26, z: 23.5 },
-  { id: 'spoke_e3', x: 40, z: 22 },
-  { id: 'spoke_e4', x: 54, z: 17 },
-
-  // Deep forest
-  { id: 'forest_s', x: 0, z: -50 },
-  { id: 'forest_e', x: 6, z: -58 },
-  { id: 'forest_n', x: 0.5, z: -64 },
-  { id: 'forest_nw', x: -6, z: -52 },
-  { id: 'forest_ne', x: 6, z: -52 },
-
-  // Rocky gorge
-  { id: 'gorge_e', x: -51, z: 0 },
-  { id: 'gorge_n', x: -58, z: -5.5 },
-  { id: 'gorge_s', x: -58, z: 6 },
-  { id: 'gorge_w', x: -63.5, z: -1 },
-  { id: 'gorge_nw', x: -53, z: -6 },
-  { id: 'gorge_sw', x: -53, z: 7 },
-
-  // Reed marsh
-  { id: 'marsh_n', x: 0, z: 50 },
-  { id: 'marsh_e', x: 5.5, z: 58 },
-  { id: 'marsh_w', x: -5.5, z: 58 },
-  { id: 'marsh_sw', x: -6, z: 53 },
-  { id: 'marsh_se', x: 6, z: 53 },
-
-  // Ancient ruins
-  { id: 'ruins_s_entry', x: 62, z: 12 },
-  { id: 'ruins_s', x: 62, z: 7 },
-  { id: 'ruins_e', x: 67, z: 0 },
-  { id: 'ruins_w', x: 56.5, z: 0 },
-  { id: 'ruins_n', x: 62, z: -6 },
-  { id: 'ruins_ne', x: 55, z: -7 },
-
-  // Outer ring midpoints
-  { id: 'ring_nw1', x: -15, z: -47 },
-  { id: 'ring_nw2', x: -28, z: -45 },
-  { id: 'ring_nw3', x: -41, z: -41 },
-  { id: 'ring_nw4', x: -46, z: -27 },
-  { id: 'ring_nw5', x: -50, z: -13 },
-  { id: 'ring_sw1', x: -50, z: 14 },
-  { id: 'ring_sw2', x: -46, z: 27 },
-  { id: 'ring_sw3', x: -41, z: 41 },
-  { id: 'ring_sw4', x: -27, z: 46 },
-  { id: 'ring_sw5', x: -13, z: 48 },
-  { id: 'ring_se1', x: 14, z: 48 },
-  { id: 'ring_se2', x: 30, z: 45 },
-  { id: 'ring_se3', x: 45, z: 40 },
-  { id: 'ring_se4', x: 56, z: 28 },
-  { id: 'ring_ne1', x: 51, z: -14 },
-  { id: 'ring_ne2', x: 47, z: -28 },
-  { id: 'ring_ne3', x: 41, z: -41 },
-  { id: 'ring_ne4', x: 27, z: -46 },
-  { id: 'ring_ne5', x: 13, z: -48 },
-];
-
-const NAV_BY_ID = Object.fromEntries(NAV_WAYPOINTS.map(w => [w.id, w]));
-const NAV_EDGES = [
-  ['camp_center', 'camp_n'], ['camp_center', 'camp_w'], ['camp_center', 'camp_s'], ['camp_center', 'camp_se'], ['camp_center', 'camp_e_exit'],
-  ['camp_n', 'camp_n_exit'], ['camp_w', 'camp_w_exit'], ['camp_s', 'camp_s_exit'], ['camp_se', 'camp_s_exit'], ['camp_se', 'camp_e_exit'],
-  ['camp_n', 'camp_w'], ['camp_w', 'camp_s'], ['camp_n', 'camp_e_exit'], ['camp_s', 'camp_se'],
-
-  ['camp_n_exit', 'spoke_n1'], ['spoke_n1', 'spoke_n2'], ['spoke_n2', 'forest_s'],
-  ['camp_w_exit', 'spoke_w1'], ['spoke_w1', 'spoke_w2'], ['spoke_w2', 'gorge_e'],
-  ['camp_s_exit', 'spoke_s1'], ['spoke_s1', 'spoke_s2'], ['spoke_s2', 'marsh_n'],
-  ['camp_e_exit', 'spoke_e1'], ['spoke_e1', 'spoke_e2'], ['spoke_e2', 'spoke_e3'], ['spoke_e3', 'spoke_e4'], ['spoke_e4', 'ruins_s_entry'], ['ruins_s_entry', 'ruins_s'],
-
-  ['forest_s', 'forest_e'], ['forest_s', 'forest_nw'], ['forest_s', 'forest_ne'], ['forest_e', 'forest_n'],
-  ['gorge_e', 'gorge_n'], ['gorge_e', 'gorge_s'], ['gorge_n', 'gorge_w'], ['gorge_s', 'gorge_w'], ['gorge_n', 'gorge_nw'], ['gorge_s', 'gorge_sw'],
-  ['marsh_n', 'marsh_e'], ['marsh_n', 'marsh_w'], ['marsh_n', 'marsh_sw'], ['marsh_n', 'marsh_se'],
-  ['ruins_s', 'ruins_e'], ['ruins_s', 'ruins_w'], ['ruins_e', 'ruins_n'], ['ruins_w', 'ruins_n'], ['ruins_n', 'ruins_ne'],
-
-  ['forest_nw', 'ring_nw1'], ['ring_nw1', 'ring_nw2'], ['ring_nw2', 'ring_nw3'], ['ring_nw3', 'ring_nw4'], ['ring_nw4', 'ring_nw5'], ['ring_nw5', 'gorge_nw'],
-  ['gorge_sw', 'ring_sw1'], ['ring_sw1', 'ring_sw2'], ['ring_sw2', 'ring_sw3'], ['ring_sw3', 'ring_sw4'], ['ring_sw4', 'ring_sw5'], ['ring_sw5', 'marsh_sw'],
-  ['marsh_se', 'ring_se1'], ['ring_se1', 'ring_se2'], ['ring_se2', 'ring_se3'], ['ring_se3', 'ring_se4'], ['ring_se4', 'ruins_s_entry'],
-  ['ruins_ne', 'ring_ne1'], ['ring_ne1', 'ring_ne2'], ['ring_ne2', 'ring_ne3'], ['ring_ne3', 'ring_ne4'], ['ring_ne4', 'ring_ne5'], ['ring_ne5', 'forest_ne'],
-];
-
-const WP_COUNT = NAV_WAYPOINTS.length;
-const WP_INDEX_BY_ID = Object.fromEntries(NAV_WAYPOINTS.map((w, i) => [w.id, i]));
-const WP_STATIC_WALKABLE = NAV_WAYPOINTS.map(w => canWalk(w.x, w.z, null));
-const WP_ROCKSLIDE_BLOCKED = NAV_WAYPOINTS.map(w => {
-  const dx = w.x - ROCKSLIDE_BLOCK.x, dz = w.z - ROCKSLIDE_BLOCK.z;
-  return dx * dx + dz * dz < ROCKSLIDE_RAD_SQ;
-});
-
-const ADJ_IDX = Array.from({ length: WP_COUNT }, () => []);
-for (const [a, b] of NAV_EDGES) {
-  const ia = WP_INDEX_BY_ID[a], ib = WP_INDEX_BY_ID[b];
-  const wa = NAV_WAYPOINTS[ia], wb = NAV_WAYPOINTS[ib];
-  const d = Math.hypot(wa.x - wb.x, wa.z - wb.z);
-  const mx = (wa.x + wb.x) * 0.5, mz = (wa.z + wb.z) * 0.5;
-  const rdx = mx - ROCKSLIDE_BLOCK.x, rdz = mz - ROCKSLIDE_BLOCK.z;
-  const rockslideBlockedMid = rdx * rdx + rdz * rdz < ROCKSLIDE_RAD_SQ;
-  ADJ_IDX[ia].push({ idx: ib, cost: d, rockslideBlockedMid });
-  ADJ_IDX[ib].push({ idx: ia, cost: d, rockslideBlockedMid });
+// ---------- free navigation: A* on a grid over the whole map ----------
+const NAV_CELL = 2;
+const NAV_HALF = WORLD_RADIUS + 2;
+const NAV_N = Math.ceil((2 * NAV_HALF) / NAV_CELL);
+const NAV_STATIC = new Uint8Array(NAV_N * NAV_N);
+for (let iz = 0; iz < NAV_N; iz++) {
+  for (let ix = 0; ix < NAV_N; ix++) {
+    NAV_STATIC[iz * NAV_N + ix] = canWalk(-NAV_HALF + (ix + 0.5) * NAV_CELL, -NAV_HALF + (iz + 0.5) * NAV_CELL, null) ? 1 : 0;
+  }
 }
-
-const dDist = new Float64Array(WP_COUNT);
-const dPrev = new Int16Array(WP_COUNT);
-const dVisited = new Uint8Array(WP_COUNT);
-
-function wpWalkable(idx, isRockslide) {
-  return WP_STATIC_WALKABLE[idx] && !(isRockslide && WP_ROCKSLIDE_BLOCKED[idx]);
-}
+const navG = new Float64Array(NAV_N * NAV_N);
+const navPrev = new Int32Array(NAV_N * NAV_N);
+const navStamp = new Uint32Array(NAV_N * NAV_N);
+let navRun = 0;
+const cellOf = v => Math.max(0, Math.min(NAV_N - 1, Math.floor((v + NAV_HALF) / NAV_CELL)));
+const cellCenter = i => -NAV_HALF + (i + 0.5) * NAV_CELL;
 
 function lineWalkable(ax, az, bx, bz, state, steps = 8) {
   for (let i = 1; i < steps; i++) {
@@ -331,83 +209,126 @@ function lineWalkable(ax, az, bx, bz, state, steps = 8) {
   return true;
 }
 
-function nearestWaypointIdx(x, z, isRockslide) {
-  let best = 0, bestDSq = Infinity;
-  for (let i = 0; i < WP_COUNT; i++) {
-    if (!wpWalkable(i, isRockslide)) continue;
-    const w = NAV_WAYPOINTS[i];
-    const dx = x - w.x, dz = z - w.z;
-    const dSq = dx * dx + dz * dz;
-    if (dSq < bestDSq) { bestDSq = dSq; best = i; }
+/** Extra cost of a cell: danger zones, warning beacons and the rockslide (blocked). */
+function cellExtra(state, x, z) {
+  if (state?.incident?.type === 'rockslide') {
+    const dx = x - ROCKSLIDE_BLOCK.x, dz = z - ROCKSLIDE_BLOCK.z;
+    if (dx * dx + dz * dz < ROCKSLIDE_RAD_SQ) return Infinity;
   }
-  return best;
+  let extra = 0;
+  for (let i = 0; i < HAZARDS.length; i++) {
+    const h = HAZARDS[i];
+    const r = (state ? hazardRadius(state, h) : h.radius) + 1;
+    const dx = x - h.x, dz = z - h.z;
+    if (dx * dx + dz * dz < r * r) extra += 6;
+  }
+  const beacons = state?.beacons;
+  if (beacons?.length) {
+    for (const b of beacons) {
+      const r = b.radius ?? 8.0;
+      const dx = x - b.x, dz = z - b.z;
+      if (dx * dx + dz * dz < r * r) extra += 30;
+    }
+  }
+  return extra;
 }
 
-export function findPath(state, fromX, fromZ, toX, toZ) {
-  const dx = toX - fromX, dz = toZ - fromZ;
-  if (dx * dx + dz * dz < 324 && lineWalkable(fromX, fromZ, toX, toZ, state, 16)) {
-    return [{ x: toX, z: toZ }];
+/** A straight segment is fine if it stays walkable and out of danger zones. */
+function segmentSafe(state, ax, az, bx, bz) {
+  const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 1.2));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+    if (!canWalk(x, z, state) || cellExtra(state, x, z) > 0) return false;
   }
-  const isRockslide = state?.incident?.type === 'rockslide';
-  const startIdx = nearestWaypointIdx(fromX, fromZ, isRockslide);
-  const endIdx = nearestWaypointIdx(toX, toZ, isRockslide);
-  if (startIdx === endIdx) return [{ x: toX, z: toZ }];
+  return true;
+}
 
-  dDist.fill(Infinity);
-  dPrev.fill(-1);
-  dVisited.fill(0);
-  dDist[startIdx] = 0;
-
-  const beacons = state?.beacons;
-  const hasBeacons = Boolean(beacons?.length);
-
-  for (let iter = 0; iter < WP_COUNT; iter++) {
-    let curIdx = -1, curD = Infinity;
-    for (let i = 0; i < WP_COUNT; i++) {
-      if (!dVisited[i] && dDist[i] < curD) { curD = dDist[i]; curIdx = i; }
+// Small binary heap for A*.
+const heapIdx = [], heapF = [];
+function heapPush(i, f) {
+  let k = heapIdx.length; heapIdx.push(i); heapF.push(f);
+  while (k > 0) { const p = (k - 1) >> 1; if (heapF[p] <= f) break; heapIdx[k] = heapIdx[p]; heapF[k] = heapF[p]; k = p; }
+  heapIdx[k] = i; heapF[k] = f;
+}
+function heapPop() {
+  const top = heapIdx[0], lastI = heapIdx.pop(), lastF = heapF.pop();
+  if (heapIdx.length) {
+    let k = 0; const n = heapIdx.length;
+    for (;;) {
+      let c = 2 * k + 1; if (c >= n) break;
+      if (c + 1 < n && heapF[c + 1] < heapF[c]) c++;
+      if (heapF[c] >= lastF) break;
+      heapIdx[k] = heapIdx[c]; heapF[k] = heapF[c]; k = c;
     }
-    if (curIdx === -1 || curD === Infinity || curIdx === endIdx) break;
-    dVisited[curIdx] = 1;
-    const edges = ADJ_IDX[curIdx];
-    for (let e = 0; e < edges.length; e++) {
-      const edge = edges[e];
-      const nextIdx = edge.idx;
-      if (dVisited[nextIdx] || !wpWalkable(nextIdx, isRockslide)) continue;
-      if (isRockslide && edge.rockslideBlockedMid) continue;
-      let cost = edge.cost;
-      if (hasBeacons) {
-        const nextWp = NAV_WAYPOINTS[nextIdx];
-        for (let b = 0; b < beacons.length; b++) {
-          const beacon = beacons[b];
-          const r = beacon.radius ?? 8.0;
-          const bdx = nextWp.x - beacon.x, bdz = nextWp.z - beacon.z;
-          if (bdx * bdx + bdz * bdz <= r * r) cost += 65;
-        }
-      }
-      const alt = curD + cost;
-      if (alt < dDist[nextIdx]) {
-        dDist[nextIdx] = alt;
-        dPrev[nextIdx] = curIdx;
-      }
+    heapIdx[k] = lastI; heapF[k] = lastF;
+  }
+  return top;
+}
+
+function nearestOpenCell(x, z) {
+  const cx = cellOf(x), cz = cellOf(z);
+  for (let r = 0; r < 6; r++) {
+    for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+      const ix = cx + dx, iz = cz + dz;
+      if (ix < 0 || iz < 0 || ix >= NAV_N || iz >= NAV_N) continue;
+      if (NAV_STATIC[iz * NAV_N + ix]) return iz * NAV_N + ix;
     }
   }
+  return cz * NAV_N + cx;
+}
 
-  const chain = [];
-  if (dPrev[endIdx] !== -1 || endIdx === startIdx) {
-    let c = endIdx;
-    while (c !== -1) {
-      const wp = NAV_WAYPOINTS[c];
-      chain.push({ x: wp.x, z: wp.z });
-      c = dPrev[c];
+/**
+ * Path from A to B over the open map. `seed` adds a little per-character, per-day noise to the
+ * cost of each cell, so different characters (and the same one on another day) take different routes.
+ */
+export function findPath(state, fromX, fromZ, toX, toZ, seed = 0) {
+  if (segmentSafe(state, fromX, fromZ, toX, toZ)) return [{ x: toX, z: toZ }];
+  const start = nearestOpenCell(fromX, fromZ), goal = nearestOpenCell(toX, toZ);
+  if (start === goal) return [{ x: toX, z: toZ }];
+  navRun++;
+  heapIdx.length = 0; heapF.length = 0;
+  const gx = goal % NAV_N, gz = (goal / NAV_N) | 0;
+  navStamp[start] = navRun; navG[start] = 0; navPrev[start] = -1;
+  heapPush(start, 0);
+  let found = false;
+  const seedMix = (seed * 2654435761) >>> 0;
+  while (heapIdx.length) {
+    const cur = heapPop();
+    if (cur === goal) { found = true; break; }
+    const cx = cur % NAV_N, cz = (cur / NAV_N) | 0;
+    const g0 = navG[cur];
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dz) continue;
+      const nx = cx + dx, nz = cz + dz;
+      if (nx < 0 || nz < 0 || nx >= NAV_N || nz >= NAV_N) continue;
+      const ni = nz * NAV_N + nx;
+      if (!NAV_STATIC[ni]) continue;
+      if (dx && dz && (!NAV_STATIC[cz * NAV_N + nx] || !NAV_STATIC[nz * NAV_N + cx])) continue; // no corner cutting
+      const extra = cellExtra(state, cellCenter(nx), cellCenter(nz));
+      if (extra === Infinity) continue;
+      const noise = (((nx * 73856093) ^ (nz * 19349663) ^ seedMix) >>> 0) / 4294967296;
+      const step = (dx && dz ? 1.414 : 1) * (1 + extra + noise * 0.8);
+      const g = g0 + step;
+      if (navStamp[ni] === navRun && navG[ni] <= g) continue;
+      navStamp[ni] = navRun; navG[ni] = g; navPrev[ni] = cur;
+      heapPush(ni, g + Math.hypot(nx - gx, nz - gz));
     }
-    chain.reverse();
   }
-  chain.push({ x: toX, z: toZ });
-  if (chain.length > 2) {
-    const fdx = chain[0].x - fromX, fdz = chain[0].z - fromZ;
-    if (fdx * fdx + fdz * fdz < 3.24) chain.shift();
+  if (!found) return [{ x: toX, z: toZ }];
+  const cells = [];
+  for (let c = goal; c !== -1; c = navPrev[c]) cells.push({ x: cellCenter(c % NAV_N), z: cellCenter((c / NAV_N) | 0) });
+  cells.reverse();
+  cells.push({ x: toX, z: toZ });
+  // String pulling: skip ahead while the straight line stays safe, so walks look natural.
+  const out = [];
+  let ax = fromX, az = fromZ, i = 0;
+  while (i < cells.length) {
+    let j = cells.length - 1;
+    while (j > i && !segmentSafe(state, ax, az, cells[j].x, cells[j].z)) j--;
+    out.push(cells[j]);
+    ax = cells[j].x; az = cells[j].z; i = j + 1;
   }
-  return chain;
+  return out;
 }
 
 // =====================================================================
@@ -427,6 +348,8 @@ export const ACTION_LABELS = {
   assist_ally: 'Hỗ trợ đồng đội',
 };
 
+export const ACTION_KEYS = Object.keys(ACTION_LABELS);
+
 const TIME_LABELS = { day: 'Ban ngày', night: 'Ban đêm', storm: 'Bão lớn', fog: 'Sương mù', drought: 'Hạn hán', rockslide: 'Đá lở' };
 const VITAL_LABELS = { crit: 'Nguy kịch', low: 'Mệt / đói', ok: 'Khỏe' };
 const STOCK_LABELS = { water: 'Thiếu nước', food: 'Thiếu ăn', shelter: 'Cần dựng trú', wood: 'Thiếu gỗ', coal: 'Thiếu than', balanced: 'Kho ổn' };
@@ -445,14 +368,17 @@ const INCIDENT_GAP = DAY_SECONDS * 0.35;
 
 /** Reward / penalty values in one place so the balance is easy to tune. */
 export const REWARDS = {
-  exhausted: -45, // energy reached 0 outside
+  exhausted: -45, // energy reached 0 outside (2 lives left)
+  exhaustedLastLife: -75, // down to the last life
+  death: -120, // lost the last life
   rockslideHit: -20, // caught near the rockslide
   timeout: -10, // spent 48 s on a task without finishing
   nodeEmpty: -6, // walked to a resource that ran out
+  pollutedWater: -8, // walked to a lake that turned out to be polluted
   buildNothing: -5, // tried to build without materials / nothing left to build
   restWhenHealthy: -4, // wasted time resting while fine
   restNoFood: -5, // went to eat but its own store had nothing to eat / drink
-  hoarding: -6, // delivering to a full personal stock (>= STOCK_FULL)
+  hoarding: -6, // delivering to a full personal stock (>= capacityOf)
   surplus: -2, // delivering something the character already has plenty of (>= 14)
   fixesNeed: 4, // delivering exactly what the character is short of
   hazardPerSec: 2.0, // standing in a danger zone (x1.6 at night / bad weather)
@@ -470,27 +396,100 @@ export const REWARDS = {
 export const FEEDBACK_WEIGHT = 0.35;
 /** Needs, warmth and upkeep: what each character uses up, so every resource keeps mattering. */
 export const ECONOMY = {
-  hungerPerDay: 80, // hunger lost per game day (one meal = mealFood)
-  thirstPerDay: 105,
-  mealFood: 40,
-  mealWater: 45,
-  dayChill: 0.55, // warmth lost per second away from a lit fire, daytime
-  nightChill: 0.6, // x (0.4 + biome nightDanger) at night
-  fogChill: 0.2, // extra in fog
-  stormChill: 0.92,
-  campChill: 0.25, // the lake camp is sheltered from the wind
+  hungerPerDay: 130, // hunger lost per game day (one meal = mealFood)
+  thirstPerDay: 170,
+  mealFood: 32,
+  mealWater: 36,
+  // Temperature (°C): warmest early afternoon, coldest after midnight; warmth drifts toward comfort.
+  tempMean: 14,
+  tempSwing: 12,
+  comfortTemp: 18,
+  warmthPerDegree: 0.04, // warmth change per second per °C away from comfort (no fire)
+  sunWarmthCap: 85, // the sun alone warms a character up to this much
+  stormChill: 0.4, // extra loss per second outside in a storm
+  campChill: 0.6, // the centre is sheltered: cold hits 60%
+  baseCapacity: 12, // most of each resource a character can keep without a house
+  capacityPerLevel: 8, // + this per house level
+  pollutionChance: 0.22, // each dawn, chance that a clean lake gets polluted for 1-2 days
   warmthPerWood: 50, // warmth one wood gives at the camp fire (coal = coalWood woods)
   coalWood: 3,
   outpostFireMult: 0.35, // outpost fires are free but weaker
   relicWearDays: 2, // one relic (tool) wears out every N days
-  shelterDecay: 8, // % lost each night (storm: x2)
-  spoilAbove: 12, // food above this spoils by spoilRate each dawn
+  spoilShare: 0.75, // food above this share of the store's capacity spoils by spoilRate each dawn
   spoilRate: 0.25,
 };
 const fuelUnits = s => (s.wood || 0) + (s.coal || 0) * ECONOMY.coalWood;
 
-/** At this much of one resource the character stops gathering it. */
-export const STOCK_FULL = 20;
+// ---------- houses ----------
+/** House levels: what the next level costs and what it gives. Level n => shelter n*25 %. */
+export const HOUSE_LEVELS = [
+  { level: 1, name: 'Mái che', cost: { wood: 6, reeds: 4 }, reward: 16, perk: 'Trú bão trong nhà không mất ấm; lửa nhà sưởi được' },
+  { level: 2, name: 'Giường & bếp phụ', cost: { wood: 8, reeds: 4, coal: 3 }, reward: 18, perk: 'Hồi sức nhanh; lửa đêm tốn ít củi hơn' },
+  { level: 3, name: 'Bàn chế tạo & kho', cost: { wood: 10, coal: 4, herbs: 3, relics: 1 }, reward: 20, perk: 'Làm việc nhanh hơn; mỗi chuyến mang thêm 1' },
+  { level: 4, name: 'Nhà hoàn chỉnh', cost: { wood: 14, reeds: 6, coal: 6, relics: 2 }, reward: 26, perk: 'Lửa nhà ấm gấp rưỡi' },
+];
+export const houseLevel = npc => Math.round((npc.shelter || 0) / 25);
+export const capacityOf = npc => ECONOMY.baseCapacity + ECONOMY.capacityPerLevel * houseLevel(npc);
+const nextHouse = npc => HOUSE_LEVELS[houseLevel(npc)] || null;
+const canAfford = (stock, cost) => Object.entries(cost).every(([k, v]) => (stock[k] || 0) >= v);
+export const plotOf = (state, npc) => (npc.plotId == null ? null : HOUSE_PLOTS[npc.plotId] || null);
+/** The house door: the side of the plot that faces the centre. */
+const housePos = plot => { const d = Math.hypot(plot.x, plot.z) || 1; return { x: plot.x - (plot.x / d) * 2.2, z: plot.z - (plot.z / d) * 2.2 }; };
+const freePlotExists = state => state.npcs.filter(n => !n.dead && n.plotId != null).length < HOUSE_PLOTS.length;
+const atHouse = (state, npc) => { const p = plotOf(state, npc); return Boolean(p) && houseLevel(npc) >= 1 && Math.hypot(npc.x - p.x, npc.z - p.z) < 3.2; };
+
+/** Claims a random free plot for this character (or keeps the one it has). */
+function claimPlot(state, npc) {
+  if (npc.plotId != null) return plotOf(state, npc);
+  const taken = new Set(state.npcs.filter(n => !n.dead && n.plotId != null).map(n => n.plotId));
+  const free = HOUSE_PLOTS.filter(p => !taken.has(p.id));
+  if (!free.length) return null;
+  const plot = free[Math.floor(Math.random() * free.length)];
+  npc.plotId = plot.id;
+  log(state, `${npc.name} chọn ô đất số ${plot.id + 1} để dựng nhà.`);
+  return plot;
+}
+
+// ---------- the centre: only 3 seats by the fire ----------
+export const CENTER_SEATS = [{ x: -3.3, z: 3.8 }, { x: -0.6, z: 5.4 }, { x: 1.5, z: 4.0 }];
+const seatTaken = (state, i, except) => state.npcs.some(n => n !== except && !n.dead && n.seat === i);
+const freeSeat = (state, npc) => CENTER_SEATS.findIndex((_, i) => !seatTaken(state, i, npc));
+export const centerSeatsFree = state => CENTER_SEATS.filter((_, i) => !seatTaken(state, i, null)).length;
+
+// ---------- temperature ----------
+const BIOME_TEMP = { lake_camp: 0, deep_forest: -2, rocky_gorge: -4, reed_marsh: -1, ancient_ruins: -3 };
+const INCIDENT_TEMP = { storm: -6, fog: -3, drought: 3 };
+/** Air temperature (°C) at the character's place and time. */
+export function ambientTemp(state, biomeId = 'lake_camp') {
+  const t = ECONOMY.tempMean + ECONOMY.tempSwing * Math.sin((2 * Math.PI * (state.time - 90)) / DAY_SECONDS);
+  return t + (BIOME_TEMP[biomeId] || 0) + (INCIDENT_TEMP[state.incident?.type] || 0);
+}
+
+// ---------- lakes ----------
+export const isPolluted = (state, nodeId) => (state.pollution?.[nodeId] || 0) > 0;
+
+/** Picks where to gather a kind of resource: a non-empty spot, nearest first with some randomness. */
+function chooseNode(state, npc, kinds) {
+  const spots = state.nodes.filter(n => kinds.includes(n.kind) && (n.kind === 'water' ? !isPolluted(state, n.id) : n.amount >= 1));
+  const pool = spots.length ? spots : state.nodes.filter(n => kinds.includes(n.kind));
+  let best = null, bestScore = Infinity;
+  for (const n of pool) {
+    const score = dist(npc, n) + Math.random() * 18;
+    if (score < bestScore) { bestScore = score; best = n; }
+  }
+  return best;
+}
+
+/** Lives: exhaustion costs one, a dead character is gone for good. */
+export const MAX_LIVES = 3;
+const LIFE_REGEN_DAYS = 3; // one life comes back after this many days without exhausting
+const PLAYER_REPLACE_AFTER = 60; // game seconds before a dead player's new character arrives
+/** A rescuer takes this share of every resource in the rescued character's stock. */
+export const RESCUE_SHARE = 0.2;
+const RESCUE_COOLDOWN = DAY_SECONDS * 0.25; // the same character can't be rescued (and looted) again before this
+const worldClock = state => state.day * DAY_SECONDS + state.time;
+export const isAlive = npc => Boolean(npc) && !npc.dead;
+
 
 /**
  * Danger zones grow at night and during matching incidents, so they really matter.
@@ -519,8 +518,58 @@ export function daylightAt(seconds) {
 }
 
 function createAgentMemory(name) {
-  return { name, q: {}, updates: 0, totalReward: 0, recentRewards: [], epsilon: 0.38, alpha: 0.28, gamma: 0.88, lessons: [] };
+  return { name, brain: createBrain(N_FEATURES, ACTION_KEYS.length), updates: 0, totalReward: 0, recentRewards: [], epsilon: EPSILON_START, lessons: [] };
 }
+
+// ---------- what the network sees: N_FEATURES numbers, mostly in 0..1 ----------
+const EPSILON_START = 0.38, EPSILON_MIN = 0.05, EPSILON_DECAY = 0.988;
+const INCIDENT_ONEHOT = ['none', 'storm', 'fog', 'drought', 'rockslide'];
+const BIOME_IDS = BIOMES.map(b => b.id);
+const FEATURE_KINDS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relic'];
+const PRIORITY_IDS = ['balanced', 'water', 'food', 'shelter', 'coal'];
+const STOCK_ORDER = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relics'];
+export const N_FEATURES = 4 + 1 + 3 + INCIDENT_ONEHOT.length + 1 + STOCK_ORDER.length + 4 + 1 + BIOME_IDS.length + 3 +
+  FEATURE_KINDS.length + WATER_NODE_IDS.length + 4 + 1 + PRIORITY_IDS.length;
+
+/** The character's situation as numbers (the DQN input). */
+export function featuresOf(state, npc) {
+  const f = [];
+  const onehot = (list, v) => { for (const x of list) f.push(x === v ? 1 : 0); };
+  const cap = v => Math.min(1.5, v);
+  f.push(npc.energy / 100, npc.hunger / 100, npc.thirst / 100, npc.warmth / 100);
+  f.push((npc.lives ?? MAX_LIVES) / MAX_LIVES);
+  const phase = (state.time / DAY_SECONDS) * Math.PI * 2;
+  f.push(Math.sin(phase), Math.cos(phase), daylightAt(state.time) < 0.18 ? 1 : 0);
+  const inc = state.incident?.type || 'none';
+  onehot(INCIDENT_ONEHOT, inc);
+  const incDef = INCIDENT_DEFS[inc];
+  f.push(inc !== 'none' && incDef?.duration ? Math.max(0, state.incident.remaining) / incDef.duration : 0);
+  const capacity = capacityOf(npc);
+  for (const k of STOCK_ORDER) f.push(cap((npc.stock?.[k] ?? 0) / capacity));
+  f.push(cap(fuelUnits(npc.stock || {}) / 20), houseLevel(npc) / 4, npc.hasGarden ? 1 : 0, npc.hasHearth ? 1 : 0);
+  f.push(Math.min(1, Math.hypot(npc.x, npc.z) / 90));
+  onehot(BIOME_IDS, npc.currentBiome || getBiomeAt(npc.x, npc.z).id);
+  f.push(npc.carry ? 1 : 0);
+  f.push(state.npcs.some(o => canBeRescued(state, npc, o, 35)) ? 1 : 0);
+  f.push(getTerrainAt(npc.x, npc.z, state).hazard ? 1 : 0);
+  // How much of each kind is left out there (water: share of clean lakes).
+  for (const kind of FEATURE_KINDS) {
+    const spots = state.nodes.filter(n => n.kind === kind);
+    if (kind === 'water') { f.push(spots.filter(n => !isPolluted(state, n.id) && n.amount >= 1).length / Math.max(1, spots.length)); continue; }
+    const max = spots.reduce((a, n) => a + n.maximum, 0);
+    f.push(max ? spots.reduce((a, n) => a + n.amount, 0) / max : 0);
+  }
+  for (const id of WATER_NODE_IDS) f.push(isPolluted(state, id) ? 1 : 0);
+  f.push((ambientTemp(state, npc.currentBiome) - ECONOMY.tempMean) / ECONOMY.tempSwing);
+  f.push(capacity / (ECONOMY.baseCapacity + 4 * ECONOMY.capacityPerLevel));
+  f.push(centerSeatsFree(state) / CENTER_SEATS.length);
+  f.push(npc.plotId != null ? 1 : 0);
+  f.push((npc.toolBonus || 1) - 1);
+  onehot(PRIORITY_IDS, state.priority);
+  return f;
+}
+
+const validMask = valid => ACTION_KEYS.map(a => (valid.includes(a) ? 1 : 0));
 
 function encodeState(state, npc) {
   const vital = npc.energy < 28 || npc.hunger < 30 || npc.thirst < 30 || npc.warmth < 28 ? 'crit' : npc.energy < 58 || npc.hunger < 55 || npc.thirst < 55 || npc.warmth < 55 ? 'low' : 'ok';
@@ -531,10 +580,10 @@ function encodeState(state, npc) {
   if (s.water < 3) stockNeed = 'water';
   else if (s.food < 3) stockNeed = 'food';
   else if (fuelUnits(s) < 5) stockNeed = 'wood';
-  else if (npc.shelter < 100 && (s.wood >= 4 || s.reeds >= 3)) stockNeed = 'shelter';
+  else if (nextHouse(npc) && canAfford(s, nextHouse(npc).cost)) stockNeed = 'shelter';
   else if (s.coal < 2) stockNeed = 'coal';
   const loc = Math.hypot(npc.x, npc.z) < 15 ? 'camp' : 'outer';
-  const ally = state.npcs.some(o => o !== npc && o.energy < 30) ? 'ally' : 'solo';
+  const ally = state.npcs.some(o => o !== npc && !o.dead && o.energy < 30) ? 'ally' : 'solo';
   return `${vital}|${incType}|${stockNeed}|${loc}|${ally}`;
 }
 
@@ -549,30 +598,30 @@ export function describeState(stateKey) {
 function getValidActions(state, npc) {
   if (npc.carry) return (npc.energy < 20 || npc.warmth < 20) ? ['eat_drink_rest', 'deliver'] : ['deliver'];
   const actions = ['eat_drink_rest'];
-  const byId = id => state.nodes.find(n => n.id === id);
   const s = npc.stock;
   // A full store is not worth another trip: those gather actions are off until it drops.
-  const room = key => (s[key] ?? 0) < STOCK_FULL;
-  if (byId('camp_water')?.amount > 0 && room('water')) actions.push('gather_water');
-  if ((byId('camp_food')?.amount > 0 || byId('marsh_catch')?.amount > 0) && room('food')) actions.push('gather_food');
-  if ((byId('camp_wood')?.amount > 0 || byId('deep_wood')?.amount > 0) && room('wood')) actions.push('gather_wood');
-  if (byId('gorge_coal')?.amount > 0 && room('coal')) actions.push('gather_coal');
-  if (byId('marsh_catch')?.amount > 0 && (room('reeds') || room('food'))) actions.push('gather_marsh');
-  if (byId('forest_herbs')?.amount > 0 || byId('ruins_relics')?.amount > 0) actions.push('explore_ruins');
-  const canBuild = (npc.shelter < 100 && (s.wood >= 4 || s.reeds >= 3)) ||
-    (!npc.hasGarden && s.wood >= 2 && s.food >= 3 && npc.shelter >= 35) ||
-    (!npc.hasHearth && s.coal >= 4);
-  if (canBuild) actions.push('build_or_garden');
-  if (state.npcs.some(o => o !== npc && o.energy < 35)) actions.push('assist_ally');
+  const capacity = capacityOf(npc);
+  const room = key => (s[key] ?? 0) < capacity;
+  const any = kind => state.nodes.some(n => n.kind === kind && n.amount >= 1 && !(kind === 'water' && isPolluted(state, n.id)));
+  if (any('water') && room('water')) actions.push('gather_water');
+  if (any('food') && room('food')) actions.push('gather_food');
+  if (any('wood') && room('wood')) actions.push('gather_wood');
+  if (any('coal') && room('coal')) actions.push('gather_coal');
+  if (any('reeds') && (room('reeds') || room('food'))) actions.push('gather_marsh');
+  if ((any('herbs') && room('herbs')) || (any('relic') && room('relics'))) actions.push('explore_ruins');
+  if (buildPlan(npc) && (npc.plotId != null || freePlotExists(state))) actions.push('build_or_garden');
+  if (state.npcs.some(o => canBeRescued(state, npc, o, 35))) actions.push('assist_ally');
   return actions;
 }
 
-function selectAction(agent, stateKey, validActions) {
-  agent.epsilon = Math.max(0.06, 0.38 * Math.pow(0.988, agent.updates));
-  const scored = validActions.map(action => ({ action, label: ACTION_LABELS[action] || action, q: agent.q[stateKey]?.[action] ?? 0 }));
+function selectAction(agent, x, validActions) {
+  agent.epsilon = Math.max(EPSILON_MIN, EPSILON_START * Math.pow(EPSILON_DECAY, agent.updates));
+  const q = predictQ(agent.brain, x);
+  const scored = validActions.map(action => ({ action, label: ACTION_LABELS[action] || action, q: q[ACTION_KEYS.indexOf(action)] }));
   scored.sort((a, b) => b.q - a.q);
   let chosen = scored[0]?.action ?? 'eat_drink_rest';
-  if (validActions.length > 1 && Math.random() < agent.epsilon) {
+  // A brand-new network only has noise for Q-values: pick at random until it has learned something.
+  if (validActions.length > 1 && (Math.random() < agent.epsilon || untrained(agent.brain))) {
     chosen = validActions[Math.floor(Math.random() * validActions.length)];
   } else {
     const topQ = scored[0]?.q ?? 0;
@@ -591,16 +640,10 @@ function recordLesson(agent, day, stateKey, action, reward, reason = '') {
   agent.lessons = [text, ...agent.lessons.filter(x => x !== text)].slice(0, 5);
 }
 
-function learnTransition(agent, prevKey, action, reward, nextKey, nextValid, day, reason = '') {
-  if (!prevKey || !action || !Number.isFinite(reward)) return;
-  if (!agent.q[prevKey]) agent.q[prevKey] = {};
-  let maxNextQ = 0;
-  if (nextValid?.length) {
-    maxNextQ = Math.max(...nextValid.map(a => agent.q[nextKey]?.[a] ?? 0));
-  }
-  const oldQ = agent.q[prevKey][action] ?? 0;
-  const nextQ = Math.max(-120, Math.min(120, oldQ + agent.alpha * (reward + agent.gamma * maxNextQ - oldQ)));
-  agent.q[prevKey][action] = Number(nextQ.toFixed(3));
+function learnTransition(agent, prevX, prevKey, action, reward, nextX, nextValid, done, day, reason = '') {
+  const a = ACTION_KEYS.indexOf(action);
+  if (!prevX || a < 0 || !Number.isFinite(reward)) return;
+  remember(agent.brain, prevX, a, reward, nextX, validMask(nextValid || []), done);
   agent.updates++;
   agent.totalReward = Number((agent.totalReward + reward).toFixed(2));
   agent.recentRewards.push(reward);
@@ -614,12 +657,6 @@ export function rollingAverageReward(agent) {
 }
 
 const SPAWN = [[6.65, -11.8], [6.7, 12.8], [-14.7, 10.9], [-15.25, -7.6]];
-const CAMP_SLOTS = [
-  { x: -2.0, z: 5.0 },
-  { x: 0.5, z: 5.5 },
-  { x: 3.1, z: 4.6 },
-  { x: 1.9, z: 1.9 },
-];
 const NAMES = ['An Kha', 'Phúc', 'Lành', 'Mộc'];
 const SKILLS = ['support', 'water', 'food', 'wood'];
 const PRIORITIES = {
@@ -647,10 +684,15 @@ function makeNpc({ id, name, skill, look, x, z, ownerId = null }) {
     pendingReward: 0, pendingReason: '', lastStateKey: null, lastAction: null, topChoices: [],
     // Personal belongings: every character lives from its own stock and builds its own camp.
     stock: newStock(), shelter: 0, hasGarden: false, hasHearth: false, toolBonus: 1,
+    // House: a plot claimed at the first build, level = shelter / 25. Seat: one of the 3 places by the centre fire.
+    plotId: null, seat: null, rest: null,
+    // Lives: each exhaustion costs one; at 0 the character dies for good.
+    lives: MAX_LIVES, lifeRegenDays: 0, dead: false, deadFor: 0, rescuedUntil: 0,
   };
 }
 
 export const STOCK_KEYS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relics'];
+export const STOCK_NAMES = { water: 'nước', food: 'thức ăn', wood: 'gỗ', coal: 'than', reeds: 'lau', herbs: 'thảo dược', relics: 'cổ vật' };
 function newStock() {
   return { water: 4, food: 4, wood: 2, coal: 0, reeds: 0, herbs: 0, relics: 0 };
 }
@@ -697,11 +739,12 @@ export function startNewRound(prev, { keepVillagerMemory = false } = {}) {
   if (keepVillagerMemory) {
     for (const npc of next.npcs) {
       const old = findNpc(prev, npc.id);
-      if (old) npc.rl = old.rl;
+      if (old && !old.dead) npc.rl = old.rl; // a villager that died comes back with no memory
     }
   }
   for (const old of prev.npcs) {
     if (old.ownerId == null) continue;
+    if (old.dead) { addPlayerAgent(next, old.ownerId, old.name); continue; }
     const npc = makeNpc({ id: old.id, name: old.name, skill: old.skill, look: old.look, x: old.spawnX, z: old.spawnZ, ownerId: old.ownerId });
     npc.rl = old.rl;
     next.npcs.push(npc);
@@ -733,17 +776,28 @@ export function createGame(controlled = false) {
 export function hydrateGame(saved, defaultControlled = false) {
   if (!saved || !Array.isArray(saved.npcs) || saved.npcs.length < NAMES.length) return null;
   const fresh = createGame(defaultControlled);
-  const restoreRl = (name, old) => old.rl && typeof old.rl === 'object'
-    ? { ...createAgentMemory(name), ...old.rl, recentRewards: (old.rl.recentRewards || []).slice(-25), lessons: (old.rl.lessons || []).slice(0, 5) }
-    : createAgentMemory(name);
-  const transient = { path: [], targetKey: '', repathCooldown: 0, moveSpeed: 0 };
+  // A saved network is reloaded; anything else (e.g. an old Q-table) starts a fresh network.
+  const restoreRl = (name, old) => {
+    const fresh = createAgentMemory(name);
+    const r = old.rl;
+    if (!r || typeof r !== 'object') return fresh;
+    const brain = deserializeBrain(r.brain, N_FEATURES, ACTION_KEYS.length);
+    if (!brain) return { ...fresh, lessons: (r.lessons || []).slice(0, 5) };
+    return {
+      ...fresh, brain,
+      updates: r.updates || 0, totalReward: r.totalReward || 0, epsilon: r.epsilon ?? fresh.epsilon,
+      recentRewards: (r.recentRewards || []).slice(-25), lessons: (r.lessons || []).slice(0, 5),
+    };
+  };
+  const transient = { path: [], targetKey: '', repathCooldown: 0, moveSpeed: 0, lastFeatures: null, seat: null, rest: null };
   // Personal stock: keep valid numbers only (older saves had one shared camp stock).
   const restoreOwn = old => {
     const stock = newStock();
     for (const k of STOCK_KEYS) if (Number.isFinite(old?.stock?.[k])) stock[k] = Math.max(0, old.stock[k]);
     return {
       stock,
-      shelter: Number.isFinite(old?.shelter) ? old.shelter : 0,
+      shelter: Number.isFinite(old?.shelter) ? Math.min(100, Math.round(old.shelter / 25) * 25) : 0,
+      plotId: Number.isInteger(old?.plotId) && HOUSE_PLOTS[old.plotId] ? old.plotId : null,
       hasGarden: old?.hasGarden === true,
       hasHearth: old?.hasHearth === true,
       toolBonus: Number.isFinite(old?.toolBonus) ? old.toolBonus : 1,
@@ -780,6 +834,17 @@ export function hydrateGame(saved, defaultControlled = false) {
   };
   // Drop the old shared-camp fields.
   for (const k of ['stock', 'shelter', 'gardenReady', 'stoneHearth', 'toolBonus', 'nextIncidentIndex']) delete hydrated[k];
+  hydrated.pollution = saved.pollution && typeof saved.pollution === 'object' ? { ...saved.pollution } : {};
+  // Houses built before plots existed get a plot now; two characters never share one.
+  const used = new Set();
+  for (const n of hydrated.npcs) {
+    if (n.dead || n.plotId == null || used.has(n.plotId)) n.plotId = null;
+    else used.add(n.plotId);
+  }
+  for (const n of hydrated.npcs) {
+    if (!n.dead && houseLevel(n) >= 1 && n.plotId == null) claimPlot(hydrated, n);
+    refreshTools(n);
+  }
   return hydrated;
 }
 
@@ -795,23 +860,18 @@ export function triggerIncident(state, type, duration) {
   const prevType = state.incident?.type || 'none';
   state.incident = { type: def.type, name: def.name, remaining: duration ?? def.duration, cooldown: INCIDENT_GAP };
   if (def.type === 'none') {
-    if (prevType === 'drought') {
-      const sp = state.nodes.find(n => n.id === 'camp_water');
-      if (sp) sp.amount = sp.maximum;
-    }
+    if (prevType === 'drought') for (const sp of state.nodes) if (sp.kind === 'water') sp.amount = sp.maximum;
     if (prevType !== 'none') log(state, `Biến cố ${INCIDENT_DEFS[prevType]?.name || prevType} đã kết thúc.`);
     for (const npc of state.npcs) npc.path = [];
     return state.incident;
   }
   state.lastIncident = def.type;
   log(state, `Biến cố: ${def.name}!`);
-  if (def.type === 'drought') {
-    const sp = state.nodes.find(n => n.id === 'camp_water');
-    if (sp) sp.amount = Math.min(sp.amount, 5);
-  }
+  if (def.type === 'drought') for (const sp of state.nodes) if (sp.kind === 'water') sp.amount = Math.min(sp.amount, 5);
   if (def.type === 'rockslide') {
     for (const npc of state.npcs) {
       npc.path = [];
+      if (npc.dead) continue;
       if (Math.hypot(npc.x - ROCKSLIDE_BLOCK.x, npc.z - ROCKSLIDE_BLOCK.z) < ROCKSLIDE_BLOCK.radius + 1) {
         npc.x = -28; npc.z = -45;
         npc.pendingReward += REWARDS.rockslideHit; npc.pendingReason = 'Gặp đá lở trên đường vòng';
@@ -822,6 +882,7 @@ export function triggerIncident(state, type, duration) {
   if (def.type === 'storm') {
     for (const npc of state.npcs) if (!npc.carry && npc.phase !== 'work') {
       npc.task = null; npc.action = null; npc.path = []; npc.targetKey = ''; npc.actionElapsed = 0; npc.pendingReward = 0; npc.pendingReason = '';
+      npc.seat = null; npc.rest = null;
     }
   }
   return state.incident;
@@ -843,14 +904,20 @@ export function toggleBeacon(state, x, z, label = 'Biển cảnh báo') {
 }
 
 /** The situation key the character is in right now (what Q-values it would look up). */
+/** The agent memory as it goes to disk (network weights as base64). */
+export function saveableRl(rl) {
+  const { brain, ...rest } = rl;
+  return { ...rest, brain: brain ? serializeBrain(brain) : null };
+}
+
 export function currentStateKey(state, npc) {
   return encodeState(state, npc);
 }
 
 /** Q-values of every action in the character's current situation (for the UI). */
 export function currentQRow(state, npc) {
-  const row = npc.rl.q[encodeState(state, npc)] || {};
-  return Object.fromEntries(Object.keys(ACTION_LABELS).map(a => [a, row[a] ?? 0]));
+  const q = predictQ(npc.rl.brain, featuresOf(state, npc));
+  return Object.fromEntries(ACTION_KEYS.map((a, i) => [a, Number(q[i].toFixed(2))]));
 }
 
 /**
@@ -863,9 +930,7 @@ export function giveFeedback(state, npcId, delta, action) {
   if (!npc || !Object.hasOwn(ACTION_LABELS, action)) return false;
   const agent = npc.rl;
   const key = encodeState(state, npc);
-  if (!agent.q[key]) agent.q[key] = {};
-  const oldQ = agent.q[key][action] ?? 0;
-  agent.q[key][action] = Number(Math.max(-120, Math.min(120, oldQ + delta * FEEDBACK_WEIGHT)).toFixed(3));
+  nudge(agent.brain, featuresOf(state, npc), ACTION_KEYS.indexOf(action), delta * FEEDBACK_WEIGHT);
   const verb = delta >= 0 ? 'Người chơi khen' : 'Người chơi nhắc';
   const ctx = (TIME_LABELS[key.split('|')[1]] || '').toLowerCase();
   recordLesson(agent, state.day, key, action, delta, `${verb} "${ACTION_LABELS[action]}" khi ${ctx}`);
@@ -875,85 +940,127 @@ export function giveFeedback(state, npcId, delta, action) {
 export function resetRL(state) {
   for (const npc of state.npcs) {
     npc.rl = createAgentMemory(npc.name);
-    npc.lastStateKey = null; npc.lastAction = null; npc.topChoices = []; npc.pendingReward = 0;
+    npc.lastStateKey = null; npc.lastFeatures = null; npc.lastAction = null; npc.topChoices = []; npc.pendingReward = 0;
     // Drop the running task too, but keep whatever is in hand so it still gets delivered.
-    if (!npc.carry) { npc.action = null; npc.task = null; npc.path = []; npc.actionElapsed = 0; }
+    if (!npc.carry) { npc.action = null; npc.task = null; npc.path = []; npc.actionElapsed = 0; npc.seat = null; npc.rest = null; }
   }
   log(state, 'Đã đặt lại trí nhớ RL của cả 4 nhân vật.');
 }
 
-function nearestHeatedSpot(npc) {
-  let best = CAMP, bestD = Infinity;
-  for (const spot of OUTPOST_FIRES) {
+const OUTER_FIRES = OUTPOST_FIRES.filter(f => f.id !== 'camp_hearth');
+const CENTER_FIRE = OUTPOST_FIRES.find(f => f.id === 'camp_hearth');
+
+function nearestOuterFire(npc) {
+  let best = OUTER_FIRES[0], bestD = Infinity;
+  for (const spot of OUTER_FIRES) {
     const d = Math.hypot(npc.x - spot.x, npc.z - spot.z);
     if (d < bestD) { bestD = d; best = spot; }
   }
   return best;
 }
 
-function chooseWoodNode(state, npc) {
-  const campWood = state.nodes.find(n => n.id === 'camp_wood');
-  const deepWood = state.nodes.find(n => n.id === 'deep_wood');
-  if (campWood?.amount > 0 && deepWood?.amount > 0) {
-    if (daylightAt(state.time) < 0.2 || state.incident.type === 'storm') return campWood;
-    return campWood.amount >= 6 && npc.skill === 'wood' ? deepWood : campWood;
+/** A spot of its own on the edge of the centre (no fire there): for characters without a house or a seat. */
+function rimSpot(state, npc) {
+  for (let k = 0; k < 16; k++) {
+    const a = npc.id * 2.39996 + k * 0.45;
+    const r = 11 + (k % 3) * 1.5;
+    const x = CENTER_FIRE.x + Math.cos(a) * r, z = CENTER_FIRE.z + Math.sin(a) * r;
+    if (canWalk(x, z, state)) return { x, z };
   }
-  return campWood?.amount > 0 ? campWood : deepWood;
+  return { x: -8, z: 8 };
+}
+
+/** Where the character keeps its stock: its house, or a spot on the edge of the centre until it has one. */
+function homeSpot(state, npc) {
+  const plot = plotOf(state, npc);
+  return plot ? housePos(plot) : rimSpot(state, npc);
+}
+
+/**
+ * Where to rest: its own house; otherwise one of the 3 seats by the centre fire; otherwise the
+ * nearest outer fire in a storm or when close by; otherwise its spot on the edge (no fire).
+ */
+function chooseRest(state, npc) {
+  const stormFar = state.incident.type === 'storm' && Math.hypot(npc.x, npc.z) > 25;
+  const fire = nearestOuterFire(npc);
+  if (stormFar && dist(npc, fire) < 22) return { at: 'fire', fireId: fire.id, ...personalTarget(state, npc, fire, 2.3) };
+  if (houseLevel(npc) >= 1 && plotOf(state, npc)) return { at: 'house', ...housePos(plotOf(state, npc)) };
+  const seat = freeSeat(state, npc);
+  if (seat >= 0) { npc.seat = seat; return { at: 'seat', ...CENTER_SEATS[seat] }; }
+  if (dist(npc, fire) < 26) return { at: 'fire', fireId: fire.id, ...personalTarget(state, npc, fire, 2.3) };
+  return { at: 'outside', ...rimSpot(state, npc) };
+}
+
+/** What the build action would do now: the next house level, else a hearth / garden at the house. */
+function buildPlan(npc) {
+  const next = nextHouse(npc);
+  if (next && canAfford(npc.stock, next.cost)) return 'house';
+  if (houseLevel(npc) >= 1 && !npc.hasHearth && npc.stock.coal >= 4) return 'hearth';
+  if (houseLevel(npc) >= 1 && !npc.hasGarden && npc.stock.wood >= 2 && npc.stock.food >= 3) return 'garden';
+  return null;
 }
 
 function resolveActionTarget(state, npc, action) {
-  const byId = id => state.nodes.find(n => n.id === id);
   switch (action) {
-    case 'gather_water': return { kind: 'node', node: byId('camp_water') };
-    case 'gather_food': return { kind: 'node', node: byId('camp_food')?.amount > 0 ? byId('camp_food') : byId('marsh_catch') };
-    case 'gather_wood': return { kind: 'node', node: chooseWoodNode(state, npc) };
-    case 'gather_coal': return { kind: 'node', node: byId('gorge_coal') };
-    case 'gather_marsh': return { kind: 'node', node: byId('marsh_catch') };
+    case 'gather_water': return { kind: 'node', node: chooseNode(state, npc, ['water']) };
+    case 'gather_food': return { kind: 'node', node: chooseNode(state, npc, ['food']) };
+    case 'gather_wood': return { kind: 'node', node: chooseNode(state, npc, ['wood']) };
+    case 'gather_coal': return { kind: 'node', node: chooseNode(state, npc, ['coal']) };
+    case 'gather_marsh': return { kind: 'node', node: chooseNode(state, npc, ['reeds']) };
     case 'explore_ruins': {
-      const r = byId('ruins_relics'), h = byId('forest_herbs');
-      if (r?.amount > 0 && (npc.skill === 'support' || !h?.amount)) return { kind: 'node', node: r };
-      return { kind: 'node', node: h?.amount > 0 ? h : r };
+      const s = npc.stock, cap = capacityOf(npc);
+      const kinds = s.relics >= cap ? ['herbs'] : s.herbs >= cap ? ['relic'] : ['herbs', 'relic'];
+      return { kind: 'node', node: chooseNode(state, npc, kinds) };
     }
     case 'deliver': return { kind: 'camp', task: 'deliver' };
     case 'build_or_garden': return { kind: 'camp', task: 'build_or_garden' };
-    case 'eat_drink_rest':
-      if (state.incident.type === 'storm' && dist(npc, CAMP) > 25 && npc.hunger > 35 && npc.thirst > 35) return { kind: 'warm', task: 'warm_spot' };
-      return { kind: 'camp', task: 'eat_drink_rest' };
     case 'assist_ally': {
-      const needy = state.npcs.filter(o => o !== npc).sort((a, b) => a.energy - b.energy)[0];
-      return needy && needy.energy < 40 ? { kind: 'ally', ally: needy } : { kind: 'camp', task: 'eat_drink_rest' };
+      const needy = state.npcs.filter(o => canBeRescued(state, npc, o, 40)).sort((a, b) => a.energy - b.energy)[0];
+      return needy ? { kind: 'ally', ally: needy } : { kind: 'camp', task: 'eat_drink_rest' };
     }
     default: return { kind: 'camp', task: 'eat_drink_rest' };
   }
 }
 
-function finishRLStep(state, npc, reward, reason = '') {
-  if (npc.lastStateKey && npc.lastAction) {
-    learnFrom(state, npc, reward, reason);
+function refreshTools(npc) {
+  npc.toolBonus = Number((Math.min(2.0, 1 + (npc.stock?.relics || 0) * 0.15) + (houseLevel(npc) >= 3 ? 0.25 : 0)).toFixed(2));
+}
+
+function canBeRescued(state, helper, other, below) {
+  return other !== helper && !other.dead && other.energy < below && (other.rescuedUntil || 0) <= worldClock(state);
+}
+
+function finishRLStep(state, npc, reward, reason = '', done = false) {
+  if (npc.lastFeatures && npc.lastAction) {
+    learnFrom(state, npc, reward, reason, done);
   }
   // Always end the current task, even with nothing to learn from (e.g. right after Reset RL
   // or loading an old save); otherwise the character repeats a finished task forever.
   npc.pendingReward = 0; npc.pendingReason = ''; npc.action = null; npc.task = null; npc.path = []; npc.actionElapsed = 0;
+  npc.seat = null; npc.rest = null;
 }
 
-function learnFrom(state, npc, reward, reason) {
+function learnFrom(state, npc, reward, reason, done) {
   const samePeers = state.npcs.filter(o => o !== npc && o.lastAction === npc.lastAction).length;
   const diversity = npc.lastAction.startsWith('gather_') && samePeers === 0 ? 2 : 0;
   const total = reward + npc.pendingReward + diversity;
-  const nextKey = encodeState(state, npc);
-  learnTransition(npc.rl, npc.lastStateKey, npc.lastAction, total, nextKey, getValidActions(state, npc), state.day, reason || npc.pendingReason);
+  learnTransition(npc.rl, npc.lastFeatures, npc.lastStateKey, npc.lastAction, total, featuresOf(state, npc),
+    getValidActions(state, npc), done, state.day, reason || npc.pendingReason);
 }
 
 function selectNextRLAction(state, npc) {
   const key = encodeState(state, npc);
+  const x = featuresOf(state, npc);
   const valid = getValidActions(state, npc);
-  const choice = selectAction(npc.rl, key, valid);
-  npc.lastStateKey = key; npc.lastAction = choice.action; npc.action = choice.action;
+  const choice = selectAction(npc.rl, x, valid);
+  npc.lastStateKey = key; npc.lastFeatures = x; npc.lastAction = choice.action; npc.action = choice.action;
   npc.topChoices = choice.topChoices; npc.actionElapsed = 0; npc.path = [];
   const res = resolveActionTarget(state, npc, choice.action);
   if (res.kind === 'node' && res.node) npc.task = res.node.id;
   else if (res.kind === 'ally') npc.task = `assist:${res.ally.id}`;
   else npc.task = res.task || 'eat_drink_rest';
+  if (npc.task === 'eat_drink_rest') npc.rest = chooseRest(state, npc);
+  if (npc.task === 'build_or_garden') claimPlot(state, npc);
 }
 
 function wrapAngle(a) {
@@ -966,14 +1073,9 @@ function turnToward(current, target, maxStep) {
   return wrapAngle(current + Math.sign(diff) * maxStep);
 }
 
-function personalTarget(state, npc, rawTarget, isCamp = false, radius = 1.45) {
-  if (isCamp) {
-    // The 4 villagers have fixed seats by the fire; player agents spread out around them.
-    const slot = npc.id < CAMP_SLOTS.length ? CAMP_SLOTS[npc.id] : null;
-    if (slot && canWalk(slot.x, slot.z, state)) return slot;
-    if (!slot) radius = 2.6 + (npc.id % 3) * 1.1;
-  }
-  const baseAngle = npc.id < CAMP_SLOTS.length ? npc.id * (Math.PI / 2) + 0.35 : npc.id * 2.39996;
+/** A spot next to a target, a little different for every character so they don't stand on each other. */
+function personalTarget(state, npc, rawTarget, radius = 1.45) {
+  const baseAngle = npc.id * 2.39996 + 0.35;
   const offsets = [0, 0.55, -0.55, 1.1, -1.1, 1.75, -1.75, Math.PI];
   for (let k = 0; k < offsets.length; k++) {
     const a = baseAngle + offsets[k];
@@ -1006,7 +1108,7 @@ function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
   }
   const key = `${target.x.toFixed(1)}:${target.z.toFixed(1)}`;
   if (!npc.path.length || npc.targetKey !== key) {
-    npc.path = findPath(state, npc.x, npc.z, target.x, target.z);
+    npc.path = findPath(state, npc.x, npc.z, target.x, target.z, npc.id * 31 + state.day);
     npc.targetKey = key;
   }
   while (npc.path.length > 1 && Math.hypot(npc.path[0].x - npc.x, npc.path[0].z - npc.z) < 1.2) npc.path.shift();
@@ -1103,7 +1205,7 @@ function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
       if (moved) break;
     }
     if (!moved && (npc.repathCooldown || 0) <= 0) {
-      npc.path = findPath(state, npc.x, npc.z, target.x, target.z);
+      npc.path = findPath(state, npc.x, npc.z, target.x, target.z, npc.id * 31 + state.day);
       npc.repathCooldown = 0.5;
     }
   }
@@ -1121,7 +1223,7 @@ function separateNpcs(state, dt) {
   for (let i = 0; i < npcs.length; i++) {
     for (let j = i + 1; j < npcs.length; j++) {
       const a = npcs[i], b = npcs[j];
-      if (a.phase === 'walk' || b.phase === 'walk') continue;
+      if (a.dead || b.dead || a.phase === 'walk' || b.phase === 'walk') continue;
       const dx = b.x - a.x, dz = b.z - a.z;
       const d = Math.hypot(dx, dz);
       if (d >= minSep) continue;
@@ -1144,6 +1246,7 @@ function performDelivery(state, npc) {
   const s = npc.stock;
   const key = item === 'relic' ? 'relics' : item;
   const before = s[key] ?? 0;
+  const capacity = capacityOf(npc);
   const needWeight = PRIORITIES[state.priority]?.[item] ?? 1;
   const stockNeedBefore = encodeState(state, npc).split('|')[2];
   if (item === 'reeds') {
@@ -1157,7 +1260,7 @@ function performDelivery(state, npc) {
     reward += before < 3 ? 10 : before < 8 ? 3 : 0;
   } else if (item === 'relic') {
     s.relics += qty;
-    npc.toolBonus = Number(Math.min(2.0, 1 + s.relics * 0.15).toFixed(2));
+    refreshTools(npc);
     reward += before < 3 ? 14 : 3;
   } else {
     s[key] = before + qty;
@@ -1165,16 +1268,52 @@ function performDelivery(state, npc) {
     else if (before < 8) reward += 7;
     else if (before < 14) reward += 2;
   }
+  // Nothing beyond what the store can hold is kept.
+  for (const k of STOCK_KEYS) s[k] = Math.min(capacity, s[k]);
   // Bringing home what you already have plenty of is wasted time; fixing what you lack pays extra.
-  if (before >= STOCK_FULL) reward += REWARDS.hoarding;
-  else if (before >= 14) reward += REWARDS.surplus;
+  if (before >= capacity) reward += REWARDS.hoarding;
+  else if (before >= capacity * 0.7) reward += REWARDS.surplus;
   if (stockNeedBefore === key || (stockNeedBefore === 'food' && (item === 'reeds' || item === 'herbs'))) reward += REWARDS.fixesNeed;
   if (needWeight > 1.2 && before < 14) reward += 5;
   if (npc.skill === item && before < 14) reward += 3;
   const labels = { water: 'nước', food: 'thức ăn', wood: 'gỗ', coal: 'than & đá', reeds: 'cá & lau', herbs: 'thảo dược', relic: 'cổ vật' };
   npc.activity = `Đã cất ${labels[item] || item}`;
   npc.carry = null; npc.carryAmount = 0; npc.recover = 0.5;
-  return { reward, reason: `Cất ${labels[item] || item} vào kho riêng` };
+  return { reward, reason: `Cất ${labels[item] || item} vào ${houseLevel(npc) >= 1 ? 'kho nhà' : 'kho riêng'}` };
+}
+
+function killNpc(state, npc, terrain) {
+  npc.dead = true; npc.deadFor = 0; npc.lives = 0;
+  npc.energy = 0; npc.carry = null; npc.carryAmount = 0;
+  npc.task = null; npc.action = null; npc.path = []; npc.phase = 'idle'; npc.moveSpeed = 0;
+  npc.seat = null; npc.rest = null;
+  if (npc.plotId != null) log(state, `Ô đất số ${npc.plotId + 1} được bỏ trống.`);
+  npc.plotId = null;
+  npc.activity = 'Đã mất';
+  log(state, `☠ ${npc.name} đã mất mạng tại ${terrain.biome.name}.`);
+}
+
+const REST_LABELS = { house: 'Nghỉ trong nhà', seat: 'Ngồi sưởi ở trung tâm', fire: 'Sưởi ở lửa trạm', outside: 'Nghỉ ở rìa trại (không có lửa)' };
+const REST_WALK_LABELS = { house: 'Về nhà nghỉ', seat: 'Về ghế ở trung tâm', fire: 'Đến lửa trạm gần nhất', outside: 'Về rìa trại nghỉ' };
+
+/** The fire the character is sitting at right now, if any: rate, whether it burns own fuel, and how fast. */
+function sittingFire(state, npc) {
+  const rest = npc.rest;
+  if (npc.task !== 'eat_drink_rest' || !rest || dist(npc, rest) > 2.5) return null;
+  if (rest.at === 'seat') return { rate: CENTER_FIRE.warmthRate, own: true, fuelMult: 1 };
+  if (rest.at === 'house' && atHouse(state, npc)) {
+    const level = houseLevel(npc);
+    return {
+      rate: CENTER_FIRE.warmthRate * (npc.hasHearth ? 1.4 : 1) * (level >= 4 ? 1.5 : 1),
+      own: true,
+      fuelMult: (npc.hasHearth ? 0.75 : 1) * (level >= 2 ? 0.8 : 1),
+    };
+  }
+  if (rest.at === 'fire') {
+    const f = OUTER_FIRES.find(o => o.id === rest.fireId);
+    if (f && dist(npc, f) <= f.radius + 2.5) return { rate: f.warmthRate * ECONOMY.outpostFireMult, own: false };
+  }
+  return null;
 }
 
 function stepNpc(state, npc, dt) {
@@ -1192,18 +1331,15 @@ function stepNpc(state, npc, dt) {
     npc.pendingReason = npc.hunger === 0 ? 'Để bụng đói lả' : 'Để khát khô họng';
   }
 
-  // Warmth only comes from a fire. The camp fire burns the character's OWN wood / coal
-  // (a stone hearth burns 25% less); outpost fires are free but weaker.
-  // Walking past is not enough: a fire only warms a character that sits down by it.
-  const sitting = npc.task === 'eat_drink_rest' || npc.task === 'warm_spot' || npc.recover > 0;
-  const fireSpot = sitting ? OUTPOST_FIRES.find(f => dist(npc, f) <= f.radius + 2.5) : null;
-  const atCampFire = fireSpot?.id === 'camp_hearth';
-  if (fireSpot && (!atCampFire || fuelUnits(npc.stock) > 0)) {
-    const rate = fireSpot.warmthRate * (atCampFire ? (npc.hasHearth ? 1.4 : 1) : ECONOMY.outpostFireMult);
-    const gained = Math.min(100 - npc.warmth, dt * rate);
+  // Warmth follows the air temperature (warm afternoons, cold nights) and a fire.
+  // A fire only warms a character that sits down by it: a seat at the centre fire or its own house
+  // both burn the character's OWN wood / coal; outer fires are free but weak.
+  const fire = sittingFire(state, npc);
+  if (fire && (!fire.own || fuelUnits(npc.stock) > 0)) {
+    const gained = Math.min(100 - npc.warmth, dt * fire.rate);
     npc.warmth = clamp(npc.warmth + gained);
-    if (atCampFire && gained > 0) {
-      npc.fuelUsed = (npc.fuelUsed || 0) + (gained / ECONOMY.warmthPerWood) * (npc.hasHearth ? 0.75 : 1);
+    if (fire.own && gained > 0) {
+      npc.fuelUsed = (npc.fuelUsed || 0) + (gained / ECONOMY.warmthPerWood) * fire.fuelMult;
       while (npc.fuelUsed >= 1 && fuelUnits(npc.stock) > 0) {
         if (npc.stock.wood > 0) { npc.stock.wood--; npc.fuelUsed -= 1; }
         else { npc.stock.coal--; npc.fuelUsed -= ECONOMY.coalWood; }
@@ -1211,12 +1347,17 @@ function stepNpc(state, npc, dt) {
       npc.fuelUsed = Math.max(0, npc.fuelUsed);
     }
   } else {
-    let chill = storm ? ECONOMY.stormChill
-      : isNight ? ECONOMY.nightChill * (0.4 + terrain.biome.nightDanger)
-      : ECONOMY.dayChill * (terrain.biome.id === 'lake_camp' ? ECONOMY.campChill : 1);
-    if (fog) chill += ECONOMY.fogChill;
-    if (terrain.biome.id === 'lake_camp') chill *= 1 - 0.4 * (npc.shelter || 0) / 100; // own shelter blocks wind
-    npc.warmth = clamp(npc.warmth - dt * chill);
+    let change = (ambientTemp(state, terrain.biome.id) - ECONOMY.comfortTemp) * ECONOMY.warmthPerDegree;
+    const home = atHouse(state, npc);
+    if (change > 0) {
+      // The sun warms, but only up to a point.
+      if (npc.warmth < ECONOMY.sunWarmthCap) npc.warmth = Math.min(ECONOMY.sunWarmthCap, npc.warmth + dt * change);
+    } else {
+      if (home) change *= 1 - 0.2 * houseLevel(npc); // walls keep the cold out
+      else if (terrain.biome.id === 'lake_camp') change *= ECONOMY.campChill;
+      if (storm && !home) change -= ECONOMY.stormChill;
+      npc.warmth = clamp(npc.warmth + dt * change);
+    }
   }
   if (npc.warmth < 22) {
     npc.energy = clamp(npc.energy - dt * (storm ? 0.42 : 0.18));
@@ -1235,14 +1376,20 @@ function stepNpc(state, npc, dt) {
 
   if (npc.energy <= 0.2) {
     state.exhaustions++;
-    log(state, `${npc.name} kiệt sức tại ${terrain.biome.name}, đưa về trại hồi phục!`);
-    finishRLStep(state, npc, REWARDS.exhausted, 'Kiệt sức ngoài trời');
-    npc.x = npc.spawnX; npc.z = npc.spawnZ;
+    npc.lives = Math.max(0, (npc.lives ?? MAX_LIVES) - 1);
+    npc.lifeRegenDays = 0;
+    if (npc.lives === 0) {
+      finishRLStep(state, npc, REWARDS.death, 'Mất mạng sau nhiều lần kiệt sức', true);
+      killNpc(state, npc, terrain);
+      return;
+    }
+    log(state, `${npc.name} kiệt sức tại ${terrain.biome.name}, còn ${npc.lives} mạng!`);
+    finishRLStep(state, npc, npc.lives === 1 ? REWARDS.exhaustedLastLife : REWARDS.exhausted,
+      npc.lives === 1 ? 'Kiệt sức, chỉ còn 1 mạng' : 'Kiệt sức ngoài trời');
+    const back = houseLevel(npc) >= 1 && plotOf(state, npc) ? housePos(plotOf(state, npc)) : { x: npc.spawnX, z: npc.spawnZ };
+    npc.x = back.x; npc.z = back.z;
     npc.energy = 58; npc.warmth = 78; npc.carry = null; npc.carryAmount = 0; npc.recover = 3;
     npc.phase = 'work'; npc.activity = 'Hồi phục tại trại';
-    if (state.npcs.every(n => n.energy < 8)) {
-      state.finished = true; state.outcome = 'Cả nhóm kiệt sức cùng lúc.';
-    }
     return;
   }
 
@@ -1253,31 +1400,44 @@ function stepNpc(state, npc, dt) {
 
   if (npc.task?.startsWith('assist:')) {
     const ally = findNpc(state, Number(npc.task.split(':')[1]));
-    if (!ally || ally.energy >= 55) { finishRLStep(state, npc, 4); return; }
+    if (!ally || ally.dead || ally.energy >= 55 || (ally.rescuedUntil || 0) > worldClock(state)) { finishRLStep(state, npc, 0, 'Đồng đội không còn cần giúp'); return; }
     if (!move(state, npc, ally, dt, terrain, 2.25)) { npc.phase = 'walk'; npc.activity = `Đến hỗ trợ ${ally.name}`; return; }
     npc.phase = 'work';
     npc.moveSpeed = 0;
     npc.heading = turnToward(npc.heading, Math.atan2(ally.z - npc.z, ally.x - npc.x), 4.8 * dt);
     ally.energy = clamp(ally.energy + 30); ally.warmth = clamp(ally.warmth + 22);
     if (npc.stock.herbs > 0) npc.stock.herbs--; else if (npc.stock.food > 0) npc.stock.food--;
-    log(state, `${npc.name} hỗ trợ ${ally.name} hồi sức!`);
-    finishRLStep(state, npc, 18, `Hỗ trợ ${ally.name}`);
+    // The rescuer is paid with a share of everything the rescued character owns.
+    const paid = [];
+    for (const k of STOCK_KEYS) {
+      const share = Math.floor((ally.stock[k] || 0) * RESCUE_SHARE);
+      if (share > 0) { ally.stock[k] -= share; npc.stock[k] += share; paid.push(`${share} ${STOCK_NAMES[k]}`); }
+    }
+    ally.rescuedUntil = worldClock(state) + RESCUE_COOLDOWN;
+    log(state, `${npc.name} cứu ${ally.name}${paid.length ? `, nhận ${paid.join(', ')}` : ''}.`);
+    finishRLStep(state, npc, 18 + Math.min(12, paid.length * 2), `Cứu ${ally.name}`);
     return;
   }
 
   const node = state.nodes.find(n => n.id === npc.task);
-  const isWarmSpot = npc.task === 'warm_spot';
-  const rawTarget = node || (isWarmSpot ? nearestHeatedSpot(npc) : { x: 0.8, z: 5.8 });
-  const target = personalTarget(state, npc, rawTarget, !node && !isWarmSpot, isWarmSpot ? 2.3 : 1.45);
-  if (!move(state, npc, target, dt, terrain)) {
+  if (npc.task === 'eat_drink_rest' && !npc.rest) npc.rest = chooseRest(state, npc);
+  const plot = plotOf(state, npc);
+  const target = node ? personalTarget(state, npc, node)
+    : npc.task === 'eat_drink_rest' ? npc.rest
+    : homeSpot(state, npc);
+  if (!move(state, npc, target, dt, terrain, npc.rest?.at === 'seat' && !node ? 0.6 : 1.15)) {
     npc.phase = 'walk';
-    npc.activity = node ? `Đi đến ${node.name}` : npc.carry ? 'Mang về kho' : 'Về trại';
+    npc.activity = node ? `Đi đến ${node.name}`
+      : npc.carry ? (houseLevel(npc) >= 1 ? 'Mang về nhà' : 'Mang về kho')
+      : npc.task === 'build_or_garden' ? 'Đến ô đất của mình'
+      : REST_WALK_LABELS[npc.rest?.at] || 'Về nghỉ';
     return;
   }
 
   npc.phase = 'work';
   npc.moveSpeed = 0;
-  const lookAt = node || (isWarmSpot ? rawTarget : { x: -1, z: 2.85 });
+  const restFire = npc.rest?.at === 'fire' ? OUTER_FIRES.find(f => f.id === npc.rest.fireId) : null;
+  const lookAt = node || restFire || (plot && npc.task !== 'eat_drink_rest' || npc.rest?.at === 'house' ? plot : CENTER_FIRE);
   npc.heading = turnToward(npc.heading, Math.atan2(lookAt.z - npc.z, lookAt.x - npc.x), 4.8 * dt);
   if (!node) {
     if (npc.task === 'deliver') {
@@ -1286,31 +1446,36 @@ function stepNpc(state, npc, dt) {
       return;
     }
     if (npc.task === 'build_or_garden') {
-      if (!npc.hasHearth && npc.stock.coal >= 4) {
-        npc.work += dt; npc.activity = 'Xây bếp đá';
-        if (npc.work >= 4) { npc.work = 0; npc.stock.coal -= 4; npc.hasHearth = true; log(state, `${npc.name} dựng xong Bếp đá!`); finishRLStep(state, npc, 18, 'Xây bếp đá chống bão'); }
-        return;
-      }
-      if (npc.shelter < 100 && (npc.stock.reeds >= 3 || npc.stock.wood >= 4)) {
-        npc.work += dt; npc.activity = 'Dựng nơi trú';
-        if (npc.work >= 4) {
-          npc.work = 0; if (npc.stock.reeds >= 3) npc.stock.reeds -= 3; else npc.stock.wood -= 4;
-          npc.shelter = Math.min(100, npc.shelter + 25); log(state, `${npc.name} dựng ${npc.shelter}% nơi trú.`);
-          finishRLStep(state, npc, 16, `Dựng nơi trú đạt ${npc.shelter}%`);
+      const plan = plot ? buildPlan(npc) : null;
+      if (plan === 'house') {
+        const next = nextHouse(npc);
+        npc.work += dt; npc.activity = `Xây ${next.name}`;
+        if (npc.work >= 5) {
+          npc.work = 0;
+          for (const [k, v] of Object.entries(next.cost)) npc.stock[k] -= v;
+          npc.shelter = next.level * 25;
+          refreshTools(npc);
+          log(state, `${npc.name} xây xong ${next.name} (nhà cấp ${next.level}).`);
+          finishRLStep(state, npc, next.reward, `Nâng nhà lên cấp ${next.level}: ${next.name}`);
         }
         return;
       }
-      if (!npc.hasGarden && npc.stock.wood >= 2 && npc.stock.food >= 3 && npc.shelter >= 35) {
-        npc.work += dt; npc.activity = 'Trồng vườn';
+      if (plan === 'hearth') {
+        npc.work += dt; npc.activity = 'Xây bếp đá trong nhà';
+        if (npc.work >= 4) { npc.work = 0; npc.stock.coal -= 4; npc.hasHearth = true; log(state, `${npc.name} dựng xong Bếp đá!`); finishRLStep(state, npc, 18, 'Xây bếp đá trong nhà'); }
+        return;
+      }
+      if (plan === 'garden') {
+        npc.work += dt; npc.activity = 'Trồng vườn cạnh nhà';
         if (npc.work >= 3.5) { npc.work = 0; npc.stock.wood -= 2; npc.stock.food -= 3; npc.hasGarden = true; log(state, `${npc.name} trồng xong vườn rau.`); finishRLStep(state, npc, 15, 'Trồng vườn'); }
         return;
       }
-      finishRLStep(state, npc, REWARDS.buildNothing, 'Không đủ vật liệu để xây'); return;
+      finishRLStep(state, npc, REWARDS.buildNothing, plot ? 'Không đủ vật liệu để xây' : 'Không còn ô đất trống'); return;
     }
 
     const tired = npc.energy < 52 || npc.warmth < 50;
     const hungry = npc.hunger < 52 || npc.thirst < 52;
-    if (npc.task === 'eat_drink_rest' && dist(npc, CAMP) < 8.5) {
+    if (npc.task === 'eat_drink_rest') {
       if (npc.thirst < 65 && npc.stock.water > 0) { npc.stock.water--; npc.thirst = clamp(npc.thirst + ECONOMY.mealWater); }
       if (npc.hunger < 65 && npc.stock.food > 0) { npc.stock.food--; npc.hunger = clamp(npc.hunger + ECONOMY.mealFood); }
       if (npc.energy < 38 && npc.stock.herbs > 0) { npc.stock.herbs--; npc.energy = clamp(npc.energy + 32); }
@@ -1320,12 +1485,13 @@ function stepNpc(state, npc, dt) {
     // Hungry with an empty store, or cold with no fuel: sitting at camp does not fix anything.
     const stillHungry = npc.hunger < 40 || npc.thirst < 40 || (npc.warmth < 35 && fuelUnits(npc.stock) === 0);
     const wasLow = tired || (hungry && !stillHungry);
-    npc.energy = clamp(npc.energy + dt * (10 + 4 * (npc.shelter || 0) / 100));
+    const restAt = npc.rest?.at || 'outside';
+    npc.energy = clamp(npc.energy + dt * (restAt === 'house' ? 12 + (houseLevel(npc) >= 2 ? 5 : 0) : restAt === 'outside' ? 8 : 10));
     // Staying in at night / in fog is a sensible choice: one long stay, no penalty.
     // Also when its store already has enough of everything: nothing useful is left to fetch.
     const stockedUp = encodeState(state, npc).split('|')[2] === 'balanced';
     const shelterTime = !storm && (isNight || fog || stockedUp) && !wasLow;
-    npc.activity = storm ? 'Trú bão & sưởi ấm' : shelterTime ? (isNight ? 'Trú đêm tại trại' : stockedUp ? 'Nghỉ ngơi · kho đã đủ' : 'Tránh sương mù') : 'Nghỉ ngơi';
+    npc.activity = storm ? 'Trú bão & sưởi ấm' : shelterTime ? (isNight ? (restAt === 'house' ? 'Ngủ đêm trong nhà' : 'Trú đêm') : stockedUp ? 'Nghỉ ngơi · kho đã đủ' : 'Tránh sương mù') : REST_LABELS[restAt];
     const minStay = storm ? 5.0 : wasLow ? 1.2 : shelterTime ? 18 : 4.5;
     const ready = npc.energy >= 80 && npc.warmth >= 75 && npc.actionElapsed >= minStay;
     if (!ready && npc.actionElapsed < 14) return;
@@ -1340,18 +1506,20 @@ function stepNpc(state, npc, dt) {
     return;
   }
 
-  if (!node.amount && node.kind !== 'water') { finishRLStep(state, npc, REWARDS.nodeEmpty, `${node.name} tạm hết`); return; }
+  if (node.kind === 'water' && isPolluted(state, node.id)) { finishRLStep(state, npc, REWARDS.pollutedWater, `${node.name} đang bị ô nhiễm`); return; }
+  if (node.amount < 1) { finishRLStep(state, npc, REWARDS.nodeEmpty, `${node.name} đã bị hái hết`); return; }
   npc.work += dt * (npc.toolBonus || 1);
   npc.activity = ACTION_LABELS[npc.action] || 'Thu thập';
   if (npc.work < 3.0) return;
   npc.work = 0;
   if (node.kind !== 'water' || state.incident.type === 'drought') node.amount = Math.max(0, node.amount - 1);
-  npc.carry = node.kind; npc.carryAmount = node.yield || 1;
+  npc.carry = node.kind; npc.carryAmount = (node.yield || 1) + (houseLevel(npc) >= 3 ? 1 : 0);
   npc.energy = clamp(npc.energy - 2);
   const stockKey = node.kind === 'relic' ? 'relics' : node.kind;
   const gatherBonus = (npc.stock[stockKey] ?? 0) < 6 ? 6 : 0;
   finishRLStep(state, npc, gatherBonus, `Thu được ${node.name.toLowerCase()}`);
   npc.lastStateKey = encodeState(state, npc);
+  npc.lastFeatures = featuresOf(state, npc);
   npc.lastAction = 'deliver'; npc.action = 'deliver'; npc.task = 'deliver';
 }
 
@@ -1366,6 +1534,7 @@ export function stepGame(state, dt) {
       const survived = state.incident.type;
       triggerIncident(state, 'none');
       for (const npc of state.npcs) {
+        if (npc.dead) continue;
         npc.pendingReward += npc.energy > 30 ? REWARDS.incidentSurvived : REWARDS.incidentSurvivedWeak;
         npc.pendingReason = `Vượt qua ${INCIDENT_DEFS[survived]?.name || 'biến cố'}`;
       }
@@ -1380,8 +1549,35 @@ export function stepGame(state, dt) {
     }
   }
 
+  // Spots grow back slowly all the time (lakes only refill during a drought).
+  const drought = state.incident.type === 'drought';
+  for (const node of state.nodes) {
+    const rate = node.kind === 'water' ? (drought ? 3 : 0) : node.rate;
+    if (rate > 0 && node.amount < node.maximum) node.amount = Math.min(node.maximum, node.amount + (rate * dt) / DAY_SECONDS);
+  }
+  if (!state.pollution) state.pollution = {};
+  for (const id of Object.keys(state.pollution)) {
+    state.pollution[id] -= dt;
+    if (state.pollution[id] <= 0) {
+      delete state.pollution[id];
+      log(state, `${state.nodes.find(n => n.id === id)?.name || 'Hồ'} đã sạch trở lại.`);
+    }
+  }
+
   for (const [i, npc] of state.npcs.entries()) {
+    if (npc.dead) { npc.deadFor = (npc.deadFor || 0) + dt; continue; }
     if (i !== 0 || !state.controlled) stepNpc(state, npc, dt);
+  }
+  // A player whose character died gets a brand-new one (nothing carried over) after a while.
+  for (const dead of state.npcs.filter(n => n.dead && n.ownerId != null && n.deadFor >= PLAYER_REPLACE_AFTER)) {
+    state.npcs.splice(state.npcs.indexOf(dead), 1);
+    const fresh = addPlayerAgent(state, dead.ownerId, dead.name);
+    log(state, `${fresh.name} bắt đầu lại với một nhân vật mới.`);
+  }
+  if (!state.finished && state.npcs.length && state.npcs.every(n => n.dead)) {
+    state.finished = true; state.outcome = 'Không còn ai sống sót.';
+    log(state, state.outcome);
+    return;
   }
   separateNpcs(state, dt);
 
@@ -1403,26 +1599,35 @@ export function stepGame(state, dt) {
   if (state.time < DAY_SECONDS) return;
   state.time -= DAY_SECONDS;
   state.day++;
-  for (const node of state.nodes) {
-    node.amount = node.kind === 'water' && state.incident.type === 'drought'
-      ? Math.min(node.maximum, node.amount + 2)
-      : Math.min(node.maximum, node.amount + node.rate);
+  // Bad luck: a clean lake may get polluted for 1-2 days (never both lakes at once).
+  for (const id of WATER_NODE_IDS) {
+    if (isPolluted(state, id) || WATER_NODE_IDS.some(o => o !== id && isPolluted(state, o))) continue;
+    if (Math.random() < ECONOMY.pollutionChance) {
+      state.pollution[id] = DAY_SECONDS * (1 + Math.random());
+      log(state, `${state.nodes.find(n => n.id === id)?.name} bị ô nhiễm! Phải lấy nước ở hồ khác.`);
+      for (const n of state.npcs) if (n.task === id) n.path = [];
+    }
   }
   // Each character burns its own fuel overnight and is judged on how it starts the day.
   for (const n of state.npcs) {
+    if (n.dead) continue;
+    if ((n.lives ?? MAX_LIVES) < MAX_LIVES && ++n.lifeRegenDays >= LIFE_REGEN_DAYS) {
+      n.lives++; n.lifeRegenDays = 0;
+      log(state, `${n.name} hồi lại 1 mạng (${n.lives}/${MAX_LIVES}).`);
+    }
     // The garden needs a bucket of water to give a harvest.
-    if (n.hasGarden && n.stock.water > 0) { n.stock.water--; n.stock.food += 4 + Math.min(3, n.stock.relics); }
+    const capacity = capacityOf(n);
+    if (n.hasGarden && n.stock.water > 0) { n.stock.water--; n.stock.food = Math.min(capacity, n.stock.food + 4 + Math.min(3, n.stock.relics)); }
     // Food beyond what can be kept fresh spoils.
-    if (n.stock.food > ECONOMY.spoilAbove) n.stock.food -= Math.ceil((n.stock.food - ECONOMY.spoilAbove) * ECONOMY.spoilRate);
-    // Wind and rain wear the shelter down; it needs repairs (wood / reeds).
-    n.shelter = Math.max(0, (n.shelter || 0) - ECONOMY.shelterDecay * (state.incident.type === 'storm' ? 2 : 1));
+    const fresh = Math.floor(capacity * ECONOMY.spoilShare);
+    if (n.stock.food > fresh) n.stock.food -= Math.ceil((n.stock.food - fresh) * ECONOMY.spoilRate);
     // Tools made from relics wear out.
     if (n.stock.relics > 0 && state.day % ECONOMY.relicWearDays === 0) {
       n.stock.relics--;
-      n.toolBonus = Number(Math.min(2.0, 1 + n.stock.relics * 0.15).toFixed(2));
+      refreshTools(n);
     }
-    // Keeping the night fire going.
-    const nightFuel = state.incident.type === 'storm' && !n.hasHearth ? 2 : 1;
+    // Keeping the night fire going (a house with a bed & stove, or a hearth, saves fuel in storms).
+    const nightFuel = state.incident.type === 'storm' && !n.hasHearth && houseLevel(n) < 2 ? 2 : 1;
     let cold = false;
     if (n.stock.coal >= 1 && n.hasHearth) n.stock.coal--;
     else if (n.stock.wood >= nightFuel) n.stock.wood -= nightFuel;

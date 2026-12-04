@@ -1,6 +1,7 @@
 import {
   BIOMES, ACTION_LABELS, HAZARDS, ROCKSLIDE_BLOCK, FEEDBACK_WEIGHT,
   gameClock, describeState, rollingAverageReward, hazardRadius, currentQRow, currentStateKey,
+  ambientTemp, houseLevel, capacityOf, HOUSE_LEVELS, N_FEATURES, isPolluted, NODES,
 } from '../shared/sim.mjs';
 import { SPEED_STEPS, FEEDBACK_DELTA } from '../shared/commands.mjs';
 import { createWorld } from './world.mjs';
@@ -280,16 +281,16 @@ function renderInspector() {
   const npc = findNpc(selectedNpcId) || findNpc(session.myAgentId) || state.npcs[0];
   const rl = npc.rl;
   const avg = rollingAverageReward(rl);
-  const titleText = `Tâm trí RL · ${npc.name} — ${npcRole(npc)} (${biomeNameById[npc.currentBiome] || 'Trại'})`;
-  const statsText = `ε=${rl.epsilon.toFixed(2)} · Cập nhật: ${rl.updates} · TB: ${avg.toFixed(1)} · Tổng: ${Math.round(rl.totalReward)}`;
+  const titleText = `Tâm trí RL · ${npc.name} — ${npcRole(npc)} (${npc.dead ? '☠ đã mất' : `${livesText(npc)} · ${biomeNameById[npc.currentBiome] || 'Trại'}`})`;
+  const statsText = `DQN ${N_FEATURES}→64→64→10 · ε=${rl.epsilon.toFixed(2)} · Cập nhật: ${rl.updates} · TB: ${avg.toFixed(1)} · Tổng: ${Math.round(rl.totalReward)}`;
   setTextIfChanged(inspTitleEl, 'inspTitle', titleText);
   setTextIfChanged(inspStatsEl, 'inspStats', statsText);
   setTextIfChanged(inspStateEl, 'inspState', describeState(npc.lastStateKey));
 
   // Feedback: the player picks any action and praises / warns it for the character's CURRENT situation.
   // Online the server sends qNow/stateNow; offline the full Q-table is local.
-  const qNow = npc.qNow || (npc.rl.q ? currentQRow(state, npc) : {});
-  const stateNow = npc.stateNow || (npc.rl.q ? currentStateKey(state, npc) : npc.lastStateKey);
+  const qNow = npc.qNow || (npc.rl.brain ? currentQRow(state, npc) : {});
+  const stateNow = npc.stateNow || (npc.rl.brain ? currentStateKey(state, npc) : npc.lastStateKey);
   if (inspectedNpcId !== npc.id) {
     inspectedNpcId = npc.id;
     if (npc.action && ACTION_LABELS[npc.action]) feedbackActionEl.value = npc.action;
@@ -375,14 +376,40 @@ function renderInspector() {
   }
 }
 
+let shownOwnAgentId = session.myAgentId;
+let ownDeathShown = false;
+const livesText = npc => npc.dead ? '☠' : '❤'.repeat(npc.lives ?? 3) + '🖤'.repeat(Math.max(0, 3 - (npc.lives ?? 3)));
+
+/** Your character died / was replaced: tell the player and follow the new one. */
+function watchOwnAgent() {
+  const own = findNpc(session.myAgentId);
+  if (own?.dead && !ownDeathShown) {
+    ownDeathShown = true;
+    setMessage(`☠ ${own.name} đã mất mạng sau 3 lần kiệt sức. Một nhân vật mới (bắt đầu lại từ đầu) sẽ đến trại sau ít phút.`);
+  }
+  if (session.myAgentId !== shownOwnAgentId) {
+    shownOwnAgentId = session.myAgentId;
+    ownDeathShown = false;
+    world.setOwnNpc(session.myAgentId);
+    lockCameraOnNpc(session.myAgentId, { quiet: true });
+    setMessage('Nhân vật mới của bạn đã đến trại. Hãy giúp nó sống sót lâu hơn!');
+  }
+}
+
 function renderUi() {
+  watchOwnAgent();
   // Every character has its own stock: show the one being watched (else your own).
   const hudNpc = findNpc(lockedNpcId) || findNpc(session.myAgentId) || findNpc(selectedNpcId) || state.npcs[0];
   const s = hudNpc.stock || {};
-  setTextIfChanged(dayLabelEl, 'day', `Ngày ${state.day} · ${gameClock(state.time)}`);
+  const temp = Math.round(ambientTemp(state, hudNpc.currentBiome || 'lake_camp'));
+  const dirty = NODES.filter(n => n.kind === 'water' && isPolluted(state, n.id)).map(n => n.name);
+  setTextIfChanged(dayLabelEl, 'day', `Ngày ${state.day} · ${gameClock(state.time)} · 🌡${temp}°C${dirty.length ? ` · ☣ ${dirty.join(', ')}` : ''}`);
   setTextIfChanged(stockOwnerEl, 'stockOwner', `Kho ${hudNpc.id === session.myAgentId ? 'của bạn' : hudNpc.name}:`);
   setTextIfChanged(stockEl, 'stock', `💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}`);
-  setTextIfChanged(shelterEl, 'shelter', `${hudNpc.shelter ?? 0}%`);
+  const level = houseLevel(hudNpc), next = HOUSE_LEVELS[level];
+  const cost = next ? Object.entries(next.cost).map(([k, v]) => `${v} ${{ wood: 'gỗ', reeds: 'lau', coal: 'than', herbs: 'thảo dược', relics: 'cổ vật' }[k] || k}`).join(', ') : '';
+  setTextIfChanged(shelterEl, 'shelter', `cấp ${level}/4 · chứa ${capacityOf(hudNpc)}`);
+  shelterEl.title = (level ? `${HOUSE_LEVELS[level - 1].name}: ${HOUSE_LEVELS[level - 1].perk}. ` : 'Chưa có nhà. ') + (next ? `Cấp ${next.level} (${next.name}) cần ${cost}.` : 'Nhà đã hoàn chỉnh.');
   setTextIfChanged(gardenEl, 'garden', hudNpc.hasGarden ? 'Có' : 'Chưa');
   setTextIfChanged(hearthEl, 'hearth', hudNpc.hasHearth ? 'Có' : 'Chưa');
 
@@ -412,9 +439,11 @@ function renderUi() {
         chipRef.lastPressed = lockStr;
         chipRef.chip.setAttribute('aria-pressed', lockStr);
       }
-      if (chipRef.lastBiome !== biomeStr) {
-        chipRef.lastBiome = biomeStr;
-        chipRef.biomeTag.textContent = biomeStr;
+      const chipTag = npc.dead ? '☠ Đã mất' : `${'❤'.repeat(npc.lives ?? 3)} ${biomeStr}`;
+      if (chipRef.lastBiome !== chipTag) {
+        chipRef.lastBiome = chipTag;
+        chipRef.biomeTag.textContent = chipTag;
+        chipRef.chip.classList.toggle('dead', Boolean(npc.dead));
       }
     }
 
@@ -429,7 +458,7 @@ function renderUi() {
         ref.lastBiome = biomeStr;
         ref.biomeTag.textContent = biomeStr;
       }
-      const needsStr = `Ăn ${Math.round(npc.hunger)} · Uống ${Math.round(npc.thirst)} · Sức ${Math.round(npc.energy)} · Ấm ${Math.round(npc.warmth)}`;
+      const needsStr = npc.dead ? '☠ Đã mất mạng' : `${livesText(npc)} · Ăn ${Math.round(npc.hunger)} · Uống ${Math.round(npc.thirst)} · Sức ${Math.round(npc.energy)} · Ấm ${Math.round(npc.warmth)}`;
       if (ref.lastNeeds !== needsStr) {
         ref.lastNeeds = needsStr;
         ref.needs.textContent = needsStr;
