@@ -40,21 +40,21 @@ export const HOUSE_PLOTS = [
 export const NODES = [
   { id: 'camp_water', name: 'Hồ Trăng Sương', x: 6.6, z: -12.6, kind: 'water', maximum: 99, amount: 99, rate: 0, biomeId: 'lake_camp' },
   { id: 'marsh_water', name: 'Hồ Đầm Lầy', x: 7.4, z: 49.6, kind: 'water', maximum: 99, amount: 99, rate: 0, biomeId: 'reed_marsh' },
-  { id: 'camp_food', name: 'Vườn quả', x: -14.5, z: 9.6, kind: 'food', maximum: 10, amount: 10, rate: 3, biomeId: 'lake_camp' },
-  { id: 'berry_nw', name: 'Bụi mâm xôi Tây Bắc', x: -28, z: -40, kind: 'food', maximum: 8, amount: 8, rate: 2.5, biomeId: 'lake_camp' },
-  { id: 'berry_sw', name: 'Bụi dâu Tây Nam', x: -40, z: 32, kind: 'food', maximum: 8, amount: 8, rate: 2.5, biomeId: 'lake_camp' },
-  { id: 'berry_ne', name: 'Cây sim Đông Bắc', x: 34, z: -43, kind: 'food', maximum: 8, amount: 8, rate: 2.5, biomeId: 'lake_camp' },
-  { id: 'berry_se', name: 'Bụi việt quất Đông Nam', x: 46, z: 30, kind: 'food', maximum: 8, amount: 8, rate: 2.5, biomeId: 'lake_camp' },
-  { id: 'camp_wood', name: 'Rừng gỗ rơi', x: -14.0, z: -6.2, kind: 'wood', maximum: 10, amount: 10, rate: 3, biomeId: 'lake_camp' },
-  { id: 'deep_wood', name: 'Gỗ thông cổ thụ', x: 1.2, z: -67.8, kind: 'wood', yield: 2, maximum: 16, amount: 16, rate: 4, biomeId: 'deep_forest' },
-  { id: 'wood_nw', name: 'Bãi gỗ Tây Bắc', x: -36, z: -20, kind: 'wood', maximum: 10, amount: 10, rate: 3.5, biomeId: 'lake_camp' },
-  { id: 'wood_sw', name: 'Bãi gỗ Tây Nam', x: -49, z: 29, kind: 'wood', maximum: 10, amount: 10, rate: 3.5, biomeId: 'lake_camp' },
-  { id: 'wood_ne', name: 'Bãi gỗ Đông Bắc', x: 47, z: -26, kind: 'wood', maximum: 10, amount: 10, rate: 3.5, biomeId: 'lake_camp' },
-  { id: 'wood_se', name: 'Bãi gỗ Đông Nam', x: 35, z: 47, kind: 'wood', maximum: 10, amount: 10, rate: 3.5, biomeId: 'lake_camp' },
-  { id: 'berry_n', name: 'Bụi việt quất Rừng Bắc', x: -25.2, z: -52, kind: 'food', maximum: 8, amount: 8, rate: 2.5, biomeId: 'deep_forest' },
-  { id: 'berry_s', name: 'Bụi mâm xôi Đầm Lầy', x: -22, z: 40, kind: 'food', maximum: 8, amount: 8, rate: 2.5, biomeId: 'reed_marsh' },
-  { id: 'wood_s', name: 'Bãi gỗ Đầm Lầy', x: 20, z: 40, kind: 'wood', maximum: 10, amount: 10, rate: 3.5, biomeId: 'reed_marsh' },
-  { id: 'wood_w', name: 'Bãi gỗ Bãi Đá', x: -45, z: 8, kind: 'wood', maximum: 10, amount: 10, rate: 3.5, biomeId: 'rocky_gorge' },
+  { id: 'camp_food', name: 'Vườn quả', x: -14.5, z: 9.6, kind: 'food', maximum: 15, amount: 15, rate: 4.5, biomeId: 'lake_camp' },
+  { id: 'berry_nw', name: 'Bụi mâm xôi Tây Bắc', x: -28, z: -40, kind: 'food', maximum: 12, amount: 12, rate: 3.75, biomeId: 'lake_camp' },
+  { id: 'berry_sw', name: 'Bụi dâu Tây Nam', x: -40, z: 32, kind: 'food', maximum: 12, amount: 12, rate: 3.75, biomeId: 'lake_camp' },
+  { id: 'berry_ne', name: 'Cây sim Đông Bắc', x: 34, z: -43, kind: 'food', maximum: 12, amount: 12, rate: 3.75, biomeId: 'lake_camp' },
+  { id: 'berry_se', name: 'Bụi việt quất Đông Nam', x: 46, z: 30, kind: 'food', maximum: 12, amount: 12, rate: 3.75, biomeId: 'lake_camp' },
+  { id: 'camp_wood', name: 'Rừng gỗ rơi', x: -14.0, z: -6.2, kind: 'wood', maximum: 15, amount: 15, rate: 4.5, biomeId: 'lake_camp' },
+  { id: 'deep_wood', name: 'Gỗ thông cổ thụ', x: 1.2, z: -67.8, kind: 'wood', yield: 2, maximum: 24, amount: 24, rate: 6, biomeId: 'deep_forest' },
+  { id: 'wood_nw', name: 'Bãi gỗ Tây Bắc', x: -36, z: -20, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'lake_camp' },
+  { id: 'wood_sw', name: 'Bãi gỗ Tây Nam', x: -49, z: 29, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'lake_camp' },
+  { id: 'wood_ne', name: 'Bãi gỗ Đông Bắc', x: 47, z: -26, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'lake_camp' },
+  { id: 'wood_se', name: 'Bãi gỗ Đông Nam', x: 35, z: 47, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'lake_camp' },
+  { id: 'berry_n', name: 'Bụi việt quất Rừng Bắc', x: -25.2, z: -52, kind: 'food', maximum: 12, amount: 12, rate: 3.75, biomeId: 'deep_forest' },
+  { id: 'berry_s', name: 'Bụi mâm xôi Đầm Lầy', x: -22, z: 40, kind: 'food', maximum: 12, amount: 12, rate: 3.75, biomeId: 'reed_marsh' },
+  { id: 'wood_s', name: 'Bãi gỗ Đầm Lầy', x: 20, z: 40, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'reed_marsh' },
+  { id: 'wood_w', name: 'Bãi gỗ Bãi Đá', x: -45, z: 8, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'rocky_gorge' },
   { id: 'camp_garden', name: 'Luống rau', x: -1.5, z: 11.2, kind: 'garden', maximum: 0, amount: 0, rate: 0, biomeId: 'lake_camp' },
   { id: 'forest_herbs', name: 'Nấm & Thảo dược', x: 10.2, z: -57.5, kind: 'herbs', maximum: 12, amount: 12, rate: 3, biomeId: 'deep_forest' },
   { id: 'gorge_coal', name: 'Đá & Vỉa than', x: -66.5, z: -1.2, kind: 'coal', maximum: 16, amount: 16, rate: 4, biomeId: 'rocky_gorge' },
@@ -514,11 +514,17 @@ const fuelUnits = s => (s.wood || 0) + (s.coal || 0) * ECONOMY.coalWood;
 
 /**
  * The gathering spots were sized for about POP_BASELINE characters. With more of them alive, every spot
- * (lakes aside) grows back that much faster and holds that much more, so each character finds as much as before.
+ * (lakes aside) grows back that much faster and holds that much more: x (alive / baseline), between 1 and POP_SCALE_MAX.
+ * A kind can have its own baseline (POP_BASELINE_BY_KIND): a smaller one gives more of it per character
+ * (coal and herbs: alive / 4, so with 12 alive the mine and the herbs give x3, the rest x2).
  */
 export const POP_BASELINE = 6;
-export const popScale = state => Math.min(4, Math.max(1, state.npcs.filter(n => !n.dead).length / POP_BASELINE));
-export const nodeMax = (state, node, scale = popScale(state)) => (node.kind === 'water' ? node.maximum : node.maximum * scale);
+export const POP_BASELINE_BY_KIND = { coal: 4, herbs: 4 };
+export const POP_SCALE_MAX = 4;
+const aliveCount = state => state.npcs.filter(n => !n.dead).length;
+export const popScale = (state, kind = null, alive = aliveCount(state)) =>
+  Math.min(POP_SCALE_MAX, Math.max(1, alive / (POP_BASELINE_BY_KIND[kind] ?? POP_BASELINE)));
+export const nodeMax = (state, node, scale = popScale(state, node.kind)) => (node.kind === 'water' ? node.maximum : node.maximum * scale);
 
 /**
  * Starving (food or water at 0): the body runs down and rest brings back only half the energy, so an empty
@@ -532,6 +538,22 @@ export const STARVING = { drainPerSec: 0.06, restRegen: 0.5 };
  * with that chance, so on average exactly this share is lost. Relics wear out separately (relicWearDays).
  */
 export const SPOIL_RATES = { water: 0.1, food: 0.15, wood: 0.05, coal: 0, reeds: 0.1, herbs: 0.1, relics: 0 };
+/**
+ * Keeping a sensible amount: each dawn the value (coins) of what is EXPECTED to go bad (stock x rate x value)
+ * is compared with an allowance of base + perLevel x house level. Under it: a small bonus; over it: a penalty.
+ * No bonus while short of the basics (an empty store is not "good keeping").
+ */
+export const SPOIL_REWARD = { base: 8, perLevel: 2, perCoin: 0.5, maxBonus: 4, maxPenalty: -10, basics: 3 };
+export const spoilValue = npc => Object.entries(SPOIL_RATES).reduce((a, [k, r]) => a + (npc.stock[k] || 0) * r * COIN_VALUE[k], 0);
+export function spoilAllowance(npc) { return SPOIL_REWARD.base + SPOIL_REWARD.perLevel * houseLevel(npc); }
+function spoilReward(npc) {
+  const r = SPOIL_REWARD;
+  let reward = (spoilAllowance(npc) - spoilValue(npc)) * r.perCoin;
+  const short = (npc.stock.water || 0) < r.basics || (npc.stock.food || 0) < r.basics || fuelUnits(npc.stock) < r.basics;
+  if (reward > 0 && short) reward = 0;
+  return Math.max(r.maxPenalty, Math.min(r.maxBonus, reward));
+}
+
 function spoilStock(npc) {
   const lost = {};
   for (const [k, rate] of Object.entries(SPOIL_RATES)) {
@@ -621,12 +643,22 @@ export const COIN_VALUE = { water: 3, food: 5, wood: 5, reeds: 6, coal: 8, herbs
  * How many of each kind the centre store holds, from what it is worth: cheap goods fill a bigger shelf,
  * dear ones a small one (water 40, food / wood 24, ... relics 6), so the price of a dear good falls fast.
  */
-export const MARKET_CAP = Object.fromEntries(Object.entries(COIN_VALUE).map(([k, v]) => [k, Math.max(6, Math.min(40, Math.round(120 / v)))]));
+export const MARKET_CAP = {
+  ...Object.fromEntries(Object.entries(COIN_VALUE).map(([k, v]) => [k, Math.max(6, Math.min(40, Math.round(120 / v)))])),
+  water: 90, // water has its own price steps (WATER_PRICE_STEPS)
+};
+/**
+ * Water: full value up to 30 in the store, then -20% above 30, -30% above 50, -50% above 70, -70% above 80;
+ * at 90 the market buys no more.
+ */
+export const WATER_PRICE_STEPS = [[80, 0.3], [70, 0.5], [50, 0.7], [30, 0.8]];
+const waterPriceMult = held => (WATER_PRICE_STEPS.find(([above]) => held > above)?.[1] ?? 1);
 export const RANK_RULES = { topDiscount: 0.8, bottomMarkup: 1.1, bottomTax: 0.1, topRation: ['food', 'water'] };
 const marketFill = (state, k) => Math.min(1, (state.market?.stock?.[k] || 0) / MARKET_CAP[k]);
 /** Coins paid for one unit: 1.5x value when the store is empty, falling evenly to 0.25x when its shelf is full. */
 export const sellPrice = (state, k, npc = null) => COIN_VALUE[k] *
-  Math.max(isNewcomer(state, npc) ? NEWCOMER.sellFloor : 0.25, 1.5 - 1.25 * marketFill(state, k));
+  Math.max(isNewcomer(state, npc) ? NEWCOMER.sellFloor : 0.25,
+    k === 'water' ? waterPriceMult(state.market?.stock?.water || 0) : 1.5 - 1.25 * marketFill(state, k));
 /** Selling only earns RL reward for units the market still wants (paid at least half their value). */
 export const SALE_REWARD = { perCoin: 0.5, max: 12, minPriceShare: 0.5 };
 /** Buying costs this much more than the market pays for the same unit at that moment. */
@@ -2402,8 +2434,9 @@ export function stepGame(state, dt) {
 
   // Spots grow back slowly all the time (lakes only refill during a drought).
   const drought = state.incident.type === 'drought';
-  const scale = popScale(state);
+  const alive = aliveCount(state);
   for (const node of state.nodes) {
+    const scale = popScale(state, node.kind, alive);
     const rate = node.kind === 'water' ? (drought ? 3 : 0) : node.rate * scale;
     const max = nodeMax(state, node, scale);
     if (rate > 0 && node.amount < max) node.amount = Math.min(max, node.amount + (rate * dt) / DAY_SECONDS);
@@ -2470,6 +2503,11 @@ export function stepGame(state, dt) {
     const capacity = capacityOf(n);
     if (n.hasGarden && n.stock.water > 0) { n.stock.water--; n.stock.food = Math.min(capacity, n.stock.food + 4 + Math.min(3, n.stock.relics)); }
     // Every dawn part of what is kept goes bad (water goes stale, food rots, wood gets damp).
+    const keepReward = spoilReward(n);
+    if (keepReward) {
+      n.pendingReward += keepReward;
+      if (keepReward < 0) n.pendingReason = `Giữ quá nhiều đồ, hỏng ~${spoilValue(n).toFixed(1)} xu (mức ${spoilAllowance(n)})`;
+    }
     spoilStock(n);
     // Tools made from relics wear out.
     if (n.stock.relics > 0 && state.day % ECONOMY.relicWearDays === 0) {
