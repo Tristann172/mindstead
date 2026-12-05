@@ -74,6 +74,7 @@
   .rank-row.top{background:rgba(66,118,74,0.32)}
   .rank-row.bottom{background:rgba(128,58,44,0.30)}
   .rank-row.me{outline:1px solid #9fe0a8}
+  .rank-row.dead{opacity:0.55}
   .rank-split{margin:5px 0;border-top:1px dashed rgba(240,207,150,0.6);font-size:11px;color:#f0cf96;text-align:center;padding-top:2px}
   .rank-rules{margin:6px 0 0;padding-left:16px;color:#cfdccd;font-size:11.5px;line-height:1.45}
   .market-table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}
@@ -359,8 +360,11 @@
     <ul class="rank-rules">
       <li>Tài sản = xu + giá trị nhà (tiền đất, xu và vật liệu đã bỏ vào từng cấp nhà, nhà phụ).</li>
       <li><strong>Nửa trên</strong> (mỗi sáng): nhận 1 thức ăn + 1 nước từ kho trung tâm, mua ở chợ rẻ hơn 20%.</li>
-      <li><strong>Nửa dưới</strong> (mỗi sáng): nộp 10% số xu làm thuế (xu bị hủy), mua ở chợ đắt hơn 20%.</li>
+      <li><strong>Nửa dưới</strong> (mỗi sáng): nộp 10% số xu làm thuế (xu bị hủy), mua ở chợ đắt hơn 10%.</li>
     </ul>
+    <h4>🔁 Chuỗi chuyển sinh</h4>
+    <div id="rebirth-list"></div>
+    <p class="rank-rules">🔁 chuỗi hiện tại · 🏅 kỷ lục dài nhất. Chết thì chuỗi chạy lại từ 0, kỷ lục vẫn được giữ.</p>
     <h4>🪙 Chợ trung tâm · kho chung</h4>
     <table class="market-table">
       <thead><tr><th>Đồ</th><th>Trong kho</th><th>Chợ trả</th><th>Giá mua</th></tr></thead>

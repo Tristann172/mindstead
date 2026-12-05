@@ -76,7 +76,7 @@ export const NODES = [
   { id: 'wood_s', name: 'Bãi gỗ Đầm Lầy', x: 24, z: 38, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'reed_marsh' },
   { id: 'wood_w', name: 'Bãi gỗ Bãi Đá', x: -32, z: 17, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'rocky_gorge' },
   { id: 'camp_garden', name: 'Luống rau', x: -1.5, z: 11.2, kind: 'garden', maximum: 0, amount: 0, rate: 0, biomeId: 'lake_camp' },
-  { id: 'forest_herbs', name: 'Nấm & Thảo dược', x: 10.2, z: -57.5, kind: 'herbs', maximum: 12, amount: 12, rate: 3, biomeId: 'deep_forest' },
+  { id: 'forest_herbs', name: 'Nấm & Thảo dược', x: 10.2, z: -57.5, kind: 'herbs', maximum: 16, amount: 16, rate: 4, biomeId: 'deep_forest' },
   { id: 'gorge_coal', name: 'Đá & Vỉa than', x: -66.5, z: -1.2, kind: 'coal', maximum: 16, amount: 16, rate: 4, biomeId: 'rocky_gorge' },
   { id: 'marsh_catch', name: 'Đó cá & Lau sậy', x: 7.6, z: 58.6, kind: 'reeds', alsoFood: true, maximum: 14, amount: 14, rate: 4, biomeId: 'reed_marsh' },
   { id: 'ruins_relics', name: 'Hạt giống & Cổ vật', x: 62.0, z: -9.0, kind: 'relic', maximum: 8, amount: 8, rate: 2, biomeId: 'ancient_ruins' },
@@ -578,7 +578,7 @@ export const SPOIL_RATES = { water: 0.1, food: 0.15, wood: 0.05, coal: 0, reeds:
  * is compared with an allowance of base + perLevel x house level. Under it: a small bonus; over it: a penalty.
  * No bonus while short of the basics (an empty store is not "good keeping").
  */
-export const SPOIL_REWARD = { base: 8, perLevel: 2, perCoin: 0.5, maxBonus: 4, maxPenalty: -10, basics: 3 };
+export const SPOIL_REWARD = { base: 10, perLevel: 2, perCoin: 0.5, maxBonus: 4, maxPenalty: -10, basics: 3 };
 export const spoilValue = npc => Object.entries(SPOIL_RATES).reduce((a, [k, r]) => a + (npc.stock[k] || 0) * r * COIN_VALUE[k], 0);
 export function spoilAllowance(npc) { return SPOIL_REWARD.base + SPOIL_REWARD.perLevel * houseLevel(npc); }
 function spoilReward(npc) {
@@ -618,10 +618,36 @@ export const HOUSE_LEVELS = [
 ];
 /** A second, small house (level 1) on another plot, for owners of a level 3+ house: more storage, shorter trips. */
 export const SECOND_HOUSE = { minLevel: 3, coins: 40, cost: { wood: 6, reeds: 4 }, capacity: 12, reward: 14 };
+/** The second house can be raised to level 3 (only after the main house is complete, level 4). */
+export const SECOND_HOUSE_LEVELS = [
+  { level: 2, name: 'Nhà phụ cấp 2', coins: 30, cost: { wood: 8, reeds: 4, coal: 3 }, capacity: 8, reward: 14 },
+  { level: 3, name: 'Nhà phụ cấp 3', coins: 50, cost: { wood: 10, coal: 4, herbs: 3, relics: 1 }, capacity: 8, reward: 18 },
+];
+export const SECOND_HOUSE_MAX = 1 + SECOND_HOUSE_LEVELS.length;
+export const house2Level = npc => (npc.plot2Id == null ? 0 : Math.max(1, Math.min(SECOND_HOUSE_MAX, npc.house2Level || 1)));
+const nextSecondLevel = npc => (npc.plot2Id == null ? null : SECOND_HOUSE_LEVELS[house2Level(npc) - 1] || null);
+/**
+ * Rebirth: once everything is built (main house 4, second house 3, hearth, garden) the character starts over
+ * from nothing (stock, coins, houses), keeping what it learned. rebirths counts it; dying resets the chain.
+ * (Later: perks or skins by rebirth count.)
+ */
+export const REBIRTH = { reward: 40, workSeconds: 6 };
+/** Longest rebirth chain a character ever had (kept through death, revival and new rounds). */
+export const bestRebirthsOf = npc => Math.max(npc?.bestRebirths || 0, npc?.rebirths || 0);
+/**
+ * Rebirth chains, longest current chain first (then the record): every character, the dead included.
+ */
+export function rebirthBoard(state) {
+  return state.npcs
+    .map(n => ({ id: n.id, name: n.name, ownerId: n.ownerId, dead: Boolean(n.dead), current: n.dead ? 0 : n.rebirths || 0, best: bestRebirthsOf(n) }))
+    .sort((a, b) => b.current - a.current || b.best - a.best || a.id - b.id);
+}
+const fullyBuilt = npc => houseLevel(npc) >= HOUSE_LEVELS.length && house2Level(npc) >= SECOND_HOUSE_MAX && npc.hasHearth && npc.hasGarden;
 /** Other things a character can make at its house. */
 export const CRAFT_COSTS = { hearth: { coal: 4 }, garden: { wood: 2, food: 3 } };
 export const houseLevel = npc => Math.round((npc.shelter || 0) / 25);
-export const capacityOf = npc => ECONOMY.baseCapacity + ECONOMY.capacityPerLevel * houseLevel(npc) + (npc.plot2Id != null ? SECOND_HOUSE.capacity : 0);
+export const capacityOf = npc => ECONOMY.baseCapacity + ECONOMY.capacityPerLevel * houseLevel(npc) +
+  (npc.plot2Id != null ? SECOND_HOUSE.capacity + SECOND_HOUSE_LEVELS.slice(0, house2Level(npc) - 1).reduce((a, l) => a + l.capacity, 0) : 0);
 const nextHouse = npc => HOUSE_LEVELS[houseLevel(npc)] || null;
 const canAfford = (stock, cost) => Object.entries(cost).every(([k, v]) => (stock[k] || 0) >= v);
 const spend = (stock, cost) => { for (const [k, v] of Object.entries(cost)) stock[k] = Math.max(0, (stock[k] || 0) - v); };
@@ -638,11 +664,11 @@ const takenPlots = state => {
   for (const n of state.npcs) if (!n.dead) { if (n.plotId != null) t.add(n.plotId); if (n.plot2Id != null) t.add(n.plot2Id); }
   return t;
 };
-/** The character's houses: its main one (any level, even a bare plot) and its second one (level 1). */
+/** The character's houses: its main one (any level, even a bare plot) and its second one (level 1-3). */
 const ownHouses = npc => {
   const out = [];
   if (npc.plotId != null && HOUSE_PLOTS[npc.plotId]) out.push({ plot: HOUSE_PLOTS[npc.plotId], level: houseLevel(npc), main: true });
-  if (npc.plot2Id != null && HOUSE_PLOTS[npc.plot2Id]) out.push({ plot: HOUSE_PLOTS[npc.plot2Id], level: 1, main: false });
+  if (npc.plot2Id != null && HOUSE_PLOTS[npc.plot2Id]) out.push({ plot: HOUSE_PLOTS[npc.plot2Id], level: house2Level(npc), main: false });
   return out;
 };
 const nearestOwnHouse = (npc, builtOnly) => {
@@ -714,8 +740,10 @@ export function buyPrice(state, k, npc = null) {
 export const SEAT_RENT = { day: 1, night: 2 };
 /** A potion sold at the centre market that gives back one life. */
 export const POTION = { name: 'Thần dược', price: 80, reward: 10 };
-/** Coins due each dawn per house level (a second house counts as one level). */
+/** Coins due each dawn per house level (the second house counts its own levels). */
 export const HOUSE_TAX = 1;
+/** No house tax (and no penalty) for a character holding fewer coins than this. */
+export const HOUSE_TAX_FREE_BELOW = 5;
 export const START_COINS = 10;
 /** Coins with at most one decimal, Vietnamese style (2,5). */
 export const formatCoins = v => (Math.round(v * 10) / 10).toString().replace('.', ',');
@@ -769,7 +797,10 @@ export function houseWorth(npc) {
   const goods = cost => Object.entries(cost).reduce((a, [k, v]) => a + v * (COIN_VALUE[k] || 0), 0);
   let worth = npc.plotPaid || 0;
   for (let i = 0; i < houseLevel(npc); i++) worth += HOUSE_LEVELS[i].coins + goods(HOUSE_LEVELS[i].cost);
-  if (npc.plot2Id != null) worth += (npc.plot2Paid || 0) + SECOND_HOUSE.coins + goods(SECOND_HOUSE.cost);
+  if (npc.plot2Id != null) {
+    worth += (npc.plot2Paid || 0) + SECOND_HOUSE.coins + goods(SECOND_HOUSE.cost);
+    for (const l of SECOND_HOUSE_LEVELS.slice(0, house2Level(npc) - 1)) worth += l.coins + goods(l.cost);
+  }
   return Math.round(worth);
 }
 
@@ -855,7 +886,7 @@ function settleRanking(state) {
     }
   }
   state.ranking = { day: state.day, top, bottom };
-  if (board.length >= 2) log(state, `Xếp hạng tài sản: ${top.length} người nửa trên nhận khẩu phần, mua rẻ 20%; ${bottom.length} người nửa dưới nộp ${taxed} xu thuế, mua đắt 20%.`);
+  if (board.length >= 2) log(state, `Xếp hạng tài sản: ${top.length} người nửa trên nhận khẩu phần, mua rẻ ${Math.round((1 - RANK_RULES.topDiscount) * 100)}%; ${bottom.length} người nửa dưới nộp ${taxed} xu thuế, mua đắt ${Math.round((RANK_RULES.bottomMarkup - 1) * 100)}%.`);
 }
 
 const SELL_ORDER = ['relics', 'herbs', 'coal', 'reeds', 'wood', 'food', 'water'];
@@ -863,12 +894,21 @@ const SELL_ORDER = ['relics', 'herbs', 'coal', 'reeds', 'wood', 'food', 'water']
  * How much of a kind a character keeps for itself before selling the rest: everyday goods up to half its store,
  * rare goods only what it really uses (its next house level, a little fuel / medicine, a couple of tools).
  */
+/** Most water / food (about two days) and plain wood a character keeps, however big its store. */
+export const KEEP_EVERYDAY = 10;
+/** What the character is saving materials for: the next house level, else a second house, else its next level. */
+function nextBuildCost(npc) {
+  const lvl = houseLevel(npc);
+  if (lvl < HOUSE_LEVELS.length) return nextHouse(npc)?.cost || {};
+  if (npc.plot2Id == null) return SECOND_HOUSE.cost;
+  return nextSecondLevel(npc)?.cost || {};
+}
 function keepAmount(npc, k) {
   const half = Math.ceil(capacityOf(npc) * 0.5);
-  const forHouse = nextHouse(npc)?.cost?.[k] || 0;
+  const forHouse = nextBuildCost(npc)[k] || 0;
   switch (k) {
-    case 'water': case 'food': return Math.max(4, half);
-    case 'wood': return Math.max(6, half, forHouse + 3);
+    case 'water': case 'food': return Math.max(4, Math.min(half, KEEP_EVERYDAY));
+    case 'wood': return Math.max(6, Math.min(half, KEEP_EVERYDAY), forHouse + 3);
     case 'coal': return Math.max(3, forHouse + 2);
     case 'reeds': return Math.max(2, forHouse);
     case 'herbs': return Math.max(3, forHouse);
@@ -1676,7 +1716,7 @@ function makeNpc({ id, name, skill, look, x, z, ownerId = null }) {
     knownCommissions: [], lastBoardRead: -DAY_SECONDS, activeOrderId: null,
     // Lives: each exhaustion costs one; at 0 the character dies for good.
     lives: MAX_LIVES, lifeRegenDays: 0, dead: false, deadFor: 0, rescuedUntil: 0,
-    coins: START_COINS, coinFrac: 0, tripDist: 0, newUntil: 0,
+    coins: START_COINS, coinFrac: 0, tripDist: 0, newUntil: 0, house2Level: 0, rebirths: 0, bestRebirths: 0,
   };
 }
 
@@ -1742,6 +1782,7 @@ export function revivePlayerAgent(state, ownerId, skill) {
   if (!old || !old.dead) return null;
   const spot = playerSpawn(state, old.id);
   const npc = makeNpc({ id: old.id, name: old.name, skill: validSkill(skill) || old.skill, look: old.look, x: spot.x, z: spot.z, ownerId });
+  npc.bestRebirths = bestRebirthsOf(old);
   state.npcs[i] = npc;
   welcomeNewcomer(state, npc);
   log(state, `${npc.name} sống lại với nghề ${SKILL_INFO[npc.skill]?.name || npc.skill}, bắt đầu lại từ đầu.`);
@@ -1753,9 +1794,23 @@ export const VILLAGER_RESPAWN_AFTER = DAY_SECONDS * 0.1;
 function respawnVillager(state, old) {
   const i = state.npcs.indexOf(old);
   const npc = makeNpc({ id: old.id, name: old.name, skill: old.skill, look: old.look, x: old.spawnX, z: old.spawnZ });
+  npc.bestRebirths = bestRebirthsOf(old);
   state.npcs[i] = npc;
   welcomeNewcomer(state, npc);
   log(state, `${npc.name} trở lại làng như một người mới (mất hết trí nhớ và đồ đạc).`);
+}
+
+/**
+ * Starts a fully built character over: houses, plots, stock and coins are given up, the trade, look and
+ * memory stay, and the rebirth chain grows by one.
+ */
+function rebirthNpc(state, npc) {
+  const fresh = makeNpc({ id: npc.id, name: npc.name, skill: npc.skill, look: npc.look, x: npc.x, z: npc.z, ownerId: npc.ownerId });
+  const keep = new Set(['id', 'name', 'skill', 'look', 'ownerId', 'spawnX', 'spawnZ', 'x', 'z', 'heading', 'rl', 'lastStateKey', 'lastAction', 'lastFeatures', 'topChoices', 'pendingReward', 'pendingReason']);
+  for (const [k, v] of Object.entries(fresh)) if (!keep.has(k)) npc[k] = v;
+  npc.rebirths = (npc.rebirths || 0) + 1;
+  npc.bestRebirths = Math.max(npc.bestRebirths || 0, npc.rebirths);
+  log(state, `🔁 ${npc.name} chuyển sinh lần ${npc.rebirths}: bỏ lại nhà cửa, bắt đầu lại từ đầu (vẫn nhớ những gì đã học).`);
 }
 
 /**
@@ -1766,16 +1821,17 @@ function respawnVillager(state, old) {
 export function startNewRound(prev, { keepMemory = false } = {}) {
   const next = createGame(false);
   next.nextNpcId = prev.nextNpcId;
-  if (keepMemory) {
-    for (const npc of next.npcs) {
-      const old = findNpc(prev, npc.id);
-      if (old && !old.dead) npc.rl = old.rl;
-    }
+  for (const npc of next.npcs) {
+    const old = findNpc(prev, npc.id);
+    if (!old) continue;
+    npc.bestRebirths = bestRebirthsOf(old); // the record always stays
+    if (keepMemory && !old.dead) { npc.rl = old.rl; npc.rebirths = old.rebirths || 0; }
   }
   for (const old of prev.npcs) {
     if (old.ownerId == null) continue;
     const npc = makeNpc({ id: old.id, name: old.name, skill: old.skill, look: old.look, x: old.spawnX, z: old.spawnZ, ownerId: old.ownerId });
-    if (keepMemory && !old.dead) npc.rl = old.rl;
+    npc.bestRebirths = bestRebirthsOf(old);
+    if (keepMemory && !old.dead) { npc.rl = old.rl; npc.rebirths = old.rebirths || 0; }
     next.npcs.push(npc);
   }
   return next;
@@ -1833,6 +1889,9 @@ export function hydrateGame(saved, defaultControlled = false) {
       shelter: Number.isFinite(old?.shelter) ? Math.min(100, Math.round(old.shelter / 25) * 25) : 0,
       plotId: Number.isInteger(old?.plotId) && HOUSE_PLOTS[old.plotId] ? old.plotId : null,
       plot2Id: Number.isInteger(old?.plot2Id) && HOUSE_PLOTS[old.plot2Id] ? old.plot2Id : null,
+      house2Level: Number.isInteger(old?.house2Level) ? Math.max(0, Math.min(SECOND_HOUSE_MAX, old.house2Level)) : 0,
+      rebirths: Number.isInteger(old?.rebirths) && old.rebirths > 0 ? old.rebirths : 0,
+      bestRebirths: Math.max(Number.isInteger(old?.bestRebirths) ? old.bestRebirths : 0, Number.isInteger(old?.rebirths) ? old.rebirths : 0),
       hasGarden: old?.hasGarden === true,
       hasHearth: old?.hasHearth === true,
       toolBonus: Number.isFinite(old?.toolBonus) ? old.toolBonus : 1,
@@ -2103,7 +2162,8 @@ function chooseRest(state, npc) {
 
 /**
  * What the build action would do now: buy a plot first; then the next house level (goods + coins);
- * a hearth / garden; with a level 3+ house, a second house on another plot.
+ * a hearth / garden; with a level 3+ house, a second house on another plot (raised to level 3 once the main
+ * house is complete); with everything built, rebirth.
  */
 function buildPlan(state, npc) {
   const coins = npc.coins || 0;
@@ -2112,8 +2172,11 @@ function buildPlan(state, npc) {
   if (next && canAfford(npc.stock, next.cost) && coins >= next.coins) return 'house';
   if (houseLevel(npc) >= SECOND_HOUSE.minLevel && npc.plot2Id == null && canAfford(npc.stock, SECOND_HOUSE.cost) &&
     coins >= SECOND_HOUSE.coins + cheapestFreePlot(state)) return 'second';
+  const up2 = houseLevel(npc) >= HOUSE_LEVELS.length ? nextSecondLevel(npc) : null;
+  if (up2 && canAfford(npc.stock, up2.cost) && coins >= up2.coins) return 'second_up';
   if (houseLevel(npc) >= 1 && !npc.hasHearth && canAfford(npc.stock, CRAFT_COSTS.hearth)) return 'hearth';
   if (houseLevel(npc) >= 1 && !npc.hasGarden && canAfford(npc.stock, CRAFT_COSTS.garden)) return 'garden';
+  if (fullyBuilt(npc)) return 'rebirth';
   return null;
 }
 
@@ -2418,6 +2481,8 @@ function performDelivery(state, npc) {
 function killNpc(state, npc, terrain) {
   npc.death = { day: state.day, place: terrain.biome.name, cause: npc.bittenAt != null && worldClock(state) - npc.bittenAt < 30 ? 'Bị sói tấn công' : npc.pendingReason || 'Kiệt sức' };
   npc.dead = true; npc.deadFor = 0; npc.lives = 0;
+  // Death ends the rebirth chain; the longest one is kept as the record.
+  npc.bestRebirths = bestRebirthsOf(npc); npc.rebirths = 0;
   npc.energy = 0; npc.carry = null; npc.carryAmount = 0;
   npc.task = null; npc.action = null; npc.path = []; npc.phase = 'idle'; npc.moveSpeed = 0;
   npc.seat = null; npc.rest = null;
@@ -2685,6 +2750,26 @@ function stepNpc(state, npc, dt) {
         }
         return;
       }
+      if (plan === 'second_up') {
+        const up = nextSecondLevel(npc);
+        npc.work += dt; npc.activity = `Nâng ${up.name}`;
+        if (npc.work >= 5) {
+          npc.work = 0;
+          spend(npc.stock, up.cost); npc.coins -= up.coins; npc.house2Level = up.level;
+          log(state, `${npc.name} nâng nhà phụ lên cấp ${up.level}.`);
+          finishRLStep(state, npc, up.reward, `Nâng nhà phụ lên cấp ${up.level}`);
+        }
+        return;
+      }
+      if (plan === 'rebirth') {
+        npc.work += dt; npc.activity = 'Chuẩn bị chuyển sinh';
+        if (npc.work >= REBIRTH.workSeconds) {
+          npc.work = 0;
+          finishRLStep(state, npc, REBIRTH.reward, 'Xây xong tất cả, chuyển sinh');
+          rebirthNpc(state, npc);
+        }
+        return;
+      }
       if (plan === 'hearth') {
         npc.work += dt; npc.activity = 'Xây bếp đá trong nhà';
         if (npc.work >= 4) { npc.work = 0; spend(npc.stock, CRAFT_COSTS.hearth); npc.hasHearth = true; log(state, `${npc.name} dựng xong Bếp đá!`); finishRLStep(state, npc, 18, 'Xây bếp đá trong nhà'); }
@@ -2753,7 +2838,9 @@ function stepNpc(state, npc, dt) {
   npc.gatherCounts = npc.gatherCounts || {};
   npc.gatherCounts[node.kind] = (npc.gatherCounts[node.kind] || 0) + 1;
   const stockKey = node.kind === 'relic' ? 'relics' : node.kind;
-  const gatherBonus = ((npc.stock[stockKey] ?? 0) < 6 ? 6 : 0) + gatherReward(node.kind);
+  // The value reward only counts while it is still short of what it keeps; surplus is paid for at the market.
+  const have = npc.stock[stockKey] ?? 0;
+  const gatherBonus = (have < 6 ? 6 : 0) + (have < keepAmount(npc, stockKey) ? gatherReward(node.kind) : 0);
   finishRLStep(state, npc, gatherBonus, `Thu được ${node.name.toLowerCase()}`);
   npc.lastStateKey = encodeState(state, npc);
   npc.lastFeatures = featuresOf(state, npc);
@@ -3005,7 +3092,9 @@ export function stepGame(state, dt) {
     }
     // The garden needs a bucket of water to give a harvest.
     const capacity = capacityOf(n);
-    if (n.hasGarden && n.stock.water > 0) { n.stock.water--; n.stock.food = Math.min(capacity, n.stock.food + 4 + Math.min(3, n.stock.relics)); }
+    // It only picks what the character keeps for itself (half its store); the rest is left on the plants.
+    const gardenKeep = Math.min(capacity, keepAmount(n, 'food'));
+    if (n.hasGarden && n.stock.water > 0 && n.stock.food < gardenKeep) { n.stock.water--; n.stock.food = Math.min(gardenKeep, n.stock.food + 4 + Math.min(3, n.stock.relics)); }
     // Every dawn part of what is kept goes bad (water goes stale, food rots, wood gets damp).
     const keepReward = spoilReward(n);
     if (keepReward) {
@@ -3035,8 +3124,8 @@ export function stepGame(state, dt) {
     // House tax.
     for (const n of state.npcs) {
       if (n.dead) continue;
-      const tax = HOUSE_TAX * (houseLevel(n) + (n.plot2Id != null ? 1 : 0));
-      if (!tax) continue;
+      const tax = HOUSE_TAX * (houseLevel(n) + house2Level(n));
+      if (!tax || (n.coins || 0) < HOUSE_TAX_FREE_BELOW) continue; // too poor: no tax today
       const paid = Math.min(tax, Math.floor(n.coins || 0));
       n.coins = (n.coins || 0) - paid; state.market.taken += paid;
       if (paid < tax) { n.pendingReward += REWARDS.taxUnpaid; n.pendingReason = `Thiếu ${tax - paid} xu thuế nhà`; }

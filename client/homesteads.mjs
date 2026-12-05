@@ -2,7 +2,7 @@
 // building plots and the houses on them (by level), the seats at the centre fire,
 // the extra fruit bushes / wood piles (they shrink as they are picked) and polluted lakes.
 import * as T from 'ben-three';
-import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, isPolluted, houseLevel, plotPrice, centerOpen, lakeAt } from '../shared/sim.mjs';
+import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, isPolluted, houseLevel, house2Level, plotPrice, centerOpen, lakeAt } from '../shared/sim.mjs';
 
 const mat = (color, extra = {}) => new T.MeshStandardMaterial({ color, roughness: 0.92, ...extra });
 const M = {
@@ -699,7 +699,7 @@ export function createHomesteads(scene, makeLabel) {
     const st = state.market?.stock || {};
     const kinds = [st.food || 0, st.wood || 0, (st.coal || 0) + (st.relics || 0), (st.herbs || 0) + (st.reeds || 0)];
     piles.forEach((b, i) => { const k = Math.min(1, kinds[i] / 30); b.visible = kinds[i] > 0; b.scale.set(0.12 + 0.2 * k, 0.08 + 0.22 * k, 0.12 + 0.2 * k); });
-    // Main houses (any level) and second houses (always level 1, no hearth / garden).
+    // Main houses (any level) and second houses (level 1-3, no hearth / garden).
     const owners = new Map();
     for (const npc of state.npcs) {
       if (npc.dead) continue;
@@ -709,7 +709,7 @@ export function createHomesteads(scene, makeLabel) {
     for (const pl of plots) {
       const own = owners.get(pl.p.id);
       const owner = own?.npc;
-      const level = owner ? (own.second ? 1 : houseLevel(owner)) : 0;
+      const level = owner ? (own.second ? house2Level(owner) : houseLevel(owner)) : 0;
       pl.line.material = owner ? takenLine : freeLine;
       pl.house.levels.forEach((g, i) => { g.visible = level > i; });
       if (level >= 4) {
@@ -722,7 +722,7 @@ export function createHomesteads(scene, makeLabel) {
       pl.hearth.visible = Boolean(owner?.hasHearth) && !own.second && level >= 1;
       pl.garden.visible = Boolean(owner?.hasGarden) && !own.second && level >= 1;
       // Owned: owner and level; free: its price (better routes cost more).
-      const text = owner ? (own.second ? `${owner.name} · nhà phụ` : level ? `${owner.name} · nhà cấp ${level}` : `${owner.name} · đất đã mua`)
+      const text = owner ? (own.second ? `${owner.name} · nhà phụ cấp ${level}` : level ? `${owner.name} · nhà cấp ${level}` : `${owner.name} · đất đã mua`)
         : `Ô ${pl.p.id + 1} · 🪙 ${plotPrice(pl.p.id)}`;
       if (text !== pl.tagText) {
         if (pl.tag) { pl.g.remove(pl.tag); pl.tag.material.map.dispose(); pl.tag.material.dispose(); pl.tag = null; }

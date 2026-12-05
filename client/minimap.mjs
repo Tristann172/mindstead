@@ -2,7 +2,7 @@
 // The ground (biomes, lakes, trees and rocks) is drawn once; everything that moves is drawn each update.
 import {
   BIOMES, WORLD_RADIUS, NODES, HOUSE_PLOTS, PLOT_SIZE, HAZARDS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, WOLF_DENS,
-  canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel,
+  canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel, house2Level,
 } from '../shared/sim.mjs';
 
 const SPAN = WORLD_RADIUS + 4; // world units from the centre to the map edge
@@ -92,7 +92,7 @@ export function drawMap(canvas, state, opts = {}) {
   for (const n of state.npcs) {
     if (n.dead) continue;
     if (n.plotId != null) owners.set(n.plotId, { n, level: houseLevel(n) });
-    if (n.plot2Id != null) owners.set(n.plot2Id, { n, level: 1 });
+    if (n.plot2Id != null) owners.set(n.plot2Id, { n, level: house2Level(n) });
   }
   for (const p of HOUSE_PLOTS) {
     const own = owners.get(p.id);
