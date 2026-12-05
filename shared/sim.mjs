@@ -540,12 +540,18 @@ export const STARVING = { drainPerSec: 0.06, restRegen: 0.5 };
 export const SPOIL_RATES = { water: 0.1, food: 0.15, wood: 0.05, coal: 0, reeds: 0.1, herbs: 0.1, relics: 0 };
 /**
  * Keeping a sensible amount: each dawn the value (coins) of what is EXPECTED to go bad (stock x rate x value)
- * is compared with an allowance of base + perLevel x house level. Under it: a small bonus; over it: a penalty.
+ * is compared with an allowance: what would go bad from the amounts the character is meant to keep
+ * (keepAmount of each kind: half its store of water / food / wood, materials for its next level...).
+ * So a big house may keep more; only goods held ABOVE what it keeps cost points. Under it: a small bonus.
  * No bonus while short of the basics (an empty store is not "good keeping").
  */
-export const SPOIL_REWARD = { base: 10, perLevel: 2, perCoin: 0.5, maxBonus: 4, maxPenalty: -10, basics: 3 };
+export const SPOIL_REWARD = { perCoin: 0.5, maxBonus: 4, maxPenalty: -10, basics: 3 };
 export const spoilValue = npc => Object.entries(SPOIL_RATES).reduce((a, [k, r]) => a + (npc.stock[k] || 0) * r * COIN_VALUE[k], 0);
-export function spoilAllowance(npc) { return SPOIL_REWARD.base + SPOIL_REWARD.perLevel * houseLevel(npc); }
+export function spoilAllowance(npc) {
+  const cap = capacityOf(npc);
+  const v = Object.entries(SPOIL_RATES).reduce((a, [k, r]) => a + Math.min(cap, keepAmount(npc, k)) * r * COIN_VALUE[k], 0);
+  return Math.round(v * 10) / 10;
+}
 function spoilReward(npc) {
   const r = SPOIL_REWARD;
   let reward = (spoilAllowance(npc) - spoilValue(npc)) * r.perCoin;
@@ -596,16 +602,16 @@ const nextSecondLevel = npc => (npc.plot2Id == null ? null : SECOND_HOUSE_LEVELS
  * from nothing (stock, coins, houses), keeping what it learned. rebirths counts it; dying resets the chain.
  * (Later: perks or skins by rebirth count.)
  */
-export const REBIRTH = { reward: 40, workSeconds: 6 };
+export const REBIRTH = { reward: 40, workSeconds: 6, kit: { water: 6, food: 6, wood: 8 } };
 /** Longest rebirth chain a character ever had (kept through death, revival and new rounds). */
 export const bestRebirthsOf = npc => Math.max(npc?.bestRebirths || 0, npc?.rebirths || 0);
 /**
- * Rebirth chains, longest current chain first (then the record): every character, the dead included.
+ * Rebirth chains, highest record first (then the chain running now): every character, the dead included.
  */
 export function rebirthBoard(state) {
   return state.npcs
     .map(n => ({ id: n.id, name: n.name, ownerId: n.ownerId, dead: Boolean(n.dead), current: n.dead ? 0 : n.rebirths || 0, best: bestRebirthsOf(n) }))
-    .sort((a, b) => b.current - a.current || b.best - a.best || a.id - b.id);
+    .sort((a, b) => b.best - a.best || b.current - a.current || a.id - b.id);
 }
 const fullyBuilt = npc => houseLevel(npc) >= HOUSE_LEVELS.length && house2Level(npc) >= SECOND_HOUSE_MAX && npc.hasHearth && npc.hasGarden;
 /** Other things a character can make at its house. */
@@ -857,21 +863,12 @@ const SELL_ORDER = ['relics', 'herbs', 'coal', 'reeds', 'wood', 'food', 'water']
  * How much of a kind a character keeps for itself before selling the rest: everyday goods up to half its store,
  * rare goods only what it really uses (its next house level, a little fuel / medicine, a couple of tools).
  */
-/** Most water / food (about two days) and plain wood a character keeps, however big its store. */
-export const KEEP_EVERYDAY = 10;
-/** What the character is saving materials for: the next house level, else a second house, else its next level. */
-function nextBuildCost(npc) {
-  const lvl = houseLevel(npc);
-  if (lvl < HOUSE_LEVELS.length) return nextHouse(npc)?.cost || {};
-  if (npc.plot2Id == null) return SECOND_HOUSE.cost;
-  return nextSecondLevel(npc)?.cost || {};
-}
 function keepAmount(npc, k) {
   const half = Math.ceil(capacityOf(npc) * 0.5);
-  const forHouse = nextBuildCost(npc)[k] || 0;
+  const forHouse = nextHouse(npc)?.cost?.[k] || 0;
   switch (k) {
-    case 'water': case 'food': return Math.max(4, Math.min(half, KEEP_EVERYDAY));
-    case 'wood': return Math.max(6, Math.min(half, KEEP_EVERYDAY), forHouse + 3);
+    case 'water': case 'food': return Math.max(4, half);
+    case 'wood': return Math.max(6, half, forHouse + 3);
     case 'coal': return Math.max(3, forHouse + 2);
     case 'reeds': return Math.max(2, forHouse);
     case 'herbs': return Math.max(3, forHouse);
@@ -1334,12 +1331,15 @@ function respawnVillager(state, old) {
  * Starts a fully built character over: houses, plots, stock and coins are given up, the trade, look and
  * memory stay, and the rebirth chain grows by one.
  */
-function rebirthNpc(state, npc) {
+export function rebirthNpc(state, npc) {
   const fresh = makeNpc({ id: npc.id, name: npc.name, skill: npc.skill, look: npc.look, x: npc.x, z: npc.z, ownerId: npc.ownerId });
-  const keep = new Set(['id', 'name', 'skill', 'look', 'ownerId', 'spawnX', 'spawnZ', 'x', 'z', 'heading', 'rl', 'lastStateKey', 'lastAction', 'lastFeatures', 'topChoices', 'pendingReward', 'pendingReason']);
+  const keep = new Set(['id', 'name', 'skill', 'look', 'ownerId', 'spawnX', 'spawnZ', 'x', 'z', 'heading', 'rl', 'lastStateKey', 'lastAction', 'lastFeatures', 'topChoices', 'pendingReward', 'pendingReason', 'rebirths', 'bestRebirths']);
   for (const [k, v] of Object.entries(fresh)) if (!keep.has(k)) npc[k] = v;
   npc.rebirths = (npc.rebirths || 0) + 1;
   npc.bestRebirths = Math.max(npc.bestRebirths || 0, npc.rebirths);
+  // A starter kit, and the same help as anyone arriving late (a day of newcomer help, coins for a plot).
+  Object.assign(npc.stock, REBIRTH.kit);
+  welcomeNewcomer(state, npc);
   log(state, `🔁 ${npc.name} chuyển sinh lần ${npc.rebirths}: bỏ lại nhà cửa, bắt đầu lại từ đầu (vẫn nhớ những gì đã học).`);
 }
 
@@ -2335,9 +2335,7 @@ function stepNpc(state, npc, dt) {
   npc.gatherCounts = npc.gatherCounts || {};
   npc.gatherCounts[node.kind] = (npc.gatherCounts[node.kind] || 0) + 1;
   const stockKey = node.kind === 'relic' ? 'relics' : node.kind;
-  // The value reward only counts while it is still short of what it keeps; surplus is paid for at the market.
-  const have = npc.stock[stockKey] ?? 0;
-  const gatherBonus = (have < 6 ? 6 : 0) + (have < keepAmount(npc, stockKey) ? gatherReward(node.kind) : 0);
+  const gatherBonus = ((npc.stock[stockKey] ?? 0) < 6 ? 6 : 0) + gatherReward(node.kind);
   finishRLStep(state, npc, gatherBonus, `Thu được ${node.name.toLowerCase()}`);
   npc.lastStateKey = encodeState(state, npc);
   npc.lastFeatures = featuresOf(state, npc);

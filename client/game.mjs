@@ -3,7 +3,7 @@ import {
   gameClock, describeState, rollingAverageReward, hazardRadius, currentQRow, currentStateKey,
   ambientTemp, houseLevel, capacityOf, HOUSE_LEVELS, N_FEATURES, isPolluted, NODES,
   leaderboard, sellPrice, buyPrice, STOCK_KEYS, STOCK_NAMES, MARKET_CAP, CENTER_SEATS,
-  POTION, SEAT_RENT, HOUSE_TAX, SECOND_HOUSE, SECOND_HOUSE_LEVELS, SECOND_HOUSE_MAX, house2Level, REBIRTH, rebirthBoard, bestRebirthsOf, MARKET_DECAY, RANK_RULES, centerOpen, seatRent,
+  POTION, SEAT_RENT, HOUSE_TAX, SECOND_HOUSE, SECOND_HOUSE_LEVELS, SECOND_HOUSE_MAX, house2Level, REBIRTH, rebirthBoard, MARKET_DECAY, RANK_RULES, centerOpen, seatRent,
   rockslideSite, forecastText, forecastIn, wolvesOut, CRAFT_COSTS, cheapestFreePlot, TORCH, DAY_SECONDS,
   SKILL_INFO, isNewcomer, SPOIL_RATES, ECONOMY, skillsOn, formatCoins, coinsOf,
 } from '../shared/sim.mjs';
@@ -316,13 +316,14 @@ function renderRanking() {
   board.forEach((r, i) => {
     if (i > 0 && board[i - 1].top && !r.top) rows.push('<div class="rank-split">▲ nửa trên · nửa dưới ▼</div>');
     const me = r.id === session.myAgentId ? ' me' : '';
-    rows.push(`<div class="rank-row ${r.top ? 'top' : 'bottom'}${me}" title="${r.coins} xu + nhà ${r.house}"><span>${r.rank}</span><span>${escapeHtml(r.name)}${r.ownerId == null ? ' <small>(dân làng)</small>' : ''}<br><small>🪙 ${r.coins} · 🏠 ${r.house}${bestRebirthsOf(findNpc(r.id)) ? ` · 🔁 ${findNpc(r.id).rebirths || 0}` : ''}</small></span><strong>${r.worth}</strong></div>`);
+    rows.push(`<div class="rank-row ${r.top ? 'top' : 'bottom'}${me}" title="${r.coins} xu + nhà ${r.house}"><span>${r.rank}</span><span>${escapeHtml(r.name)}${r.ownerId == null ? ' <small>(dân làng)</small>' : ''}<br><small>🪙 ${r.coins} · 🏠 ${r.house}${findNpc(r.id)?.rebirths ? ` · 🔁 ${findNpc(r.id).rebirths}` : ''}</small></span><strong>${r.worth}</strong></div>`);
   });
   const html = rows.join('') || '<p>Chưa có ai.</p>';
   if (html !== rankHtml) { rankListEl.innerHTML = html; rankHtml = html; }
-  const rb = rebirthBoard(state);
-  const rbHtml = rb.some(r => r.best > 0)
-    ? rb.map((r, i) => `<div class="rank-row${r.id === session.myAgentId ? ' me' : ''}${r.dead ? ' dead' : ''}"><span>${i + 1}</span><span>${escapeHtml(r.name)}${r.ownerId == null ? ' <small>(dân làng)</small>' : ''}${r.dead ? ' <small>☠</small>' : ''}<br><small>kỷ lục 🏅 ${r.best}</small></span><strong>🔁 ${r.current}</strong></div>`).join('')
+  // Ranked by the highest number of rebirths ever reached; the chain running now is shown only when there is one.
+  const rb = rebirthBoard(state).filter(r => r.best > 0);
+  const rbHtml = rb.length
+    ? rb.map((r, i) => `<div class="rank-row${r.id === session.myAgentId ? ' me' : ''}${r.dead ? ' dead' : ''}"><span>${i + 1}</span><span>${escapeHtml(r.name)}${r.ownerId == null ? ' <small>(dân làng)</small>' : ''}${r.dead ? ' <small>☠</small>' : ''}${r.current > 0 ? `<br><small>đang chuỗi 🔁 ${r.current}</small>` : ''}</span><strong>🏅 ${r.best}</strong></div>`).join('')
     : '<p class="rank-rules">Chưa ai chuyển sinh. Xây xong nhà cấp 4, nhà phụ cấp 3, bếp đá và vườn thì nhân vật chuyển sinh, chuỗi +1.</p>';
   if (rbHtml !== rebirthHtml) { rebirthListEl.innerHTML = rbHtml; rebirthHtml = rbHtml; }
   const me = findNpc(session.myAgentId);
