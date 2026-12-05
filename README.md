@@ -13,7 +13,7 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 9 dân 
   - **Đầm Lầy Lau Sậy (Nam)**: đó cá & lau sậy, hồ nước thứ hai, bãi bùn lầy làm chậm tốc độ.
   - **Bãi Bồi Tàn Tích Cổ (Đông)**: hạt giống & cổ vật tăng năng suất, hành lang sương lạnh.
   - Giữa các vùng: **24 ô đất vuông** để xây nhà, thêm 6 bụi quả và 6 bãi gỗ (2 bụi quả ở Rừng Bắc và Đầm Lầy, 2 bãi gỗ ở Đầm Lầy và Bãi Đá mới thêm).
-- **Tài nguyên có hạn và hồi chậm**: mỗi vườn quả, bãi gỗ, mỏ than, thảo dược, lau sậy, cổ vật có số lượng tối đa và mọc lại từ từ suốt ngày (bụi quả tối đa 12, hồi 3,75/ngày; vườn quả trại 15, hồi 4,5; bãi gỗ tối đa 15, hồi 5,25/ngày; rừng gỗ trại 15, hồi 4,5; gỗ thông cổ thụ 24, hồi 6; mỏ than 16, hồi 4; thảo dược 12, hồi 3, trước khi nhân theo dân số). Hái hết thì tới đó không lấy được gì (−6 điểm) cho tới khi mọc lại; bụi quả và đống gỗ trên bản đồ vơi dần theo lượng còn lại.
+- **Tài nguyên có hạn và hồi chậm**: mỗi vườn quả, bãi gỗ, mỏ than, thảo dược, lau sậy, cổ vật có số lượng tối đa và mọc lại từ từ suốt ngày (bụi quả tối đa 12, hồi 3,75/ngày; vườn quả trại 15, hồi 4,5; bãi gỗ tối đa 15, hồi 5,25/ngày; rừng gỗ trại 15, hồi 4,5; gỗ thông cổ thụ 24, hồi 6; mỏ than 16, hồi 4; thảo dược 16, hồi 4 (giống mỏ than), trước khi nhân theo dân số). Hái hết thì tới đó không lấy được gì (−6 điểm) cho tới khi mọc lại; bụi quả và đống gỗ trên bản đồ vơi dần theo lượng còn lại.
 - **Hai hồ nước có thể bị ô nhiễm**: mỗi sáng mỗi hồ sạch có **35%** bị ô nhiễm trong **1–2 ngày**, và **cả hai hồ có thể cùng bẩn** (khoảng 12% mỗi sáng khi cả hai đang sạch). Khi đó chỉ còn nước trong kho và ở chợ. Cả mặt hồ bẩn phủ một lớp rêu đục, có nhãn ☣ lớn trên hồ và biển "Nước bẩn" ở chỗ lấy nước; HUD báo tên hồ, hiện thông báo và bản đồ nhỏ tô hồ màu đục. Nhân vật chọn hồ còn sạch, ai lỡ tới hồ bẩn thì không lấy được nước (−8). (Ở tốc độ 1×, một ngày trong game là 24 phút thật.)
 - **Sói hoang**: 4 con sói, mỗi con một hang ở Rừng Sâu, Bãi Đá, Tàn Tích và Đầm Lầy. Ban ngày sói ngủ trong hang; **ban đêm và khi có sương mù** sói đi lang thang quanh hang (tới 28 m) và đuổi theo nhân vật **đi một mình** trong tầm nhìn 12 m. Bị cắn mất 18 sức, 6 độ ấm và **rơi đồ đang mang** (−18 điểm); sói quay về hang, 70 giây sau mới săn tiếp. Sói bỏ cuộc sau 14 giây đuổi, và không bao giờ lại gần: trung tâm trại (26 m), lửa trạm, nhà đã xây, nhân vật **cầm đuốc**, hay nhân vật **đi cùng người khác** (trong 5 m).
   - **Đuốc**: khi sói đang đi săn mà nhân vật ra khỏi trại (xa trung tâm 24 m) và còn ≥ 3 gỗ, nó tự đốt đuốc (tốn 1 gỗ, cháy khoảng 3 giờ trong game). Đuốc hiện thành ngọn lửa trên tay nhân vật.
@@ -29,8 +29,9 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 9 dân 
   | 3 | Bàn chế tạo & kho | 10 gỗ, 4 than, 3 thảo dược, 1 cổ vật | 50 | Làm việc nhanh hơn (+0,25); mỗi chuyến mang thêm 1; **được mua thêm 1 nhà** |
   | 4 | Nhà hoàn chỉnh | 14 gỗ, 6 lau, 6 than, 2 cổ vật | 90 | Lửa nhà ấm gấp rưỡi |
 
-  - **Nhà phụ**: có nhà cấp 3 trở lên thì được mua thêm một ô đất (cũng chọn theo lộ trình) và dựng nhà phụ (6 gỗ, 4 lau, 40 xu). Nhà phụ cho thêm 12 sức chứa, là chỗ cất đồ và nghỉ gần nơi làm việc (lửa nhà chỉ có ở nhà chính).
-  - **Thuế nhà**: mỗi sáng nộp 1 xu cho mỗi cấp nhà, nhà phụ tính thêm 1. Tiền thuế vào kho chung; không đủ xu thì bị trừ điểm.
+  - **Nhà phụ**: có nhà cấp 3 trở lên thì được mua thêm một ô đất (cũng chọn theo lộ trình) và dựng nhà phụ (6 gỗ, 4 lau, 40 xu). Nhà phụ cho thêm 12 sức chứa, là chỗ cất đồ và nghỉ gần nơi làm việc (bếp đá và vườn chỉ có ở nhà chính). **Khi nhà chính đã cấp 4, nhà phụ nâng được lên cấp 2** (8 gỗ, 4 lau, 3 than, 30 xu, +8 sức chứa) **và cấp 3** (10 gỗ, 4 than, 3 thảo dược, 1 cổ vật, 50 xu, +8 sức chứa).
+  - **Chuyển sinh**: xây xong tất cả (nhà chính cấp 4, nhà phụ cấp 3, bếp đá, vườn) thì việc *Xây* thành *Chuyển sinh*: nhân vật bỏ lại nhà, đất, đồ và xu, bắt đầu lại với 10 xu như người mới vào làng, **vẫn giữ trí nhớ RL và nghề**, được +40 điểm. Mỗi lần chuyển sinh tăng **chuỗi chuyển sinh** (🔁, hiện khi trỏ chuột, ở HUD và tab Chế tạo); chết thì chuỗi chạy lại từ 0, ván mới do admin bấm cũng về 0 (tự sang ván thì ai còn sống giữ chuỗi). **Kỷ lục chuỗi dài nhất 🏅 luôn được giữ** (qua chết, sống lại, ván mới). Bảng 🏆 Xếp hạng có thêm mục **🔁 Chuỗi chuyển sinh**: mọi nhân vật, xếp theo chuỗi hiện tại rồi kỷ lục; bảng tài sản cũng hiện 🔁 cạnh ai từng chuyển sinh. Sau này chuỗi sẽ dùng cho phúc lợi hoặc mở khóa skin.
+  - **Thuế nhà**: mỗi sáng nộp 1 xu cho mỗi cấp nhà, nhà phụ tính theo cấp của nó. Tiền thuế vào kho chung; không đủ xu thì bị trừ điểm. **Ai còn dưới 5 xu thì được miễn thuế hôm đó** (không bị trừ điểm), để người nghèo còn đường gom xu.
 
   - **Sức chứa kho** = 12 + 8 × cấp nhà (không nhà: 12, nhà cấp 4: 44). Đồ vượt sức chứa bị bỏ.
   - **Lửa nhà giữ ấm như lửa trung tâm**: ngồi nghỉ trong nhà đốt gỗ/than của chính mình; bếp đá làm lửa nhà ấm hơn 40% và đốt ít hơn 25%. Tường nhà chắn lạnh (mỗi cấp bớt 20% độ lạnh).
@@ -46,7 +47,7 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 9 dân 
   - Tự thích nghi trước 4 loại biến cố **xảy ra ngẫu nhiên** (không lặp lại liên tiếp, ~mỗi 0,35 ngày, luôn có dấu hiệu báo trước): **Đêm Bão Lớn**, **Sương Mù Dày** (sói cũng ra săn), **Hạn Hán**, **Đá Lở** (chặn một trong 8 con đường).
   - Người chơi huấn luyện qua bảng **RL & Cài đặt**: **chọn một việc bất kỳ** trong 10 việc rồi khen 👍 hoặc nhắc ⚠️ việc đó trong tình huống hiện tại của nhân vật (±15 × trọng số 0,35 = ±5,3 vào Q, chờ 15 giây giữa hai lần). Quản trị viên còn chỉnh ưu tiên tài nguyên, kích hoạt biến cố, cắm biển cảnh báo, tua tốc độ `1× / 4× / 10× / 20×`.
 - **Việc đáng tiền thì lâu hơn**: mỗi lần khai thác mất 3 giây × √(giá gốc ÷ 3): nước 3 giây, thức ăn / gỗ 3,9, lau 4,2, than / thảo dược 4,9, cổ vật 7,7 giây (dụng cụ vẫn làm nhanh hơn); bù lại được thưởng nhiều hơn (xem bảng điểm).
-- **Giữ đồ vừa phải** (`SPOIL_REWARD`): mỗi sáng tính giá trị đồ *dự kiến* hỏng (số đang có × tỉ lệ hỏng × giá gốc) so với mức cho phép **8 + 2 × cấp nhà** xu. Dưới mức được cộng 0,5 điểm mỗi xu chênh (tối đa +4), trên mức bị trừ 0,5 điểm mỗi xu (tối đa −10). Kho đang thiếu đồ cơ bản (dưới 3 nước, 3 thức ăn hoặc 3 củi) thì không được cộng, để agent không học cách để kho trống.
+- **Giữ đồ vừa phải** (`SPOIL_REWARD`): mỗi sáng tính giá trị đồ *dự kiến* hỏng (số đang có × tỉ lệ hỏng × giá gốc) so với mức cho phép **10 + 2 × cấp nhà** xu. Dưới mức được cộng 0,5 điểm mỗi xu chênh (tối đa +4), trên mức bị trừ 0,5 điểm mỗi xu (tối đa −10). Kho đang thiếu đồ cơ bản (dưới 3 nước, 3 thức ăn hoặc 3 củi) thì không được cộng, để agent không học cách để kho trống.
 - **Mỗi nhân vật có kho riêng**: nước, thức ăn, gỗ, than, lau sậy, thảo dược, cổ vật, nhà, vườn và bếp đá đều của riêng từng nhân vật. Nhân vật chỉ ăn uống, sưởi lửa (cần củi/than của mình) và xây bằng đồ trong kho của mình. HUD hiện kho, cấp nhà và sức chứa của nhân vật đang xem. Một loại đồ đầy sức chứa thì nhân vật thôi đi lấy loại đó.
 - **Tiêu hao & nhiệt độ** (chỉnh trong `ECONOMY` ở `shared/sim.mjs`):
   - Mỗi ngày một nhân vật đói ~130 và khát ~170; mỗi bữa ăn +32, mỗi lần uống +36, nên một ngày cần khoảng 4 phần thức ăn và 5 phần nước.
@@ -58,9 +59,9 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 9 dân 
   - Chưa có nhà và trung tâm hết ghế: nhóm **lửa nhỏ ở rìa trại** (ấm 60% so với lửa trung tâm, tốn củi hơn 30%). Đống lửa nhỏ (vòng đá + ngọn lửa) hiện cạnh nhân vật khi nó đang đốt củi/than **của chính nó**; hết củi thì không có lửa.
   - **Đói / khát tới 0**: mất sức dần (0,06/giây) và nghỉ chỉ hồi **nửa** sức, nên không thể nhịn đói mãi.
   - **Đồ trong kho hỏng dần**: mỗi sáng mất nước 10%, thức ăn 15%, gỗ 5%, lau 10%, thảo dược 10% số đang có (than không hỏng; cổ vật mòn riêng). Phần lẻ tính theo xác suất, nên trung bình mất đúng tỉ lệ đó. Tab **🛠 Chế tạo** hiện dòng "Hỏng sau 1 ngày" với tỉ lệ và số món dự kiến mất sáng mai (đỏ khi mất ít nhất 1 món); di chuột lên dòng kho ở HUD cũng thấy tỉ lệ.
-  - Mỗi sáng: vườn cần 1 nước mới cho thu hoạch; cứ 2 ngày một cổ vật (dụng cụ) bị mòn; lửa đêm đốt 1 gỗ (bão 2, trừ khi có bếp đá hoặc nhà cấp 2) hoặc 1 than nếu có bếp đá. Nhà không còn bị xuống cấp.
+  - Mỗi sáng: vườn cần 1 nước mới cho thu hoạch, và **chỉ thu tới mức nhân vật giữ cho mình (nửa sức chứa)**, đã đủ thì không tưới cũng không hái (trước đây vườn đổ đầy kho thức ăn, làm ai cũng bị phạt giữ quá nhiều đồ); cứ 2 ngày một cổ vật (dụng cụ) bị mòn; lửa đêm đốt 1 gỗ (bão 2, trừ khi có bếp đá hoặc nhà cấp 2) hoặc 1 than nếu có bếp đá. Nhà không còn bị xuống cấp.
   - Thảo dược: hồi sức khi mệt, pha trà +25 độ ấm khi bị lạnh.
-- **Xu & chợ trung tâm** (`MARKET` ở `shared/sim.mjs`): nhân vật mang đồ thừa ra **Chợ trung tâm** đổi lấy xu (nước, thức ăn, gỗ: phần quá nửa sức chứa; than, lau, thảo dược, cổ vật: phần ngoài số cần cho cấp nhà kế tiếp và vài món dự phòng, dư 1 món là đem bán); đồ bán vào thành **kho chung**. Có xu thì mua lại đồ trong kho chung khi thiếu nước / thức ăn / củi, hoặc khi chỉ còn thiếu vài món để nâng nhà, nhưng **giá mua luôn đắt hơn giá bán**.
+- **Xu & chợ trung tâm** (`MARKET` ở `shared/sim.mjs`): nhân vật mang đồ thừa ra **Chợ trung tâm** đổi lấy xu (nước, thức ăn: phần quá nửa sức chứa nhưng không giữ quá 10; gỗ: tương tự, cộng thêm số cần cho lần xây kế tiếp; than, lau, thảo dược, cổ vật: phần ngoài số cần cho cấp nhà kế tiếp và vài món dự phòng, dư 1 món là đem bán); đồ bán vào thành **kho chung**. Có xu thì mua lại đồ trong kho chung khi thiếu nước / thức ăn / củi, hoặc khi chỉ còn thiếu vài món để nâng nhà, nhưng **giá mua luôn đắt hơn giá bán**.
   - Chợ nhớ món nào trong kho chung do ai bán vào (món cũ nhất được mua / hỏng trước). **Ai chết thì phần đồ họ đã bán mà chưa ai mua bị bỏ khỏi kho chung**, để kho không đầy đồ của người đã mất; nhật ký ghi rõ bỏ bao nhiêu. Đồ có sẵn từ đầu ván không thuộc về ai.
   - Giá trị gốc (xu/món) theo độ khó kiếm: nước 3, thức ăn 5, gỗ 5, lau 6, than 8, thảo dược 8, cổ vật 20.
   - **Giữ xu lẻ**: bán ra được số lẻ (vd. 2,5 xu) thì phần lẻ được giữ lại và cộng dồn, đủ 1 xu thì vào túi; HUD hiện cả phần lẻ (🪙10,5). Xu dùng để mua / trả vẫn là xu chẵn.
@@ -87,7 +88,7 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 9 dân 
 - **Vùng nguy hiểm hiện trên bản đồ**: vòng màu + nhãn ⚠ tại bụi gai, vùng đá lở, bãi bùn, hành lang sương. Vùng **lan rộng** khi có biến cố phù hợp (tới ×2,4) và ban đêm (×1,3). Khi đá lở, vòng đỏ ⛔ và nhãn tên con đường đánh dấu chỗ chặn. Bấm vào nhãn biến cố (hoặc dòng ⚠ dấu hiệu đá lở) ở góc trên để bay camera tới đó.
 - **Bản đồ nhỏ & chế tạo** (bảng góc dưới bên trái):
   - Tab **🗺 Bản đồ**: bản đồ nhìn từ trên xuống với vùng địa hình, hồ (tô đục khi ô nhiễm), ô đất (của bạn màu xanh), tài nguyên (rỗng khi hái hết), lửa trạm, chợ, vùng nguy hiểm, đá lở / sắp lở, sói đang đi săn, các nhân vật (bạn: xanh lá, người chơi khác: xanh dương, dân làng: vàng) và hướng camera. Bấm vào để mở **bản đồ lớn**; bấm một chỗ trên bản đồ lớn để đưa camera tới đó.
-  - Tab **🛠 Chế tạo**: mọi thứ làm được (ô đất, nhà cấp 1–4, nhà phụ, bếp đá, vườn rau, đuốc, trà thảo dược, thần dược), mỗi món ghi cần gì, nhân vật đang có bao nhiêu (xanh: đủ, đỏ: thiếu), đã có / còn khóa vì sao, và tác dụng.
+  - Tab **🛠 Chế tạo**: mọi thứ làm được (ô đất, nhà cấp 1–4, nhà phụ cấp 1–3, bếp đá, vườn rau, chuyển sinh, đuốc, trà thảo dược, thần dược), mỗi món ghi cần gì, nhân vật đang có bao nhiêu (xanh: đủ, đỏ: thiếu), đã có / còn khóa vì sao, và tác dụng.
 - **Thông báo**: dòng ⚠ dấu hiệu biến cố và 🐺 sói đang đi săn trên HUD; thông báo ngắn khi có dấu hiệu, biến cố bắt đầu, hồ bị ô nhiễm, sói ra săn, hoặc nhân vật của bạn bị sói cắn.
 
 ### Điểm thưởng / phạt
@@ -110,7 +111,8 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 9 dân 
 | Nghỉ khi đang khỏe (ban ngày, kho còn thiếu) | −4 |
 | Đi ăn uống / sưởi nhưng kho riêng không còn đồ ăn hoặc củi | −5 |
 | Cất đồ khi kho đã đầy / đã trên 70% sức chứa | −6 / −2 |
-| Mua ô đất / dựng nhà phụ | +6 / +14 |
+| Mua ô đất / dựng nhà phụ / nâng nhà phụ cấp 2, 3 | +6 / +14 / +14, +18 |
+| Chuyển sinh (xây xong tất cả) | +40 |
 | Nâng nhà lên cấp 1 / 2 / 3 / 4 | +16 / +18 / +20 / +26 |
 | Mua thần dược (hồi 1 mạng) | +10 |
 | Mua đồ hiếm khi nguồn ở quá xa | +3 mỗi món |
@@ -127,8 +129,8 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 9 dân 
 | Bị lạnh (độ ấm < 22): bão / đêm / ngày | −1,2 / −0,7 / −0,4 mỗi giây |
 | Ở ngoài trời khi bão (không trong nhà / ghế trung tâm) | −0,8 mỗi giây |
 | Cứu đồng đội | +18 (+4 nếu nhận được xu) |
-| Giữ đồ vừa phải mỗi sáng (đồ dự kiến hỏng so với 8 + 2 × cấp nhà xu) | +0,5 / −0,5 mỗi xu chênh (tối đa +4 / −10) |
-| Thu được tài nguyên | +0,6 × giá gốc (nước +1,8, thức ăn / gỗ +3, lau +3,6, than / thảo dược +4,8, cổ vật +12), thêm +6 nếu kho đang có dưới 6 món loại đó |
+| Giữ đồ vừa phải mỗi sáng (đồ dự kiến hỏng so với 10 + 2 × cấp nhà xu) | +0,5 / −0,5 mỗi xu chênh (tối đa +4 / −10) |
+| Thu được tài nguyên | +0,6 × giá gốc (nước +1,8, thức ăn / gỗ +3, lau +3,6, than / thảo dược +4,8, cổ vật +12), chỉ khi kho còn dưới mức nhân vật giữ cho mình (đồ dư thì kiếm điểm ở chợ), thêm +6 nếu kho đang có dưới 6 món loại đó |
 | Khỏe mạnh khi trời sáng | +8 |
 | Vượt qua biến cố (còn sức / yếu) | +12 / +2 |
 - **Chuyển động & Điều hướng tự nhiên**:
