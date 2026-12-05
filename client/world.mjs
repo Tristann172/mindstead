@@ -176,8 +176,8 @@ export async function createWorld(canvas, options = {}) {
       enabled: true,
     });
   }
-  addLocalLight('camp_fire', 'Bếp lửa', -1, 1.05, 2.85, 0xff8d32, 26, 12);
-  addLocalLight('camp_lantern', 'Trại vải, giường và đèn', 0.02, 2.18, -0.99, 0xffbd62, 7, 7);
+  addLocalLight('camp_fire', 'Bếp lửa', -1, 1.05, 2.0, 0xff8d32, 26, 12);
+  addLocalLight('camp_lantern', 'Trại vải, giường và đèn', -3.9, 2.18, 1.5, 0xffbd62, 7, 7);
   addLocalLight('forest_fire', 'Rừng sâu phía Bắc', 0, 1.2, -58, 0xff993d, 20, 14);
   addLocalLight('gorge_brazier', 'Bãi đá và khe gió phía Tây', -58, 1.3, 0, 0xffa347, 22, 15);
   addLocalLight('marsh_lantern', 'Đầm lầy lau sậy phía Nam', -2.38, 1.95, 56, 0xffbc58, 18, 14);
