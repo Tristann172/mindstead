@@ -3,7 +3,7 @@ import {
   gameClock, describeState, rollingAverageReward, hazardRadius, currentQRow, currentStateKey,
   ambientTemp, houseLevel, capacityOf, HOUSE_LEVELS, N_FEATURES, isPolluted, NODES,
   leaderboard, sellPrice, buyPrice, STOCK_KEYS, STOCK_NAMES, MARKET_CAP, CENTER_SEATS,
-  POTION, SEAT_RENT, HOUSE_TAX, SECOND_HOUSE, centerOpen, seatRent,
+  POTION, SEAT_RENT, HOUSE_TAX, SECOND_HOUSE, centerOpen, seatRent, NOTICE_BOARD,
   rockslideSite, forecastText, forecastIn, wolvesOut, CRAFT_COSTS, cheapestFreePlot, TORCH, DAY_SECONDS,
   SKILL_INFO, isNewcomer, SPOIL_RATES, ECONOMY, skillsOn, formatCoins, coinsOf,
 } from '../shared/sim.mjs';
@@ -119,6 +119,11 @@ const camPillEl = $('#cam-pill');
 const viewLabelEl = $('#view-label');
 const unlockCamBtn = $('#unlock-cam');
 const drawerToggleEl = $('#drawer-toggle');
+const boardToggleEl = $('#board-toggle');
+const boardPanelEl = $('#board-panel');
+const boardCountEl = $('#board-count');
+const boardOrdersEl = $('#board-orders');
+const boardHistoryEl = $('#board-history');
 const rankToggleEl = $('#rank-toggle');
 const rankPanelEl = $('#rank-panel');
 const rankListEl = $('#rank-list');
@@ -301,11 +306,63 @@ function setRankOpen(open) {
   rankPanelEl.hidden = !open;
   rankToggleEl.setAttribute('aria-expanded', String(open));
   rankToggleEl.setAttribute('aria-pressed', String(open));
-  if (open) { if (!drawerEl.hidden) setDrawerOpen(false); renderRanking(); }
+  if (open) {
+    if (!drawerEl.hidden) setDrawerOpen(false);
+    if (!boardPanelEl.hidden) setBoardOpen(false);
+    renderRanking();
+  }
+}
+
+function setBoardOpen(open) {
+  boardPanelEl.hidden = !open;
+  boardToggleEl.setAttribute('aria-expanded', String(open));
+  boardToggleEl.setAttribute('aria-pressed', String(open));
+  if (open) {
+    if (!drawerEl.hidden) setDrawerOpen(false);
+    if (!rankPanelEl.hidden) setRankOpen(false);
+    renderNoticeBoard();
+  }
 }
 
 const escapeHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-let rankHtml = '', marketHtml = '';
+let rankHtml = '', marketHtml = '', boardHtml = '', boardHistHtml = '';
+function formatItemsHtml(map) {
+  return Object.entries(map || {}).map(([k, q]) => `${ICONS[k] || ''}${q} ${STOCK_NAMES[k] || k}`).join(', ');
+}
+function renderNoticeBoard() {
+  const nb = state.noticeBoard || { orders: [], history: [] };
+  const orders = nb.orders || [];
+  setTextIfChanged(boardToggleEl, 'boardBtn', orders.length ? `📋 Ủy thác (${orders.length})` : '📋 Ủy thác');
+  if (boardPanelEl.hidden) return;
+  setTextIfChanged(boardCountEl, 'boardCount', String(orders.length));
+  const nowClock = state.day * DAY_SECONDS + state.time;
+  const oHtml = orders.length
+    ? orders.map(o => {
+      const rewardStr = o.offerCoins > 0 ? `🪙 ${o.offerCoins} xu` : formatItemsHtml(o.offerItems);
+      const wantStr = formatItemsHtml(o.want);
+      const hours = Math.max(1, Math.ceil((o.expiresAt - nowClock) / (DAY_SECONDS / 24)));
+      const badge = o.kind === 'barter'
+        ? '<span class="order-badge barter">🔄 Đổi hàng</span>'
+        : '<span class="order-badge">🪙 Trả xu</span>';
+      const urg = o.urgent ? ' <span class="order-badge urgent">⚡ Gấp</span>' : '';
+      const status = o.claimedName ? `Nhận: <strong>${escapeHtml(o.claimedName)}</strong>` : 'Chờ nhận';
+      return `<div class="order-card${o.claimedBy != null ? ' claimed' : ''}">`
+        + `<div class="order-head"><strong>#${o.id} · ${escapeHtml(o.posterName)}</strong><span>${badge}${urg}</span></div>`
+        + `<div class="order-trade">Cần ${wantStr} ↔ Trả ${rewardStr}</div>`
+        + `<div class="order-meta"><span>${status}</span><span>⏳ ~${hours} giờ</span></div>`
+        + `</div>`;
+    }).join('')
+    : '<p class="rank-rules" style="padding-left:0;margin:2px 0 6px">Chưa có đơn ủy thác nào trên bảng.</p>';
+  if (oHtml !== boardHtml) { boardOrdersEl.innerHTML = oHtml; boardHtml = oHtml; }
+  const hist = nb.history || [];
+  const hHtml = hist.length
+    ? hist.map(h => {
+      const rewardStr = h.offerCoins > 0 ? `${h.offerCoins} xu` : formatItemsHtml(h.offerItems);
+      return `<li>Ngày ${h.day} (${h.time}): <strong>${escapeHtml(h.workerName)}</strong> giao ${formatItemsHtml(h.want)} cho <strong>${escapeHtml(h.posterName)}</strong> → ${rewardStr}</li>`;
+    }).join('')
+    : '<li>Chưa có giao dịch P2P hoàn thành.</li>';
+  if (hHtml !== boardHistHtml) { boardHistoryEl.innerHTML = hHtml; boardHistHtml = hHtml; }
+}
 /** The coin ranking (top half green, bottom half red) and the centre market's stock and prices. */
 function renderRanking() {
   if (rankPanelEl.hidden) return;
@@ -330,6 +387,7 @@ function renderRanking() {
 
 function setDrawerOpen(open) {
   if (open && !rankPanelEl.hidden) setRankOpen(false);
+  if (open && !boardPanelEl.hidden) setBoardOpen(false);
   drawerEl.hidden = !open;
   drawerToggleEl.setAttribute('aria-expanded', String(open));
   drawerToggleEl.setAttribute('aria-pressed', String(open));
@@ -684,6 +742,7 @@ function renderUi() {
   setTextIfChanged(stockOwnerEl, 'stockOwner', `Kho ${hudNpc.id === session.myAgentId ? 'của bạn' : hudNpc.name}:`);
   setTextIfChanged(stockEl, 'stock', `🪙${formatCoins(Math.floor(coinsOf(hudNpc) * 10) / 10)} · 💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}`);
   renderRanking();
+  renderNoticeBoard();
   const level = houseLevel(hudNpc), next = HOUSE_LEVELS[level];
   const cost = next ? [...Object.entries(next.cost).map(([k, v]) => `${v} ${{ wood: 'gỗ', reeds: 'lau', coal: 'than', herbs: 'thảo dược', relics: 'cổ vật' }[k] || k}`), `${next.coins} xu`].join(', ') : '';
   setTextIfChanged(shelterEl, 'shelter', `${hudNpc.plotId == null ? 'chưa có đất' : `cấp ${level}/4`}${hudNpc.plot2Id != null ? ' + nhà phụ' : ''} · chứa ${capacityOf(hudNpc)}`);
@@ -847,6 +906,7 @@ addEventListener('keydown', event => {
     else if (lockedNpcId !== null) unlockCamera();
     else if (!drawerEl.hidden) setDrawerOpen(false);
     else if (!rankPanelEl.hidden) setRankOpen(false);
+    else if (!boardPanelEl.hidden) setBoardOpen(false);
   }
   keys.add(event.code);
 });
@@ -899,6 +959,14 @@ forecastPillEl.addEventListener('click', () => {
 });
 if (matchMedia('(max-width: 860px)').matches) setMapPanelMin(true);
 drawerToggleEl.addEventListener('click', () => setDrawerOpen(drawerEl.hidden));
+boardToggleEl.addEventListener('click', () => setBoardOpen(boardPanelEl.hidden));
+$('#board-focus').addEventListener('click', () => {
+  lockedNpcId = null;
+  clearBiomePressed();
+  world.setCameraTarget({ mode: 'point', x: NOTICE_BOARD.x, z: NOTICE_BOARD.z });
+  updateCamHeader('Camera tự do · Bảng ủy thác');
+  renderUi();
+});
 rankToggleEl.addEventListener('click', () => setRankOpen(rankPanelEl.hidden));
 $('#drawer-close').addEventListener('click', () => setDrawerOpen(false));
 $('#map-in').addEventListener('click', () => world.changeZoom(0.8));

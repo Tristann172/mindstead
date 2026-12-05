@@ -1,7 +1,7 @@
 // Top-down map of the world drawn on a 2D canvas: a small corner map and a large map view.
 // The ground (biomes, lakes, trees and rocks) is drawn once; everything that moves is drawn each update.
 import {
-  BIOMES, WORLD_RADIUS, NODES, HOUSE_PLOTS, PLOT_SIZE, HAZARDS, OUTPOST_FIRES, MARKET, WOLF_DENS,
+  BIOMES, WORLD_RADIUS, NODES, HOUSE_PLOTS, PLOT_SIZE, HAZARDS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, WOLF_DENS,
   canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel,
 } from '../shared/sim.mjs';
 
@@ -112,9 +112,11 @@ export function drawMap(canvas, state, opts = {}) {
     g.beginPath(); g.arc(px(node.x), px(node.z), r, 0, Math.PI * 2);
     if (empty) { g.lineWidth = Math.max(1, size / 300); g.stroke(); } else g.fill();
   }
-  // Centre market.
+  // Centre market & notice board.
   g.fillStyle = '#ffd36b';
   g.fillRect(px(MARKET.x) - unit, px(MARKET.z) - unit, unit * 2, unit * 2);
+  g.fillStyle = '#7be3d4';
+  g.fillRect(px(NOTICE_BOARD.x) - unit * 0.9, px(NOTICE_BOARD.z) - unit * 0.9, unit * 1.8, unit * 1.8);
 
   // Rockslide: blocked road (red) or the warning before it (dashed orange).
   const rs = rockslideSite(state);
@@ -199,7 +201,7 @@ export function mapToWorld(canvas, clientX, clientY) {
 
 export const MAP_LEGEND = [
   ['#8ff09c', 'Nhân vật của bạn'], ['#7fb6ff', 'Người chơi khác'], ['#ffe27a', 'Dân làng'], ['#d9534a', 'Sói hoang'],
-  ['#ffb347', 'Lửa trạm'], ['#ffd36b', 'Chợ trung tâm'], ['rgba(214,92,52,0.8)', 'Vùng nguy hiểm'], ['#ff4a35', 'Đá lở (cam: sắp lở)'],
+  ['#ffb347', 'Lửa trạm'], ['#ffd36b', 'Chợ trung tâm'], ['#7be3d4', 'Bảng ủy thác'], ['rgba(214,92,52,0.8)', 'Vùng nguy hiểm'], ['#ff4a35', 'Đá lở (cam: sắp lở)'],
   ['rgba(130,220,140,0.85)', 'Đất của bạn'], ['rgba(232,168,90,0.85)', 'Nhà người khác'],
   ['#8fe0ef', 'Nước'], ['#f0a166', 'Thức ăn'], ['#e8c77e', 'Gỗ'], ['#aab4c2', 'Than'], ['#a6e0a0', 'Lau'], ['#ee8f76', 'Thảo dược'], ['#f7d76e', 'Cổ vật'],
 ];

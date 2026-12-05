@@ -80,6 +80,20 @@
   .market-table th,.market-table td{padding:2px 4px;text-align:right}
   .market-table th:first-child,.market-table td:first-child{text-align:left}
   .market-table th{color:#9fb8a3;font-weight:600}
+  .board-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+  .board-head h3{margin:0}
+  .board-head button{min-height:26px;padding:2px 8px;font-size:11.5px}
+  .order-list{display:flex;flex-direction:column;gap:5px}
+  .order-card{background:rgba(28,44,36,0.82);border:1px solid rgba(112,140,118,0.45);border-radius:7px;padding:6px 8px;font-size:12px}
+  .order-card.claimed{border-color:#e5bf7d}
+  .order-head{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:3px}
+  .order-badge{font-size:10.5px;padding:1px 6px;border-radius:999px;background:rgba(66,118,74,0.42);color:#ccefd2;white-space:nowrap}
+  .order-badge.barter{background:rgba(50,108,118,0.48);color:#bfeff0}
+  .order-badge.urgent{background:rgba(156,74,44,0.68);color:#ffe2cc}
+  .order-trade{color:#fff0d1;font-weight:600;margin-bottom:2px}
+  .order-meta{display:flex;justify-content:space-between;gap:6px;font-size:11px;color:#b2c6b6}
+  .order-hist{margin:4px 0 0;padding-left:16px;font-size:11.5px;color:#cfe0d1;line-height:1.45}
+  .order-hist li{margin:2px 0}
   .drawer{position:absolute;top:56px;right:12px;width:min(410px,calc(100vw - 24px));max-height:calc(100dvh - 156px);overflow-y:auto;padding:12px;z-index:25}
   .drawer[hidden]{display:none}
   .drawer-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
@@ -267,6 +281,7 @@
       <button id="unlock-cam" class="cam-unlock" type="button" title="Mở khóa camera (WASD / Esc)" hidden>×</button>
     </div>
     <button id="speed" aria-pressed="false">1×</button>
+    <button id="board-toggle" type="button" aria-expanded="false">📋 Ủy thác</button>
     <button id="rank-toggle" type="button" aria-expanded="false">🏆 Xếp hạng</button>
     <button id="drawer-toggle" type="button" aria-expanded="false">RL &amp; Cài đặt</button>
     <button id="logout" type="button" hidden>Đăng xuất</button>
@@ -325,6 +340,18 @@
       <div class="legend" id="map-legend"></div>
     </div>
   </div>
+
+  <aside class="rank-panel glass" id="board-panel" aria-label="Bảng ủy thác và trao đổi P2P" hidden>
+    <div class="board-head">
+      <h3>📋 Bảng Ủy Thác · P2P</h3>
+      <button id="board-focus" type="button" title="Đưa camera tới bảng thông báo">📍 Tới bảng</button>
+    </div>
+    <p class="rank-rules" style="margin:0 0 6px;padding-left:0">NPC tự đi tới bảng để dán đơn (ký quỹ ngay), đọc đơn mới, nhận và trả hàng — hoạt động cả khi Chợ đóng cửa (ngày 3, 6, 9…).</p>
+    <h4>Đơn đang treo (<span id="board-count">0</span>)</h4>
+    <div id="board-orders" class="order-list"></div>
+    <h4>Giao dịch P2P gần nhất</h4>
+    <ul id="board-history" class="order-hist"></ul>
+  </aside>
 
   <aside class="rank-panel glass" id="rank-panel" aria-label="Bảng xếp hạng xu và chợ trung tâm" hidden>
     <h3>🏆 Bảng xếp hạng tài sản (xu + nhà)</h3>

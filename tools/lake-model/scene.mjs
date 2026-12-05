@@ -139,8 +139,8 @@ mesh(yard,meadow);
 const path=groundRibbon([[-13,-9],[-6,-12],[2,-13],[9,-9],[10,-3],[8,3],[9,10],[4,12],[-3,10],[-11,8],[-15,4],[-13,0],[-16,-4]],.92);
 const branches=[[[8,3],[4,4],[-1,3],[-5,1]], [[-11,8],[-9,5],[-4,4],[0,4]], [[-15,4],[-18,7],[-18,12],[-13,13],[-11,8]], [[-3,10],[-6,13],[-5,18],[3,19],[9,16],[9,10]], [[-16,-4],[-19,-6],[-18,-10],[-13,-9]]].map(p=>groundRibbon(p,.66,false));
 const patch=new T.CircleGeometry(1,60);patch.rotateX(-Math.PI/2);
-for(let i=0;i<patch.attributes.uv.count;i++)patch.attributes.uv.setXY(i,patch.attributes.uv.getX(i)*1.6,patch.attributes.uv.getY(i)*1.3);
-mesh(patch,earth,-2,.046,-.4,6.8,1,5.15);
+for(let i=0;i<patch.attributes.uv.count;i++)patch.attributes.uv.setXY(i,patch.attributes.uv.getX(i)*1.9,patch.attributes.uv.getY(i)*1.6);
+mesh(patch,earth,-.8,.046,.8,8.4,1,7.2);
 const roads=[path,...branches].flatMap(c=>c.getPoints(120));
 function onPath(x,z,r=1){return roads.some(p=>(p.x-x)**2+(p.z-z)**2<r*r)}
 section('Hồ, đá bờ và thác');
@@ -179,7 +179,7 @@ barrel(8,-13,.61,.85,true);beam([7.1,0,-13],[7.1,1.65,-13],.12,wood);beam([6.9,1
 section('Trại vải, giường và đèn');
 const cloth=[0xd6b388,0xe1c39a,0xe9cda6,0xd8ba93,0xf1d9b1];
 const roofCloth=colored.clone();roofCloth.name='Vải bạt';
-const tx=-4.4,tz=-1.4;
+const tx=-7.6,tz=-.8;
 for(const s of [-1,1]){
  const v=[],idx=[],colors=[];
  for(let iz=0;iz<=10;iz++)for(let ix=0;ix<=8;ix++){
@@ -204,30 +204,31 @@ function lantern(x,y,z){
  for(const a of [-.18,.18])for(const b of [-.18,.18])box(x+a,y,z+b,.035,.57,.035,bark);
  mesh(point,bark,x,y+.44,z,.35,.21,.35);beam([x,y+.51,z],[x,y+.78,z],.022,rope)
 }
-beam([-1.4,0,.95],[-1.4,3.05,.95],.11,wood);beam([-1.65,2.96,.95],[-.64,2.96,.95],.085,wood);lantern(-.73,2.18,.95);
 function crate(x,z,s=1){
  box(x,.5*s,z,s*.96,s*.96,s*.94,0x6b472a);
  for(let i=0;i<5;i++){const p=(i-2)*s*.19;box(x+p,.51*s,z+s*.49,.18*s,.96*s,.055*s,wood);box(x+p,1.01*s,z,.178*s,.06*s,s,cut)}
  for(const y of [.14,.86])for(const dz of [-.5,.5])box(x,y*s,z+dz*s,1.07*s,.13*s,.074*s,cut);
  for(const dx of [-.51,.51])for(const dz of [-.51,.51])box(x+dx*s,.52*s,z+dz*s,.11*s,s,.11*s,cut)
 }
-crate(-6.5,2.22,1.08);crate(-5.36,2.56,.73);crate(3.72,-.1,.87);barrel(.45,-1.8,.39,1.0);barrel(.07,-.85,.34,.83);
-section('Kho củi và giàn phơi cá');
-for(const x of [1.3,5.7])for(const z of [-4.25,-1.0])beam([x,0,z],[x,z< -2?2.95:2.63,z],.14,wood);
-for(const z of [-4.25,-1.0])beam([.94,z< -2?2.85:2.54,z],[6.03,z< -2?2.85:2.54,z],.13,bark);
-for(let j=0;j<13;j++){const o=box(1.06+j*.395,2.79+range(-.025,.025),-2.63,.378,.16,4.0+range(-.17,.17),pick([wood,0xa0774f,0x966d4e,0xab8459]));o.rotation.x=.09}
-for(const x of [1.3,5.7])beam([x,.45,-4.2],[x,2.5,-1.0],.084,bark);
-for(let row=0;row<3;row++)for(let j=0;j<6-row;j++)log(1.65+j*.68+row*.33,.35+row*.56,-2.57,range(2.25,2.65),.34);
-const fx=3.8,fz=2.9;
+crate(tx-2.1,tz+3.4,1.05);crate(tx-.95,tz+3.7,.73);crate(tx+3.0,tz-.2,.85);barrel(tx+3.3,tz-1.5,.39,1.0);barrel(tx+2.8,tz-.65,.34,.83);
+section('Kho củi');
+for(const x of [-9.6,-5.2])for(const z of [-6.82,-3.57])beam([x,0,z],[x,z< -5.2?2.95:2.63,z],.14,wood);
+for(const z of [-6.82,-3.57])beam([-9.96,z< -5.2?2.85:2.54,z],[-4.87,z< -5.2?2.85:2.54,z],.13,bark);
+for(let j=0;j<13;j++){const o=box(-9.84+j*.395,2.79+range(-.025,.025),-5.2,.378,.16,4.0+range(-.17,.17),pick([wood,0xa0774f,0x966d4e,0xab8459]));o.rotation.x=.09}
+for(const x of [-9.6,-5.2])beam([x,.45,-6.77],[x,2.5,-3.57],.084,bark);
+for(let row=0;row<3;row++)for(let j=0;j<6-row;j++)log(-9.25+j*.68+row*.33,.35+row*.56,-5.14,range(2.25,2.65),.34);
+section('Giàn phơi cá và đèn trại');
+beam([-4.57,0,1.5],[-4.57,3.05,1.5],.11,wood);beam([-4.82,2.96,1.5],[-3.81,2.96,1.5],.085,wood);lantern(-3.9,2.18,1.5);
+const fx=6.2,fz=1.6;
 for(const x of [fx-1.45,fx+1.45])for(const s of [-1,1])beam([x,0,fz+s*.55],[x+s*.09,1.96,fz-s*.08],.068,wood);
 beam([fx-1.79,1.7,fz],[fx+1.83,1.7,fz],.085,cut);
 for(let j=0;j<6;j++){const x=fx-1.11+j*.44,y=range(.91,1.1);beam([x,1.75,fz],[x,y+.24,fz],.014,rope);
  blob(x,y,fz,.115,.32,.08,pick([0x83988c,0x899d9b,0x73877b]));mesh(point,0x697d76,x,y-.34,fz,.13,.21,.06);blob(x+.058,y+.19,fz+.05,.022,.022,.022,0x222c2a)}
 section('Bếp lửa');
-for(let j=0;j<13;j++){const a=j*tau/13;blob(-1+Math.cos(a)*1.08,.18,2.85+Math.sin(a)*.91,.36,.29,.31,pick(rocks),a)}
-for(let j=0;j<4;j++)log(-1,.24+j*.07,2.85,1.48,.12,j*1.04);
-for(let j=0;j<12;j++){const a=j*2.39,r=range(.05,.51),h=range(.58,1.35);const flame=mesh(point,pick([0xffa325,0xf07826,0xffcd3a]),-1+r*Math.cos(a),h*.46+.31,2.85+r*Math.sin(a),.24,h,.2);flame.rotation.z=range(-.28,.28)}
-mesh(point,0xffe476,-1,.91,2.86,.29,1.22,.27);
+for(let j=0;j<13;j++){const a=j*tau/13;blob(-1+Math.cos(a)*1.08,.18,2.0+Math.sin(a)*.91,.36,.29,.31,pick(rocks),a)}
+for(let j=0;j<4;j++)log(-1,.24+j*.07,2.0,1.48,.12,j*1.04);
+for(let j=0;j<12;j++){const a=j*2.39,r=range(.05,.51),h=range(.58,1.35);const flame=mesh(point,pick([0xffa325,0xf07826,0xffcd3a]),-1+r*Math.cos(a),h*.46+.31,2.0+r*Math.sin(a),.24,h,.2);flame.rotation.z=range(-.28,.28)}
+mesh(point,0xffe476,-1,.91,2.01,.29,1.22,.27);
 
 
 section('Rừng thông và bãi gỗ');
@@ -293,7 +294,7 @@ for(const [xx,zz,kind] of [[-3.85,13.2,0],[.65,13.2,1],[-3.85,16.6,2],[.65,16.6,
 section('Đồng hoa, dương xỉ và đá rêu');
 for(let j=0;j<1300;j++){
  const x=range(-29,33),z=range(-24,24);
- if(inLake(x,z)||onPath(x,z,.99)||((x+2)/7)**2+((z+.4)/5.2)**2<1||
+ if(inLake(x,z)||onPath(x,z,.99)||((x+.8)/8.5)**2+((z-.8)/7.3)**2<1||
    (x>-6&&x<3&&z>11.6&&z<18.2))continue;
  const s=range(.75,1.45),a=rnd()*tau;
  mesh(tuftGeo,material(pick(greens),true),x,.02,z,s,s*range(.8,1.35),s,a);
@@ -343,7 +344,7 @@ for(const s of [-1,1]){
 for(let i=0;i<13;i++){
  const dx=(i-6)*.42,h=3.67-Math.abs(dx)*.57;box(tx+dx,h*.5,tz-2.6,.415,h,.07,pick([0xc5a67a,0xcdb188,0xd0b68e]));
 }
-for(const [x,z,r] of [[3.5,-.1,.42],[-6.8,2.8,.32]]){
+for(const [x,z,r] of [[tx+3.2,tz+1.6,.42],[tx-2.6,tz+3.8,.32]]){
  cyl(x,.35,z,r,.66,0x966a3b);for(let i=0;i<7;i++)cyl(x,.07+i*.092,z,r+.014,.034,0xc5a166);
  for(let i=0;i<13;i++){const a=i*tau/13;beam([x+r*Math.cos(a),0,z+r*Math.sin(a)],[x+r*Math.cos(a),.65,z+r*Math.sin(a)],.02,0xc9a775)}
  cyl(x,.7,z,r*.88,.035,0x765433);
@@ -353,19 +354,18 @@ function rotateZone(name,x,z,r){
  group.position.set(x*(1-Math.cos(r))-z*Math.sin(r),0,z*(1-Math.cos(r))+x*Math.sin(r));
  group.rotation.y=r;
 }
-rotateZone('Trại vải, giường và đèn',tx,tz,.48);
-rotateZone('Vách đan và đồ dùng trong trại',tx,tz,.48);
-rotateZone('Kho củi và giàn phơi cá',3,-2,-.32);
+rotateZone('Trại vải, giường và đèn',tx,tz,.25);
+rotateZone('Vách đan và đồ dùng trong trại',tx,tz,.25);
 section('Dải cỏ ven đường và hoa dại');
 for(let j=0;j<1000;j++){
  const curve=pick([path,path,path,...branches]),t=rnd(),p=curve.getPoint(t),n=curve.getTangent(t),side=rnd()<.5?-1:1;
  const off=(curve===path?.94:.67)*range(.86,1.4)*side;
  const x=p.x+n.z*off,z=p.z-n.x*off;
- if(inLake(x,z)||Math.hypot(x+2,z-.5)<6)continue;
+ if(inLake(x,z)||((x+.8)/8.5)**2+((z-.8)/7.3)**2<1)continue;
  mesh(tuftGeo,material(pick(greens),true),x,.03,z,range(.75,1.25),range(.65,1.2),range(.75,1.25),rnd()*tau)
 }
 for(let j=0;j<90;j++){const bx=range(-24,18),bz=range(-18,21);
- if(onPath(bx,bz,1.6)||inLake(bx,bz)||Math.hypot(bx+2,bz)<7||(Math.abs(bx)<7&&bz>11))continue;
+ if(onPath(bx,bz,1.6)||inLake(bx,bz)||((bx+.8)/8.5)**2+((bz-.8)/7.3)**2<1||(Math.abs(bx)<7&&bz>11))continue;
  const fGeo=pick(flowerVariants);
  for(let i=0;i<5;i++){const x=bx+range(-.65,.65),z=bz+range(-.65,.65),s=range(.8,1.35);
  mesh(fGeo,coloredFlat,x,0,z,s,s,s,rnd()*tau);
@@ -409,10 +409,6 @@ for(let i=0;i<52;i++){
 for(let i=0;i<4;i++){
  const arc=new T.TorusGeometry(.4+i*.23,.015,5,36,Math.PI*(1.1+i*.14));
  mesh(arc,pick([0xb3d5c4,0xc2e1d9,0x83c6bc]),11.9,.18+i*.005,-13.01,1,1,1).rotation.x=-Math.PI/2;
-}
-for(const [x,z,h,r] of [[-3,3.69,.43,.44],[.58,4.49,.43,.54],[.57,1.01,.34,.37]]){
- mesh(tapered,bark,x,h/2,z,r,h,r);cyl(x,h+.006,z,r*.78,.021,cut);
- for(let j=0;j<4;j++){const a=j*tau/4;beam([x+r*.9*Math.cos(a),.013,z+r*.9*Math.sin(a)],[x+r*1.44*Math.cos(a),.013,z+r*1.44*Math.sin(a)],.045,bark)}
 }
 
 // =====================================================================

@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mindstead · Xem trước mô hình 3D Nhà theo 4 cấp</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#1a2722;color:#f3ead6;font:13.5px/1.4 system-ui,sans-serif}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:grab}
+  canvas:active{cursor:grabbing}
+  .bar{position:fixed;top:12px;left:12px;right:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;pointer-events:none;z-index:10}
+  .card{pointer-events:auto;background:rgba(16,26,22,0.78);backdrop-filter:blur(8px);border:1px solid rgba(124,152,130,0.45);border-radius:10px;padding:8px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .title{font:600 15px/1.1 'Cambria','Times New Roman',serif;color:#f4ce90}
+  button{font:inherit;font-size:12.5px;color:#f3ead6;background:rgba(32,50,41,0.9);border:1px solid rgba(124,152,130,0.55);border-radius:7px;padding:5px 10px;cursor:pointer}
+  button:hover{background:rgba(52,78,64,0.95);border-color:#e5bf7d}
+  button.active{background:rgba(104,82,55,0.95);border-color:#e5bf7d;color:#fff2d6}
+  .legend{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);pointer-events:none;display:flex;gap:14px;flex-wrap:wrap;justify-content:center;background:rgba(16,26,22,0.75);border:1px solid rgba(124,152,130,0.4);border-radius:999px;padding:6px 16px;font-size:12px;color:#dbe6dc}
+  .legend span strong{color:#f4ce90}
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "ben-three": "./vendor/three/three.module.js"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="bar">
+  <div class="card">
+    <span class="title">Mindstead · Mô hình 3D Nhà 4 cấp</span>
+    <span style="color:#a9bfae;font-size:12px">Kéo chuột xoay · Cuộn để zoom</span>
+  </div>
+  <div class="card" id="views">
+    <button data-view="front" class="active">Trước 3/4</button>
+    <button data-view="back">Sau 3/4</button>
+    <button data-view="side">Mặt bên</button>
+    <button data-view="top">Trên cao</button>
+    <button data-view="l4">Cận cảnh Cấp 4</button>
+    <button id="nightBtn">🌙 Ban đêm</button>
+  </div>
+</div>
+<div class="legend">
+  <span><strong>Cấp 1</strong> · Mái che</span>
+  <span><strong>Cấp 2</strong> · Giường &amp; bếp phụ</span>
+  <span><strong>Cấp 3</strong> · Bàn chế tạo &amp; kho</span>
+  <span><strong>Cấp 4</strong> · Nhà hoàn chỉnh</span>
+</div>
+
+<script type="module">
+import * as T from 'ben-three';
+import { makeHouse } from './homesteads.mjs';
+import { HOUSE_LEVELS, PLOT_SIZE } from '../shared/sim.mjs';
+
+const canvas = document.getElementById('c');
+const renderer = new T.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = T.PCFShadowMap;
+renderer.toneMapping = T.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+
+const scene = new T.Scene();
+scene.background = new T.Color(0xc8d2cf);
+scene.fog = new T.Fog(0xc8d2cf, 40, 110);
+
+const camera = new T.PerspectiveCamera(36, 1, 0.2, 200);
+
+const sky = new T.HemisphereLight(0xfaf2e4, 0x5c6e58, 0.98);
+const sun = new T.DirectionalLight(0xffe5ba, 2.55);
+sun.position.set(16, 26, 14);
+sun.castShadow = true;
+Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 14, bottom: -14, near: 1, far: 70 });
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.normalBias = 0.03;
+sun.shadow.bias = -0.0003;
+scene.add(sky, sun);
+
+// Meadow ground
+const ground = new T.Mesh(
+  new T.PlaneGeometry(160, 160),
+  new T.MeshStandardMaterial({ color: 0x6f8c4a, roughness: 0.96 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+function makeLabel(text, color = '#f4ce90') {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 96;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(16,26,22,0.82)';
+  g.beginPath(); g.roundRect(12, 12, 488, 72, 18); g.fill();
+  g.strokeStyle = 'rgba(229,191,125,0.65)'; g.lineWidth = 3; g.stroke();
+  g.fillStyle = color; g.font = '600 30px system-ui,sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, 256, 48);
+  const tex = new T.CanvasTexture(c);
+  tex.colorSpace = T.SRGBColorSpace;
+  const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true }));
+  sp.scale.set(4.8, 0.9, 1);
+  return sp;
+}
+
+const plotGeo = new T.PlaneGeometry(PLOT_SIZE, PLOT_SIZE);
+plotGeo.rotateX(-Math.PI / 2);
+const plotMat = new T.MeshStandardMaterial({ color: 0x8f754e, roughness: 0.95 });
+
+const spacing = 6.2;
+const houses = [];
+for (let lvl = 1; lvl <= 4; lvl++) {
+  const x = (lvl - 2.5) * spacing;
+  const holder = new T.Group();
+  holder.position.set(x, 0, 0);
+
+  const pad = new T.Mesh(plotGeo, plotMat);
+  pad.position.y = 0.015;
+  pad.receiveShadow = true;
+  holder.add(pad);
+
+  const house = makeHouse();
+  house.group.scale.setScalar(0.8);
+  house.group.position.z = -0.35;
+  house.levels.forEach((g, i) => { g.visible = lvl > i; });
+  holder.add(house.group);
+
+  const meta = HOUSE_LEVELS[lvl - 1];
+  const label = makeLabel(`Cấp ${lvl} · ${meta.name}`);
+  label.position.set(0, 4.15, -0.35);
+  holder.add(label);
+
+  scene.add(holder);
+  houses.push({ lvl, house });
+}
+
+// Orbit controls (minimal)
+const target = new T.Vector3(0, 1.6, 0);
+let yaw = 0.20, pitch = 0.34, dist = 26.8;
+let dragging = false, lx = 0, ly = 0;
+
+function updateCam() {
+  camera.position.set(
+    target.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+    target.y + Math.sin(pitch) * dist,
+    target.z + Math.cos(yaw) * Math.cos(pitch) * dist
+  );
+  camera.lookAt(target);
+}
+
+canvas.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; });
+window.addEventListener('pointerup', () => { dragging = false; });
+window.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  yaw -= (e.clientX - lx) * 0.006;
+  pitch = Math.max(0.08, Math.min(1.4, pitch + (e.clientY - ly) * 0.006));
+  lx = e.clientX; ly = e.clientY;
+});
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  dist = Math.max(5, Math.min(45, dist + e.deltaY * 0.015));
+}, { passive: false });
+
+const PRESETS = {
+  front: { tx: 0, ty: 1.6, tz: 0, yaw: 0.20, pitch: 0.34, dist: 26.8 },
+  back:  { tx: 0, ty: 1.6, tz: 0, yaw: Math.PI + 0.22, pitch: 0.34, dist: 26.8 },
+  side:  { tx: 0, ty: 1.4, tz: 0, yaw: Math.PI * 0.48, pitch: 0.24, dist: 25.0 },
+  top:   { tx: 0, ty: 1.0, tz: 0, yaw: 0.05, pitch: 1.08, dist: 26.0 },
+  l4:    { tx: 1.5 * spacing, ty: 1.85, tz: -0.2, yaw: 0.55, pitch: 0.28, dist: 10.6 },
+};
+document.querySelectorAll('#views button[data-view]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#views button[data-view]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const p = PRESETS[btn.dataset.view];
+    target.set(p.tx, p.ty, p.tz); yaw = p.yaw; pitch = p.pitch; dist = p.dist;
+  });
+});
+
+let night = false;
+document.getElementById('nightBtn').addEventListener('click', e => {
+  night = !night;
+  e.currentTarget.classList.toggle('active', night);
+  if (night) {
+    scene.background.setHex(0x141d2b);
+    scene.fog.color.setHex(0x141d2b);
+    sky.intensity = 0.28; sun.intensity = 0.35; sun.color.setHex(0x88a8e0);
+  } else {
+    scene.background.setHex(0xc8d2cf);
+    scene.fog.color.setHex(0xc8d2cf);
+    sky.intensity = 0.98; sun.intensity = 2.55; sun.color.setHex(0xffe5ba);
+  }
+});
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+const t0 = performance.now();
+function loop(now) {
+  requestAnimationFrame(loop);
+  const elapsed = (now - t0) / 1000;
+  for (const { lvl, house } of houses) {
+    if (lvl >= 4) {
+      house.smoke.forEach((puff, i) => {
+        const t = (elapsed * 0.38 + i / 3) % 1;
+        puff.position.set(0.92 + Math.sin(elapsed * 1.4 + i * 2) * 0.10 * t, 4.35 + t * 1.15, -0.66 + t * 0.14);
+        puff.scale.setScalar(0.11 + t * 0.17 * (1 - t * 0.45));
+      });
+    }
+  }
+  updateCam();
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

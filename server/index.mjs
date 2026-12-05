@@ -257,10 +257,12 @@ const accounts = new Accounts(ACCOUNTS_FILE);
 await accounts.load();
 {
   const adminUser = process.env.ADMIN_USER || 'admin';
-  const adminPassword = process.env.ADMIN_PASSWORD || ADMIN_KEY;
+  const adminPassword = process.env.ADMIN_PASSWORD || process.env.ADMIN_KEY;
   try {
-    const { user, created } = await accounts.ensureAdmin(adminUser, adminPassword);
-    console.log(`[accounts] Tài khoản quản trị "${user.name}" ${created ? 'đã được tạo' : 'sẵn sàng'} (mật khẩu: ADMIN_PASSWORD, mặc định là ADMIN_KEY).`);
+    if (adminPassword || !accounts.data.users.some(user => user.isAdmin)) {
+      const { user, created } = await accounts.ensureAdmin(adminUser, adminPassword || ADMIN_KEY);
+      console.log(`[accounts] Tài khoản quản trị "${user.name}" ${created ? 'đã được tạo' : 'sẵn sàng'}.`);
+    }
   } catch (error) {
     console.warn(`[accounts] Không tạo được tài khoản quản trị: ${error.message}`);
   }
