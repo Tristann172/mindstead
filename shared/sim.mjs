@@ -379,6 +379,7 @@ export const REWARDS = {
   tradeNothing: -5, // went to the market with nothing to sell or buy
   rankTop: 6, // at dawn, in the richer half of the coin ranking
   rankBottom: -6, // at dawn, in the poorer half
+  taxUnpaid: -4, // not enough coins for the house tax
   buildNothing: -5, // tried to build without materials / nothing left to build
   restWhenHealthy: -4, // wasted time resting while fine
   restNoFood: -5, // went to eat but its own store had nothing to eat / drink
@@ -432,25 +433,50 @@ const fuelUnits = s => (s.wood || 0) + (s.coal || 0) * ECONOMY.coalWood;
 // ---------- houses ----------
 /** House levels: what the next level costs and what it gives. Level n => shelter n*25 %. */
 export const HOUSE_LEVELS = [
-  { level: 1, name: 'Mái che', cost: { wood: 6, reeds: 4 }, reward: 16, perk: 'Trú bão trong nhà không mất ấm; lửa nhà sưởi được' },
-  { level: 2, name: 'Giường & bếp phụ', cost: { wood: 8, reeds: 4, coal: 3 }, reward: 18, perk: 'Hồi sức nhanh; lửa đêm tốn ít củi hơn' },
-  { level: 3, name: 'Bàn chế tạo & kho', cost: { wood: 10, coal: 4, herbs: 3, relics: 1 }, reward: 20, perk: 'Làm việc nhanh hơn; mỗi chuyến mang thêm 1' },
-  { level: 4, name: 'Nhà hoàn chỉnh', cost: { wood: 14, reeds: 6, coal: 6, relics: 2 }, reward: 26, perk: 'Lửa nhà ấm gấp rưỡi' },
+  { level: 1, name: 'Mái che', coins: 10, cost: { wood: 6, reeds: 4 }, reward: 16, perk: 'Trú bão trong nhà không mất ấm; lửa nhà sưởi được' },
+  { level: 2, name: 'Giường & bếp phụ', coins: 25, cost: { wood: 8, reeds: 4, coal: 3 }, reward: 18, perk: 'Hồi sức nhanh; lửa đêm tốn ít củi hơn' },
+  { level: 3, name: 'Bàn chế tạo & kho', coins: 50, cost: { wood: 10, coal: 4, herbs: 3, relics: 1 }, reward: 20, perk: 'Làm việc nhanh hơn; mỗi chuyến mang thêm 1' },
+  { level: 4, name: 'Nhà hoàn chỉnh', coins: 90, cost: { wood: 14, reeds: 6, coal: 6, relics: 2 }, reward: 26, perk: 'Lửa nhà ấm gấp rưỡi' },
 ];
+/** A second, small house (level 1) on another plot, for owners of a level 3+ house: more storage, shorter trips. */
+export const SECOND_HOUSE = { minLevel: 3, coins: 40, cost: { wood: 6, reeds: 4 }, capacity: 12, reward: 14 };
 export const houseLevel = npc => Math.round((npc.shelter || 0) / 25);
-export const capacityOf = npc => ECONOMY.baseCapacity + ECONOMY.capacityPerLevel * houseLevel(npc);
+export const capacityOf = npc => ECONOMY.baseCapacity + ECONOMY.capacityPerLevel * houseLevel(npc) + (npc.plot2Id != null ? SECOND_HOUSE.capacity : 0);
 const nextHouse = npc => HOUSE_LEVELS[houseLevel(npc)] || null;
 const canAfford = (stock, cost) => Object.entries(cost).every(([k, v]) => (stock[k] || 0) >= v);
 export const plotOf = (state, npc) => (npc.plotId == null ? null : HOUSE_PLOTS[npc.plotId] || null);
 /** The house door: the side of the plot that faces the centre. */
 const housePos = plot => { const d = Math.hypot(plot.x, plot.z) || 1; return { x: plot.x - (plot.x / d) * 2.2, z: plot.z - (plot.z / d) * 2.2 }; };
-const freePlotExists = state => state.npcs.filter(n => !n.dead && n.plotId != null).length < HOUSE_PLOTS.length;
-const atHouse = (state, npc) => { const p = plotOf(state, npc); return Boolean(p) && houseLevel(npc) >= 1 && Math.hypot(npc.x - p.x, npc.z - p.z) < 3.2; };
+/** Plots owned by living characters (main houses and second houses). */
+const takenPlots = state => {
+  const t = new Set();
+  for (const n of state.npcs) if (!n.dead) { if (n.plotId != null) t.add(n.plotId); if (n.plot2Id != null) t.add(n.plot2Id); }
+  return t;
+};
+/** The character's houses: its main one (any level, even a bare plot) and its second one (level 1). */
+const ownHouses = npc => {
+  const out = [];
+  if (npc.plotId != null && HOUSE_PLOTS[npc.plotId]) out.push({ plot: HOUSE_PLOTS[npc.plotId], level: houseLevel(npc), main: true });
+  if (npc.plot2Id != null && HOUSE_PLOTS[npc.plot2Id]) out.push({ plot: HOUSE_PLOTS[npc.plot2Id], level: 1, main: false });
+  return out;
+};
+const nearestOwnHouse = (npc, builtOnly) => {
+  let best = null, bestD = Infinity;
+  for (const h of ownHouses(npc)) {
+    if (builtOnly && h.level < 1) continue;
+    const d = Math.hypot(npc.x - h.plot.x, npc.z - h.plot.z);
+    if (d < bestD) { bestD = d; best = h; }
+  }
+  return best;
+};
+/** The built house the character is standing in, if any. */
+const houseHere = npc => ownHouses(npc).find(h => h.level >= 1 && Math.hypot(npc.x - h.plot.x, npc.z - h.plot.z) < 3.2) || null;
+const atHouse = (state, npc) => Boolean(houseHere(npc));
 
-/** Claims a random free plot for this character (or keeps the one it has). */
+/** Gives a free plot (no charge) to a house from an old save that had none. */
 function claimPlot(state, npc) {
   if (npc.plotId != null) return plotOf(state, npc);
-  const taken = new Set(state.npcs.filter(n => !n.dead && n.plotId != null).map(n => n.plotId));
+  const taken = takenPlots(state);
   const free = HOUSE_PLOTS.filter(p => !taken.has(p.id));
   if (!free.length) return null;
   const plot = free[Math.floor(Math.random() * free.length)];
@@ -480,14 +506,76 @@ export function buyPrice(state, k, npc = null) {
   const mult = half === 'top' ? RANK_RULES.topDiscount : half === 'bottom' ? RANK_RULES.bottomMarkup : 1;
   return Math.ceil(COIN_VALUE[k] * 2 * f * mult);
 }
+/** Renting one of the 3 centre seats for one rest (coins, destroyed). */
+export const SEAT_RENT = { day: 1, night: 2 };
+/** A potion sold at the centre market that gives back one life. */
+export const POTION = { name: 'Thần dược', price: 80, reward: 10 };
+/** Coins due each dawn per house level (a second house counts as one level). */
+export const HOUSE_TAX = 1;
+export const START_COINS = 10;
+/** The centre (market and seats) is open two days, then closed one day. */
+export const centerOpen = state => state.day % 3 !== 0;
+export const nextOpenDay = state => (centerOpen(state) ? state.day : state.day + 1);
+/** Each dawn the centre store loses this share of its everyday goods (evaporates, rots). */
+export const MARKET_DECAY = { water: 0.1, food: 0.08, wood: 0.05 };
+
+// ---------- plots: price by how good the routes from there are ----------
+const ROUTE_KINDS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relic'];
+/** From each plot: distance to the nearest spot of every kind of resource. */
+const PLOT_ROUTES = HOUSE_PLOTS.map(p => Object.fromEntries(ROUTE_KINDS.map(k => [k,
+  Math.min(...NODES.filter(n => n.kind === k).map(n => Math.hypot(n.x - p.x, n.z - p.z)))])));
+const PLOT_TRIPS = HOUSE_PLOTS.map((p, i) => ROUTE_KINDS.reduce((a, k) => a + PLOT_ROUTES[i][k], 0) + Math.hypot(p.x - MARKET.x, p.z - MARKET.z));
+const TRIP_MIN = Math.min(...PLOT_TRIPS), TRIP_MAX = Math.max(...PLOT_TRIPS);
+/** Plot prices: 20 coins for the plot with the shortest routes to everything, 6 for the worst. */
+export const PLOT_PRICES = PLOT_TRIPS.map(t => Math.round(6 + (14 * (TRIP_MAX - t)) / (TRIP_MAX - TRIP_MIN)));
+export const plotPrice = id => PLOT_PRICES[id] ?? 10;
+/** Coins the character is saving up for: its plot, then its next house level. */
+const savingsGoal = (state, npc) => (npc.plotId == null ? cheapestFreePlot(state) : nextHouse(npc)?.coins || 0);
+const cheapestFreePlot = state => {
+  const taken = takenPlots(state);
+  let best = Infinity;
+  for (const p of HOUSE_PLOTS) if (!taken.has(p.id)) best = Math.min(best, plotPrice(p.id));
+  return best;
+};
+/**
+ * The free plot that suits this character best within its budget: short trips to what IT gathers most
+ * (its own history), to the market, and a fair price.
+ */
+function bestPlot(state, npc, budget) {
+  const taken = takenPlots(state);
+  const uses = npc.gatherCounts || {};
+  const total = ROUTE_KINDS.reduce((a, k) => a + 1 + (uses[k] || 0), 0) + 2;
+  let best = null, bestScore = Infinity;
+  for (const p of HOUSE_PLOTS) {
+    if (taken.has(p.id) || plotPrice(p.id) > budget) continue;
+    let trip = 2 * Math.hypot(p.x - MARKET.x, p.z - MARKET.z);
+    for (const k of ROUTE_KINDS) trip += PLOT_ROUTES[p.id][k] * (1 + (uses[k] || 0));
+    const score = trip / total + plotPrice(p.id) * 0.6 + Math.random() * 2;
+    if (score < bestScore) { bestScore = score; best = p; }
+  }
+  return best;
+}
+
+/** Value of a character's houses (plots paid + coins and goods put into every level) for the ranking. */
+export function houseWorth(npc) {
+  const goods = cost => Object.entries(cost).reduce((a, [k, v]) => a + v * (COIN_VALUE[k] || 0), 0);
+  let worth = npc.plotPaid || 0;
+  for (let i = 0; i < houseLevel(npc); i++) worth += HOUSE_LEVELS[i].coins + goods(HOUSE_LEVELS[i].cost);
+  if (npc.plot2Id != null) worth += (npc.plot2Paid || 0) + SECOND_HOUSE.coins + goods(SECOND_HOUSE.cost);
+  return Math.round(worth);
+}
+
 const newMarket = () => ({ stock: { water: 6, food: 6, wood: 6, coal: 2, reeds: 2, herbs: 2, relics: 0 }, paid: 0, taken: 0 });
 
-/** Living characters by coins, richest first; the first half (rounded up) is the top half. */
+/** Living characters by wealth (coins + houses), richest first; the first half (rounded up) is the top half. */
 export function leaderboard(state) {
-  const alive = state.npcs.filter(n => !n.dead);
-  const sorted = [...alive].sort((a, b) => (b.coins || 0) - (a.coins || 0) || a.id - b.id);
-  const half = Math.ceil(sorted.length / 2);
-  return sorted.map((n, i) => ({ id: n.id, name: n.name, ownerId: n.ownerId, coins: Math.floor(n.coins || 0), rank: i + 1, top: i < half }));
+  const rows = state.npcs.filter(n => !n.dead).map(n => {
+    const coins = Math.floor(n.coins || 0), house = houseWorth(n);
+    return { id: n.id, name: n.name, ownerId: n.ownerId, coins, house, worth: coins + house };
+  });
+  rows.sort((a, b) => b.worth - a.worth || a.id - b.id);
+  const half = Math.ceil(rows.length / 2);
+  return rows.map((r, i) => ({ ...r, rank: i + 1, top: i < half }));
 }
 /** Which half the character was put in at the last dawn ('top' / 'bottom' / null before the first one). */
 export function rankHalf(state, npc) {
@@ -508,21 +596,38 @@ function settleRanking(state) {
       for (const k of RANK_RULES.topRation) {
         if ((state.market.stock[k] || 0) >= 1 && n.stock[k] < capacityOf(n)) { state.market.stock[k]--; n.stock[k]++; }
       }
-      if (board.length >= 2) { n.pendingReward += REWARDS.rankTop; n.pendingReason = `Hạng ${row.rank} · nửa trên bảng xu`; }
+      if (board.length >= 2) { n.pendingReward += REWARDS.rankTop; n.pendingReason = `Hạng ${row.rank} · nửa trên bảng tài sản`; }
     } else {
       bottom.push(n.id);
       const tax = Math.ceil((n.coins || 0) * RANK_RULES.bottomTax);
       n.coins = (n.coins || 0) - tax; taxed += tax;
-      n.pendingReward += REWARDS.rankBottom; n.pendingReason = `Hạng ${row.rank} · nửa dưới bảng xu`;
+      n.pendingReward += REWARDS.rankBottom; n.pendingReason = `Hạng ${row.rank} · nửa dưới bảng tài sản`;
     }
   }
   state.ranking = { day: state.day, top, bottom };
-  if (board.length >= 2) log(state, `Xếp hạng xu: ${top.length} người nửa trên nhận khẩu phần, mua rẻ 20%; ${bottom.length} người nửa dưới nộp ${taxed} xu thuế, mua đắt 20%.`);
+  if (board.length >= 2) log(state, `Xếp hạng tài sản: ${top.length} người nửa trên nhận khẩu phần, mua rẻ 20%; ${bottom.length} người nửa dưới nộp ${taxed} xu thuế, mua đắt 20%.`);
 }
 
 const SELL_ORDER = ['relics', 'herbs', 'coal', 'reeds', 'wood', 'food', 'water'];
-/** How much of a kind a character keeps for itself (always enough for its next house level). */
-const keepAmount = (npc, k) => Math.max(k === 'wood' ? 6 : 4, Math.ceil(capacityOf(npc) * 0.5));
+/**
+ * How much of a kind a character keeps for itself before selling the rest: everyday goods up to half its store,
+ * rare goods only what it really uses (its next house level, a little fuel / medicine, a couple of tools).
+ */
+function keepAmount(npc, k) {
+  const half = Math.ceil(capacityOf(npc) * 0.5);
+  const forHouse = nextHouse(npc)?.cost?.[k] || 0;
+  switch (k) {
+    case 'water': case 'food': return Math.max(4, half);
+    case 'wood': return Math.max(6, half, forHouse + 3);
+    case 'coal': return Math.max(3, forHouse + 2);
+    case 'reeds': return Math.max(2, forHouse);
+    case 'herbs': return Math.max(3, forHouse);
+    case 'relics': return Math.max(2, forHouse);
+    default: return half;
+  }
+}
+/** Rare goods are worth a trip even for a single spare one. */
+const minSell = k => (COIN_VALUE[k] >= 6 ? 1 : 2);
 
 /** What the character would sell (surplus) and what it wants to buy (survival needs, last bits for its house). */
 function tradePlan(state, npc) {
@@ -535,20 +640,35 @@ function tradePlan(state, npc) {
     const short = Object.entries(next.cost).map(([k, v]) => [k, v - (s[k] || 0), 'house']).filter(w => w[1] > 0);
     if (short.reduce((a, w) => a + w[1], 0) <= 4) wants.push(...short);
   }
+  // Buying beats a long trip: with coins to spare, get what it is short of when the nearest source is far from home.
+  const home = homeSpot(state, npc);
+  const potionFirst = (npc.lives ?? MAX_LIVES) < MAX_LIVES && (npc.coins || 0) >= POTION.price ? POTION.price : 0;
+  const spare = (npc.coins || 0) - potionFirst - Math.max(10, savingsGoal(state, npc));
+  for (const k of ['coal', 'reeds', 'herbs', 'relics', 'wood', 'food']) {
+    if (wants.some(w => w[0] === k)) continue;
+    const short = keepAmount(npc, k) - (s[k] || 0);
+    if (short <= 0 || (state.market?.stock?.[k] || 0) < 1 || spare < buyPrice(state, k, npc)) continue;
+    const kind = k === 'relics' ? 'relic' : k;
+    const near = Math.min(...state.nodes.filter(n => n.kind === kind && n.amount >= 1).map(n => dist(home, n)));
+    if (near > 35) wants.push([k, Math.min(3, short), 'travel']);
+  }
+  // A potion that gives a life back: only with plenty of coins.
+  const potion = (npc.lives ?? MAX_LIVES) < MAX_LIVES && (npc.coins || 0) >= POTION.price;
   const wanted = new Set(wants.map(w => w[0]));
   for (const k of SELL_ORDER) {
     const extra = (s[k] || 0) - keepAmount(npc, k);
     const room = MARKET_MAX - (state.market?.stock?.[k] || 0);
-    if (extra >= 2 && room > 0 && !wanted.has(k)) sell.push([k, Math.min(extra, room)]);
+    if (extra >= minSell(k) && room > 0 && !wanted.has(k)) sell.push([k, Math.min(extra, room)]);
   }
   const canBuy = wants.some(([k]) => (state.market?.stock?.[k] || 0) >= 1 && (npc.coins || 0) >= buyPrice(state, k, npc));
-  return { sell, wants, worthIt: sell.length > 0 || canBuy };
+  return { sell, wants, potion, worthIt: centerOpen(state) && (sell.length > 0 || canBuy || potion) };
 }
 
 function performTrade(state, npc) {
   const m = state.market;
+  if (!centerOpen(state)) return { reward: REWARDS.tradeNothing, reason: `Chợ đóng cửa hôm nay (mở lại ngày ${nextOpenDay(state)})` };
   const plan = tradePlan(state, npc);
-  let earned = 0, spent = 0, needsMet = 0, houseBits = 0;
+  let earned = 0, spent = 0, needsMet = 0, houseBits = 0, saved = 0;
   const sold = [], bought = [];
   for (const [k, qty] of plan.sell) {
     for (let i = 0; i < qty; i++) { earned += sellPrice(state, k); m.stock[k] = (m.stock[k] || 0) + 1; }
@@ -557,6 +677,13 @@ function performTrade(state, npc) {
   }
   earned = Math.floor(earned);
   npc.coins = (npc.coins || 0) + earned;
+  // A life first, goods after.
+  let potionBought = false;
+  if (plan.potion && npc.coins >= POTION.price && (npc.lives ?? MAX_LIVES) < MAX_LIVES) {
+    npc.coins -= POTION.price; spent += POTION.price; npc.lives++; npc.lifeRegenDays = 0; potionBought = true;
+    bought.push(POTION.name);
+    log(state, `${npc.name} mua ${POTION.name} với giá ${POTION.price} xu, hồi lại 1 mạng (${npc.lives}/${MAX_LIVES}).`);
+  }
   for (const [k, qty, why] of plan.wants) {
     let got = 0;
     while (got < qty && (m.stock[k] || 0) >= 1 && npc.stock[k] < capacityOf(npc)) {
@@ -564,23 +691,25 @@ function performTrade(state, npc) {
       if (npc.coins < price) break;
       npc.coins -= price; spent += price; m.stock[k]--; npc.stock[k]++; got++;
     }
-    if (got) { bought.push(`${got} ${STOCK_NAMES[k]}`); if (why === 'need') needsMet++; else houseBits++; }
+    if (got) { bought.push(`${got} ${STOCK_NAMES[k]}`); if (why === 'need') needsMet++; else if (why === 'house') houseBits++; else saved++; }
   }
   m.paid += earned; m.taken += spent;
+  refreshTools(npc); // relics may have been sold or bought
   if (!sold.length && !bought.length) return { reward: REWARDS.tradeNothing, reason: 'Ra chợ nhưng không có gì để đổi' };
   const parts = [];
   if (sold.length) parts.push(`bán ${sold.join(', ')} được ${earned} xu`);
   if (bought.length) parts.push(`mua ${bought.join(', ')} hết ${spent} xu`);
   npc.activity = `Chợ: ${parts.join('; ')}`;
-  const reward = (earned ? Math.min(12, 2 + earned * 0.3) : 0) + Math.min(12, needsMet * 8) + houseBits * 4;
+  const reward = (earned ? Math.min(12, 2 + earned * 0.3) : 0) + Math.min(12, needsMet * 8) + houseBits * 4 + saved * 3 + (potionBought ? POTION.reward : 0);
   return { reward, reason: `Chợ trung tâm: ${parts.join('; ')}` };
 }
 
 // ---------- the centre: only 3 seats by the fire ----------
 export const CENTER_SEATS = [{ x: -3.3, z: 3.8 }, { x: -0.6, z: 5.4 }, { x: 1.5, z: 4.0 }];
 const seatTaken = (state, i, except) => state.npcs.some(n => n !== except && !n.dead && n.seat === i);
-const freeSeat = (state, npc) => CENTER_SEATS.findIndex((_, i) => !seatTaken(state, i, npc));
-export const centerSeatsFree = state => CENTER_SEATS.filter((_, i) => !seatTaken(state, i, null)).length;
+const freeSeat = (state, npc) => (centerOpen(state) ? CENTER_SEATS.findIndex((_, i) => !seatTaken(state, i, npc)) : -1);
+export const centerSeatsFree = state => (centerOpen(state) ? CENTER_SEATS.filter((_, i) => !seatTaken(state, i, null)).length : 0);
+export const seatRent = state => (daylightAt(state.time) < 0.18 ? SEAT_RENT.night : SEAT_RENT.day);
 
 // ---------- temperature ----------
 const BIOME_TEMP = { lake_camp: 0, deep_forest: -2, rocky_gorge: -4, reed_marsh: -1, ancient_ruins: -3 };
@@ -740,7 +869,7 @@ function getValidActions(state, npc) {
   if (any('coal') && room('coal')) actions.push('gather_coal');
   if (any('reeds') && (room('reeds') || room('food'))) actions.push('gather_marsh');
   if ((any('herbs') && room('herbs')) || (any('relic') && room('relics'))) actions.push('explore_ruins');
-  if (buildPlan(npc) && (npc.plotId != null || freePlotExists(state))) actions.push('build_or_garden');
+  if (buildPlan(state, npc)) actions.push('build_or_garden');
   if (state.market && tradePlan(state, npc).worthIt) actions.push('trade');
   if (state.npcs.some(o => canBeRescued(state, npc, o, 35))) actions.push('assist_ally');
   return actions;
@@ -817,10 +946,10 @@ function makeNpc({ id, name, skill, look, x, z, ownerId = null }) {
     // Personal belongings: every character lives from its own stock and builds its own camp.
     stock: newStock(), shelter: 0, hasGarden: false, hasHearth: false, toolBonus: 1,
     // House: a plot claimed at the first build, level = shelter / 25. Seat: one of the 3 places by the centre fire.
-    plotId: null, seat: null, rest: null,
+    plotId: null, plot2Id: null, plotPaid: 0, plot2Paid: 0, plotTarget: null, gatherCounts: {}, seat: null, rest: null,
     // Lives: each exhaustion costs one; at 0 the character dies for good.
     lives: MAX_LIVES, lifeRegenDays: 0, dead: false, deadFor: 0, rescuedUntil: 0,
-    coins: 0, tripDist: 0,
+    coins: START_COINS, tripDist: 0,
   };
 }
 
@@ -924,7 +1053,7 @@ export function hydrateGame(saved, defaultControlled = false) {
       recentRewards: (r.recentRewards || []).slice(-25), lessons: (r.lessons || []).slice(0, 5),
     };
   };
-  const transient = { path: [], targetKey: '', repathCooldown: 0, moveSpeed: 0, lastFeatures: null, seat: null, rest: null };
+  const transient = { path: [], targetKey: '', repathCooldown: 0, moveSpeed: 0, lastFeatures: null, plotTarget: null };
   // Personal stock: keep valid numbers only (older saves had one shared camp stock).
   const restoreOwn = old => {
     const stock = newStock();
@@ -933,6 +1062,7 @@ export function hydrateGame(saved, defaultControlled = false) {
       stock,
       shelter: Number.isFinite(old?.shelter) ? Math.min(100, Math.round(old.shelter / 25) * 25) : 0,
       plotId: Number.isInteger(old?.plotId) && HOUSE_PLOTS[old.plotId] ? old.plotId : null,
+      plot2Id: Number.isInteger(old?.plot2Id) && HOUSE_PLOTS[old.plot2Id] ? old.plot2Id : null,
       hasGarden: old?.hasGarden === true,
       hasHearth: old?.hasHearth === true,
       toolBonus: Number.isFinite(old?.toolBonus) ? old.toolBonus : 1,
@@ -981,6 +1111,8 @@ export function hydrateGame(saved, defaultControlled = false) {
   for (const n of hydrated.npcs) {
     if (n.dead || n.plotId == null || used.has(n.plotId)) n.plotId = null;
     else used.add(n.plotId);
+    if (n.dead || n.plot2Id == null || used.has(n.plot2Id)) n.plot2Id = null;
+    else used.add(n.plot2Id);
   }
   for (const n of hydrated.npcs) {
     if (!n.dead && houseLevel(n) >= 1 && n.plotId == null) claimPlot(hydrated, n);
@@ -1113,8 +1245,8 @@ function rimSpot(state, npc) {
 
 /** Where the character keeps its stock: its house, or a spot on the edge of the centre until it has one. */
 function homeSpot(state, npc) {
-  const plot = plotOf(state, npc);
-  return plot ? housePos(plot) : rimSpot(state, npc);
+  const h = nearestOwnHouse(npc, false);
+  return h ? housePos(h.plot) : rimSpot(state, npc);
 }
 
 /**
@@ -1125,17 +1257,29 @@ function chooseRest(state, npc) {
   const stormFar = state.incident.type === 'storm' && Math.hypot(npc.x, npc.z) > 25;
   const fire = nearestOuterFire(npc);
   if (stormFar && dist(npc, fire) < 22) return { at: 'fire', fireId: fire.id, ...personalTarget(state, npc, fire, 2.3) };
-  if (houseLevel(npc) >= 1 && plotOf(state, npc)) return { at: 'house', ...housePos(plotOf(state, npc)) };
+  const house = nearestOwnHouse(npc, true);
+  if (house) return { at: 'house', plotId: house.plot.id, ...housePos(house.plot) };
+  // A seat at the centre costs rent (only on open days); without the coins, a small fire on the edge.
+  // Rent is only worth it with coins to spare beyond what it saves for, or when chilled / in a storm.
   const seat = freeSeat(state, npc);
-  if (seat >= 0) { npc.seat = seat; return { at: 'seat', ...CENTER_SEATS[seat] }; }
+  const urgent = npc.warmth < 35 || state.incident.type === 'storm';
+  const spareCoins = (npc.coins || 0) - seatRent(state) - (urgent ? 0 : savingsGoal(state, npc));
+  if (seat >= 0 && (npc.coins || 0) >= seatRent(state) && spareCoins >= 0) { npc.seat = seat; return { at: 'seat', paid: false, ...CENTER_SEATS[seat] }; }
   if (dist(npc, fire) < 26) return { at: 'fire', fireId: fire.id, ...personalTarget(state, npc, fire, 2.3) };
   return { at: 'outside', ...rimSpot(state, npc) };
 }
 
-/** What the build action would do now: the next house level, else a hearth / garden at the house. */
-function buildPlan(npc) {
+/**
+ * What the build action would do now: buy a plot first; then the next house level (goods + coins);
+ * a hearth / garden; with a level 3+ house, a second house on another plot.
+ */
+function buildPlan(state, npc) {
+  const coins = npc.coins || 0;
+  if (npc.plotId == null) return coins >= cheapestFreePlot(state) ? 'plot' : null;
   const next = nextHouse(npc);
-  if (next && canAfford(npc.stock, next.cost)) return 'house';
+  if (next && canAfford(npc.stock, next.cost) && coins >= next.coins) return 'house';
+  if (houseLevel(npc) >= SECOND_HOUSE.minLevel && npc.plot2Id == null && canAfford(npc.stock, SECOND_HOUSE.cost) &&
+    coins >= SECOND_HOUSE.coins + cheapestFreePlot(state)) return 'second';
   if (houseLevel(npc) >= 1 && !npc.hasHearth && npc.stock.coal >= 4) return 'hearth';
   if (houseLevel(npc) >= 1 && !npc.hasGarden && npc.stock.wood >= 2 && npc.stock.food >= 3) return 'garden';
   return null;
@@ -1202,7 +1346,12 @@ function selectNextRLAction(state, npc) {
   else if (res.kind === 'ally') npc.task = `assist:${res.ally.id}`;
   else npc.task = res.task || 'eat_drink_rest';
   if (npc.task === 'eat_drink_rest') npc.rest = chooseRest(state, npc);
-  if (npc.task === 'build_or_garden') claimPlot(state, npc);
+  if (npc.task === 'build_or_garden') {
+    // Buying land: pick the plot now and walk there.
+    const plan = buildPlan(state, npc);
+    const budget = plan === 'plot' ? npc.coins : plan === 'second' ? npc.coins - SECOND_HOUSE.coins : 0;
+    npc.plotTarget = plan === 'plot' || plan === 'second' ? bestPlot(state, npc, budget)?.id ?? null : null;
+  }
 }
 
 function wrapAngle(a) {
@@ -1434,8 +1583,8 @@ function killNpc(state, npc, terrain) {
   npc.energy = 0; npc.carry = null; npc.carryAmount = 0;
   npc.task = null; npc.action = null; npc.path = []; npc.phase = 'idle'; npc.moveSpeed = 0;
   npc.seat = null; npc.rest = null;
-  if (npc.plotId != null) log(state, `Ô đất số ${npc.plotId + 1} được bỏ trống.`);
-  npc.plotId = null;
+  for (const id of [npc.plotId, npc.plot2Id]) if (id != null) log(state, `Ô đất số ${id + 1} được bỏ trống.`);
+  npc.plotId = null; npc.plot2Id = null;
   npc.activity = 'Đã mất';
   log(state, `☠ ${npc.name} đã mất mạng tại ${terrain.biome.name}.`);
 }
@@ -1450,12 +1599,13 @@ function sittingFire(state, npc) {
   if (rest.at === 'seat') return { rate: CENTER_FIRE.warmthRate, own: true, fuelMult: 1 };
   // No house and no seat: a small fire of its own on the edge of the camp, weaker and hungrier for wood.
   if (rest.at === 'outside') return { rate: CENTER_FIRE.warmthRate * 0.6, own: true, fuelMult: 1.3 };
-  if (rest.at === 'house' && atHouse(state, npc)) {
-    const level = houseLevel(npc);
+  const house = rest.at === 'house' ? houseHere(npc) : null;
+  if (house) {
+    const hearth = house.main && npc.hasHearth;
     return {
-      rate: CENTER_FIRE.warmthRate * (npc.hasHearth ? 1.4 : 1) * (level >= 4 ? 1.5 : 1),
+      rate: CENTER_FIRE.warmthRate * (hearth ? 1.4 : 1) * (house.level >= 4 ? 1.5 : 1),
       own: true,
-      fuelMult: (npc.hasHearth ? 0.75 : 1) * (level >= 2 ? 0.8 : 1),
+      fuelMult: (hearth ? 0.75 : 1) * (house.level >= 2 ? 0.8 : 1),
     };
   }
   if (rest.at === 'fire') {
@@ -1502,7 +1652,7 @@ function stepNpc(state, npc, dt) {
       // The sun warms, but only up to a point.
       if (npc.warmth < ECONOMY.sunWarmthCap) npc.warmth = Math.min(ECONOMY.sunWarmthCap, npc.warmth + dt * change);
     } else {
-      if (home) change *= 1 - 0.2 * houseLevel(npc); // walls keep the cold out
+      if (home) change *= 1 - 0.2 * houseHere(npc).level; // walls keep the cold out
       else if (terrain.biome.id === 'lake_camp') change *= ECONOMY.campChill;
       if (storm && !home) change -= ECONOMY.stormChill;
       npc.warmth = clamp(npc.warmth + dt * change);
@@ -1562,6 +1712,7 @@ function stepNpc(state, npc, dt) {
       const share = Math.floor((ally.stock[k] || 0) * RESCUE_SHARE);
       if (share > 0) { ally.stock[k] -= share; npc.stock[k] += share; paid.push(`${share} ${STOCK_NAMES[k]}`); }
     }
+    refreshTools(npc); refreshTools(ally);
     const coinShare = Math.floor((ally.coins || 0) * RESCUE_SHARE);
     if (coinShare > 0) { ally.coins -= coinShare; npc.coins = (npc.coins || 0) + coinShare; paid.push(`${coinShare} xu`); }
     ally.rescuedUntil = worldClock(state) + RESCUE_COOLDOWN;
@@ -1576,12 +1727,13 @@ function stepNpc(state, npc, dt) {
   const target = node ? personalTarget(state, npc, node)
     : npc.task === 'eat_drink_rest' ? npc.rest
     : npc.task === 'trade' ? personalTarget(state, npc, MARKET, 1.7)
+    : npc.task === 'build_or_garden' && npc.plotTarget != null ? housePos(HOUSE_PLOTS[npc.plotTarget])
     : homeSpot(state, npc);
   if (!move(state, npc, target, dt, terrain, npc.rest?.at === 'seat' && !node ? 0.6 : 1.15)) {
     npc.phase = 'walk';
     npc.activity = node ? `Đi đến ${node.name}`
       : npc.carry ? (houseLevel(npc) >= 1 ? 'Mang về nhà' : 'Mang về kho')
-      : npc.task === 'build_or_garden' ? 'Đến ô đất của mình'
+      : npc.task === 'build_or_garden' ? (npc.plotTarget != null ? `Đi xem ô đất số ${npc.plotTarget + 1}` : 'Đến ô đất của mình')
       : npc.task === 'trade' ? 'Ra chợ trung tâm'
       : REST_WALK_LABELS[npc.rest?.at] || 'Về nghỉ';
     return;
@@ -1604,13 +1756,35 @@ function stepNpc(state, npc, dt) {
       return;
     }
     if (npc.task === 'build_or_garden') {
-      const plan = plot ? buildPlan(npc) : null;
+      const plan = buildPlan(state, npc);
+      const target = npc.plotTarget != null ? HOUSE_PLOTS[npc.plotTarget] : null;
+      if ((plan === 'plot' || plan === 'second') && target) {
+        const price = plotPrice(target.id);
+        const extra = plan === 'second' ? SECOND_HOUSE.coins : 0;
+        if (takenPlots(state).has(target.id) || npc.coins < price + extra) { finishRLStep(state, npc, REWARDS.buildNothing, `Ô đất số ${target.id + 1} không mua được nữa`); return; }
+        if (plan === 'plot') {
+          npc.coins -= price; npc.plotId = target.id; npc.plotPaid = price;
+          log(state, `${npc.name} mua ô đất số ${target.id + 1} giá ${price} xu.`);
+          finishRLStep(state, npc, 6, `Mua ô đất số ${target.id + 1}`);
+          return;
+        }
+        npc.work += dt; npc.activity = 'Dựng nhà phụ';
+        if (npc.work >= 5) {
+          npc.work = 0;
+          for (const [k, v] of Object.entries(SECOND_HOUSE.cost)) npc.stock[k] -= v;
+          npc.coins -= price + extra; npc.plot2Id = target.id; npc.plot2Paid = price;
+          log(state, `${npc.name} mua ô đất số ${target.id + 1} và dựng nhà phụ (${price + extra} xu).`);
+          finishRLStep(state, npc, SECOND_HOUSE.reward, 'Dựng nhà phụ');
+        }
+        return;
+      }
       if (plan === 'house') {
         const next = nextHouse(npc);
         npc.work += dt; npc.activity = `Xây ${next.name}`;
         if (npc.work >= 5) {
           npc.work = 0;
           for (const [k, v] of Object.entries(next.cost)) npc.stock[k] -= v;
+          npc.coins -= next.coins;
           npc.shelter = next.level * 25;
           refreshTools(npc);
           log(state, `${npc.name} xây xong ${next.name} (nhà cấp ${next.level}).`);
@@ -1628,7 +1802,7 @@ function stepNpc(state, npc, dt) {
         if (npc.work >= 3.5) { npc.work = 0; npc.stock.wood -= 2; npc.stock.food -= 3; npc.hasGarden = true; log(state, `${npc.name} trồng xong vườn rau.`); finishRLStep(state, npc, 15, 'Trồng vườn'); }
         return;
       }
-      finishRLStep(state, npc, REWARDS.buildNothing, plot ? 'Không đủ vật liệu để xây' : 'Không còn ô đất trống'); return;
+      finishRLStep(state, npc, REWARDS.buildNothing, plot ? 'Không đủ vật liệu / xu để xây' : 'Không đủ xu mua đất'); return;
     }
 
     const tired = npc.energy < 52 || npc.warmth < 50;
@@ -1645,6 +1819,12 @@ function stepNpc(state, npc, dt) {
     const wasLow = tired || (hungry && !stillHungry);
     const restAt = npc.rest?.at || 'outside';
     npc.tripDist = 0;
+    // Rent for a centre seat, paid on sitting down (centre closed or no coins: move to the edge).
+    if (restAt === 'seat' && !npc.rest.paid) {
+      const rent = seatRent(state);
+      if (centerOpen(state) && npc.coins >= rent) { npc.coins -= rent; npc.rest.paid = true; state.market.taken += rent; }
+      else { npc.seat = null; npc.rest = { at: 'outside', ...rimSpot(state, npc) }; return; }
+    }
     npc.energy = clamp(npc.energy + dt * (restAt === 'house' ? 12 + (houseLevel(npc) >= 2 ? 5 : 0) : restAt === 'outside' ? 8 : 10));
     // Staying in at night / in fog is a sensible choice: one long stay, no penalty.
     // Also when its store already has enough of everything: nothing useful is left to fetch.
@@ -1674,6 +1854,8 @@ function stepNpc(state, npc, dt) {
   if (node.kind !== 'water' || state.incident.type === 'drought') node.amount = Math.max(0, node.amount - 1);
   npc.carry = node.kind; npc.carryAmount = (node.yield || 1) + (houseLevel(npc) >= 3 ? 1 : 0);
   npc.energy = clamp(npc.energy - 2);
+  npc.gatherCounts = npc.gatherCounts || {};
+  npc.gatherCounts[node.kind] = (npc.gatherCounts[node.kind] || 0) + 1;
   const stockKey = node.kind === 'relic' ? 'relics' : node.kind;
   const gatherBonus = (npc.stock[stockKey] ?? 0) < 6 ? 6 : 0;
   finishRLStep(state, npc, gatherBonus, `Thu được ${node.name.toLowerCase()}`);
@@ -1796,11 +1978,24 @@ export function stepGame(state, dt) {
     if (n.energy < 30 || n.hunger < 25 || n.thirst < 25) { n.pendingReward += REWARDS.weakAtDawn; n.pendingReason = 'Kiệt quệ khi trời sáng'; }
     else n.pendingReward += REWARDS.healthyAtDawn;
   }
-  // The centre store: food beyond what it can keep fresh spoils too.
   if (state.market) {
-    const f = state.market.stock.food || 0;
-    if (f > MARKET_TARGET) state.market.stock.food = f - Math.ceil((f - MARKET_TARGET) * 0.2);
+    // The centre store slowly loses everyday goods (water evaporates, food and wood rot).
+    for (const [k, rate] of Object.entries(MARKET_DECAY)) state.market.stock[k] -= Math.floor((state.market.stock[k] || 0) * rate);
+    // House tax.
+    for (const n of state.npcs) {
+      if (n.dead) continue;
+      const tax = HOUSE_TAX * (houseLevel(n) + (n.plot2Id != null ? 1 : 0));
+      if (!tax) continue;
+      const paid = Math.min(tax, Math.floor(n.coins || 0));
+      n.coins = (n.coins || 0) - paid; state.market.taken += paid;
+      if (paid < tax) { n.pendingReward += REWARDS.taxUnpaid; n.pendingReason = `Thiếu ${tax - paid} xu thuế nhà`; }
+    }
     settleRanking(state);
+    // Open two days, closed the third: everyone sitting at the centre has to move.
+    if (!centerOpen(state)) {
+      for (const n of state.npcs) if (n.seat != null) { n.seat = null; n.rest = null; }
+      log(state, `Hôm nay trung tâm đóng cửa (chợ và ghế nghỉ), mở lại ngày ${state.day + 1}.`);
+    }
   }
   if (state.day === 8 && !state.milestone7) {
     state.milestone7 = true;

@@ -15,18 +15,23 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân
   - Giữa các vùng: **24 ô đất vuông** để xây nhà, thêm 4 bụi quả và 4 bãi gỗ.
 - **Tài nguyên có hạn và hồi chậm**: mỗi vườn quả, bãi gỗ, mỏ than, thảo dược, lau sậy, cổ vật có số lượng tối đa và mọc lại từ từ suốt ngày (vd. bụi quả tối đa 8, hồi 2,5/ngày; bãi gỗ tối đa 10, hồi 3,5/ngày). Hái hết thì tới đó không lấy được gì (−6 điểm) cho tới khi mọc lại; bụi quả và đống gỗ trên bản đồ vơi dần theo lượng còn lại.
 - **Hai hồ nước có thể bị ô nhiễm**: mỗi sáng mỗi hồ sạch có 22% bị ô nhiễm trong **1–2 ngày** (không bao giờ cả hai hồ cùng lúc). Hồ bẩn hiện lớp nước đục + nhãn ☣, HUD báo tên hồ; nhân vật chọn hồ còn sạch, ai lỡ tới hồ bẩn thì không lấy được nước (−8).
-- **Nhà riêng trên ô đất**: lần đầu xây, nhân vật chọn **ngẫu nhiên một ô đất trống** và dựng nhà ở đó (chết thì ô được bỏ trống). Nhà có 4 cấp, mỗi cấp tốn nhiều loại vật liệu hơn:
+- **Mua đất trước, rồi mới xây nhà**: mỗi ô đất có **giá 6–20 xu** tùy lộ trình. Giá tính theo tổng quãng đường từ ô đất tới nguồn gần nhất của từng loại tài nguyên cộng quãng đường ra chợ trung tâm: ô có lộ trình tốt nhất đắt nhất (không chỉ dựa vào xa hay gần trung tâm). Ô trống hiện nhãn "Ô N · 🪙 giá". Khi đủ xu, nhân vật chọn ô **đáng tiền nhất với chính mình**: lộ trình được tính theo những loại đồ nó hay đi lấy (`gatherCounts`), cộng quãng đường ra chợ, rồi trừ đi giá đất. Chết thì đất được bỏ trống.
+- **Nhà 4 cấp**, mỗi cấp tốn vật liệu **và xu**:
 
-  | Cấp | Tên | Vật liệu | Tác dụng thêm |
-  | --- | --- | --- | --- |
-  | 1 | Mái che | 6 gỗ, 4 lau | Có lửa nhà để sưởi; trong nhà không bị lạnh thêm khi bão; được làm vườn, bếp đá |
-  | 2 | Giường & bếp phụ | 8 gỗ, 4 lau, 3 than | Nghỉ hồi sức nhanh hơn; lửa nhà tốn ít củi hơn 20%; đêm bão chỉ đốt 1 gỗ |
-  | 3 | Bàn chế tạo & kho | 10 gỗ, 4 than, 3 thảo dược, 1 cổ vật | Làm việc nhanh hơn (+0,25); mỗi chuyến mang thêm 1 |
-  | 4 | Nhà hoàn chỉnh | 14 gỗ, 6 lau, 6 than, 2 cổ vật | Lửa nhà ấm gấp rưỡi |
+  | Cấp | Tên | Vật liệu | Xu | Tác dụng thêm |
+  | --- | --- | --- | --- | --- |
+  | 1 | Mái che | 6 gỗ, 4 lau | 10 | Có lửa nhà để sưởi; trong nhà không bị lạnh thêm khi bão; được làm vườn, bếp đá |
+  | 2 | Giường & bếp phụ | 8 gỗ, 4 lau, 3 than | 25 | Nghỉ hồi sức nhanh hơn; lửa nhà tốn ít củi hơn 20%; đêm bão chỉ đốt 1 gỗ |
+  | 3 | Bàn chế tạo & kho | 10 gỗ, 4 than, 3 thảo dược, 1 cổ vật | 50 | Làm việc nhanh hơn (+0,25); mỗi chuyến mang thêm 1; **được mua thêm 1 nhà** |
+  | 4 | Nhà hoàn chỉnh | 14 gỗ, 6 lau, 6 than, 2 cổ vật | 90 | Lửa nhà ấm gấp rưỡi |
+
+  - **Nhà phụ**: có nhà cấp 3 trở lên thì được mua thêm một ô đất (cũng chọn theo lộ trình) và dựng nhà phụ (6 gỗ, 4 lau, 40 xu). Nhà phụ cho thêm 12 sức chứa, là chỗ cất đồ và nghỉ gần nơi làm việc (lửa nhà chỉ có ở nhà chính).
+  - **Thuế nhà**: mỗi sáng nộp 1 xu cho mỗi cấp nhà, nhà phụ tính thêm 1. Tiền thuế vào kho chung; không đủ xu thì bị trừ điểm.
 
   - **Sức chứa kho** = 12 + 8 × cấp nhà (không nhà: 12, nhà cấp 4: 44). Đồ vượt sức chứa bị bỏ.
   - **Lửa nhà giữ ấm như lửa trung tâm**: ngồi nghỉ trong nhà đốt gỗ/than của chính mình; bếp đá làm lửa nhà ấm hơn 40% và đốt ít hơn 25%. Tường nhà chắn lạnh (mỗi cấp bớt 20% độ lạnh).
-  - **Trung tâm chỉ 3 chỗ** quanh bếp lửa: đi nghỉ thì về nhà nếu có; chưa có nhà thì ngồi ghế trung tâm nếu còn chỗ; hết chỗ thì sang lửa trạm gần đó, nếu không thì nghỉ ở rìa trại (không có lửa). Nhãn "🔥 Trung tâm · n/3 chỗ" cho biết còn bao nhiêu ghế.
+  - **Trung tâm chỉ 3 ghế và phải thuê**: 1 xu ban ngày, 2 xu ban đêm, trả khi ngồi xuống. Đi nghỉ thì về nhà gần nhất nếu có; chưa có nhà thì chỉ thuê ghế bằng phần xu dư ngoài số đang để dành mua đất / nâng nhà (trừ khi đang rất lạnh hoặc có bão); không thuê được thì sang lửa trạm gần đó, xa quá thì nhóm lửa nhỏ ở rìa trại. Nhãn "🔥 Trung tâm · n/3 chỗ" cho biết còn bao nhiêu ghế.
+  - **Trung tâm mở 2 ngày, nghỉ 1 ngày** (đóng vào ngày 3, 6, 9…): ngày nghỉ không thuê được ghế, không mua bán được ở chợ, nhãn trung tâm hiện "🔒 đóng cửa · mở lại ngày X". Nhân vật phải tích đồ và củi trước ngày nghỉ.
 - **Deep Q-Network (DQN) cho từng NPC** (`shared/dqn.mjs`, JavaScript thuần, chạy cả trên server lẫn bản offline):
   - Mỗi nhân vật có một mạng nơ-ron riêng **56 → 64 → 64 → 11**: đầu vào là 56 con số về tình huống (sức, đói, khát, ấm, số mạng, giờ trong ngày, nhiệt độ, biến cố, từng loại đồ trong kho so với sức chứa, nhiên liệu, cấp nhà, vị trí, vùng địa hình, vùng nguy hiểm, lượng còn lại của từng loại tài nguyên, hồ nào đang ô nhiễm, số ghế trống ở trung tâm, số xu và thứ hạng trên bảng xu, quãng đường đã đi trong chuyến, ưu tiên của admin); đầu ra là giá trị Q của 11 việc (thêm việc **Đổi đồ lấy xu / mua ở chợ**). Đổi số đầu vào nên mạng đã lưu từ bản trước được làm mới.
   - Học bằng experience replay (3000 trải nghiệm gần nhất), Double DQN với mạng mục tiêu (đồng bộ mỗi 150 bước), Huber loss, Adam (lr 0,001), γ = 0,9, 2 minibatch × 32 cho mỗi quyết định. `ε` giảm từ 0,38 xuống 0,05; khi mạng chưa học gì thì chọn ngẫu nhiên.
@@ -45,11 +50,14 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân
   - Chưa có nhà và trung tâm hết ghế: nhóm **lửa nhỏ ở rìa trại** (ấm 60% so với lửa trung tâm, tốn củi hơn 30%).
   - Mỗi sáng: thức ăn vượt 75% sức chứa bị hỏng 25% phần dư; vườn cần 1 nước mới cho thu hoạch; cứ 2 ngày một cổ vật (dụng cụ) bị mòn; lửa đêm đốt 1 gỗ (bão 2, trừ khi có bếp đá hoặc nhà cấp 2) hoặc 1 than nếu có bếp đá. Nhà không còn bị xuống cấp.
   - Thảo dược: hồi sức khi mệt, pha trà +25 độ ấm khi bị lạnh.
-- **Xu & chợ trung tâm** (`MARKET` ở `shared/sim.mjs`): nhân vật mang đồ thừa (quá nửa sức chứa) ra **Chợ trung tâm** đổi lấy xu; đồ bán vào thành **kho chung**. Có xu thì mua lại đồ trong kho chung khi thiếu nước / thức ăn / củi, hoặc khi chỉ còn thiếu vài món để nâng nhà, nhưng **giá mua luôn đắt hơn giá bán**.
+- **Xu & chợ trung tâm** (`MARKET` ở `shared/sim.mjs`): nhân vật mang đồ thừa ra **Chợ trung tâm** đổi lấy xu (nước, thức ăn, gỗ: phần quá nửa sức chứa; than, lau, thảo dược, cổ vật: phần ngoài số cần cho cấp nhà kế tiếp và vài món dự phòng, dư 1 món là đem bán); đồ bán vào thành **kho chung**. Có xu thì mua lại đồ trong kho chung khi thiếu nước / thức ăn / củi, hoặc khi chỉ còn thiếu vài món để nâng nhà, nhưng **giá mua luôn đắt hơn giá bán**.
   - Giá trị gốc (xu/món) theo độ khó kiếm: nước 2, thức ăn 4, gỗ 4, lau 6, than 8, thảo dược 8, cổ vật 20.
   - Chống lạm phát: chợ trả 1,5 × giá gốc khi kho chung trống, giảm dần còn 0,25 × khi kho chung có từ 38 món trở lên (tối đa nhận 90 món mỗi loại); giá mua = 2 × giá gốc × (0,8–1,6 tùy kho nhiều hay ít), làm tròn lên. Xu bị rút khỏi thế giới qua chênh lệch mua/bán, thuế nửa dưới và phần lẻ khi làm tròn; thức ăn trong kho chung cũng hỏng dần. Mô phỏng 10 ngày với 8 nhân vật: tổng xu chỉ khoảng 50, giá giữ ổn định.
-  - Cứu người cũng được 20% số xu của người được cứu.
-- **Bảng xếp hạng xu** (nút 🏆 ở góc trên): xếp nhân vật còn sống theo số xu, chia đôi. Mỗi sáng:
+  - Mỗi nhân vật bắt đầu với 10 xu. Cứu người cũng được 20% số xu của người được cứu.
+  - **Đồ hiếm được dùng tới**: nếu nguồn than / lau / thảo dược / cổ vật / gỗ / thức ăn còn hàng gần nhất cách nhà hơn 35 bước mà nhân vật đang thiếu, nó mua tối đa 3 món ở chợ bằng xu dư (không đụng tới tiền để dành mua đất / nâng nhà).
+  - Kho chung tự hao mỗi sáng: nước 10%, thức ăn 8%, gỗ 5%.
+  - **Thần dược** (bán ở chợ, 80 xu): hồi 1 mạng. Nhân vật đã mất mạng và có đủ xu sẽ mua thần dược trước mọi thứ khác.
+- **Bảng xếp hạng tài sản** (nút 🏆 ở góc trên): xếp nhân vật còn sống theo **tài sản = xu + giá trị nhà**. Giá trị nhà gồm tiền đất, xu và vật liệu (theo giá gốc) đã bỏ vào từng cấp nhà, kể cả nhà phụ. Bảng chia đôi; mỗi sáng:
   - **Nửa trên** (làm tròn lên): nhận 1 thức ăn + 1 nước từ kho chung, mua ở chợ rẻ hơn 20%, +6 điểm thưởng.
   - **Nửa dưới**: nộp **10% số xu** làm thuế (xu bị hủy), mua ở chợ đắt hơn 20%, −6 điểm.
   - Bảng cũng hiện kho chung và giá bán/mua hiện tại của từng loại đồ.
@@ -73,15 +81,19 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân
 | Kiệt quệ khi trời sáng | −10 |
 | Lấy nước ở hồ đang ô nhiễm | −8 |
 | Tới chỗ tài nguyên đã bị hái hết | −6 |
-| Xây khi thiếu vật liệu | −5 |
+| Xây khi thiếu vật liệu hoặc xu | −5 |
 | Nghỉ khi đang khỏe (ban ngày, kho còn thiếu) | −4 |
 | Đi ăn uống / sưởi nhưng kho riêng không còn đồ ăn hoặc củi | −5 |
 | Cất đồ khi kho đã đầy / đã trên 70% sức chứa | −6 / −2 |
+| Mua ô đất / dựng nhà phụ | +6 / +14 |
 | Nâng nhà lên cấp 1 / 2 / 3 / 4 | +16 / +18 / +20 / +26 |
+| Mua thần dược (hồi 1 mạng) | +10 |
+| Mua đồ hiếm khi nguồn ở quá xa | +3 mỗi món |
+| Không đủ xu nộp thuế nhà | −4 |
 | Bán đồ ở chợ | +2 + 0,3 × số xu nhận (tối đa +12) |
 | Mua được thứ đang thiếu / mảnh cuối để nâng nhà | +8 mỗi nhu cầu (tối đa +12) / +4 |
 | Ra chợ mà không có gì để đổi | −5 |
-| Mỗi sáng ở nửa trên / nửa dưới bảng xu | +6 / −6 |
+| Mỗi sáng ở nửa trên / nửa dưới bảng tài sản | +6 / −6 |
 | Cất đúng thứ đang thiếu nhất | +4 |
 | Trú đêm, tránh sương, nghỉ khi kho đã đủ | 0 |
 | Đứng trong vùng nguy hiểm | −2/giây (×1,6 ban đêm/bão/sương) |

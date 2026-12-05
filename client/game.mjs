@@ -3,6 +3,7 @@ import {
   gameClock, describeState, rollingAverageReward, hazardRadius, currentQRow, currentStateKey,
   ambientTemp, houseLevel, capacityOf, HOUSE_LEVELS, N_FEATURES, isPolluted, NODES,
   leaderboard, sellPrice, buyPrice, STOCK_KEYS, STOCK_NAMES, MARKET_MAX,
+  POTION, SEAT_RENT, HOUSE_TAX, SECOND_HOUSE, centerOpen, seatRent,
 } from '../shared/sim.mjs';
 import { SPEED_STEPS, FEEDBACK_DELTA } from '../shared/commands.mjs';
 import { createWorld } from './world.mjs';
@@ -293,15 +294,18 @@ function renderRanking() {
   board.forEach((r, i) => {
     if (i > 0 && board[i - 1].top && !r.top) rows.push('<div class="rank-split">▲ nửa trên · nửa dưới ▼</div>');
     const me = r.id === session.myAgentId ? ' me' : '';
-    rows.push(`<div class="rank-row ${r.top ? 'top' : 'bottom'}${me}"><span>${r.rank}</span><span>${escapeHtml(r.name)}${r.ownerId == null ? ' <small>(dân làng)</small>' : ''}</span><strong>🪙 ${r.coins}</strong></div>`);
+    rows.push(`<div class="rank-row ${r.top ? 'top' : 'bottom'}${me}" title="${r.coins} xu + nhà ${r.house}"><span>${r.rank}</span><span>${escapeHtml(r.name)}${r.ownerId == null ? ' <small>(dân làng)</small>' : ''}<br><small>🪙 ${r.coins} · 🏠 ${r.house}</small></span><strong>${r.worth}</strong></div>`);
   });
   const html = rows.join('') || '<p>Chưa có ai.</p>';
   if (html !== rankHtml) { rankListEl.innerHTML = html; rankHtml = html; }
   const me = findNpc(session.myAgentId);
   const m = state.market?.stock || {};
-  const mhtml = STOCK_KEYS.map(k => `<tr><td>${STOCK_NAMES[k]}</td><td>${Math.floor(m[k] || 0)}/${MARKET_MAX}</td><td>${sellPrice(state, k).toFixed(1)}</td><td>${buyPrice(state, k, me)}</td></tr>`).join('');
+  const mhtml = STOCK_KEYS.map(k => `<tr><td>${STOCK_NAMES[k]}</td><td>${Math.floor(m[k] || 0)}/${MARKET_MAX}</td><td>${sellPrice(state, k).toFixed(1)}</td><td>${buyPrice(state, k, me)}</td></tr>`).join('')
+    + `<tr><td>🧪 ${POTION.name} (+1 mạng)</td><td>∞</td><td>—</td><td>${POTION.price}</td></tr>`
+    + `<tr><td>🪑 Thuê ghế (ngày / đêm)</td><td>3 ghế</td><td>—</td><td>${SEAT_RENT.day} / ${SEAT_RENT.night}</td></tr>`;
   if (mhtml !== marketHtml) { marketListEl.innerHTML = mhtml; marketHtml = mhtml; }
-  setTextIfChanged(marketNoteEl, 'marketNote', `Chợ trả ít dần khi kho chung đã nhiều (giữ giá, tránh lạm phát); giá mua luôn cao hơn giá bán. Tổng xu chợ đã trả ${state.market?.paid || 0}, đã thu về ${state.market?.taken || 0}.${me ? ' Giá mua tính theo hạng của nhân vật bạn.' : ''}`);
+  const open = centerOpen(state);
+  setTextIfChanged(marketNoteEl, 'marketNote', `${open ? `Trung tâm đang mở (ghế giờ này ${seatRent(state)} xu).` : `🔒 Hôm nay trung tâm đóng cửa, mở lại ngày ${state.day + 1}.`} Mở 2 ngày, nghỉ 1 ngày. Kho chung mất 10% nước, 8% thức ăn, 5% gỗ mỗi sáng. Thuế nhà ${HOUSE_TAX} xu × cấp nhà mỗi sáng. Chợ trả ít dần khi kho chung đã nhiều (giữ giá, tránh lạm phát); giá mua luôn cao hơn giá bán. Tổng xu chợ đã trả ${state.market?.paid || 0}, đã thu về ${state.market?.taken || 0}.${me ? ' Giá mua tính theo hạng của nhân vật bạn.' : ''}`);
 }
 
 function setDrawerOpen(open) {
@@ -443,9 +447,9 @@ function renderUi() {
   setTextIfChanged(stockEl, 'stock', `🪙${Math.floor(hudNpc.coins || 0)} · 💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}`);
   renderRanking();
   const level = houseLevel(hudNpc), next = HOUSE_LEVELS[level];
-  const cost = next ? Object.entries(next.cost).map(([k, v]) => `${v} ${{ wood: 'gỗ', reeds: 'lau', coal: 'than', herbs: 'thảo dược', relics: 'cổ vật' }[k] || k}`).join(', ') : '';
-  setTextIfChanged(shelterEl, 'shelter', `cấp ${level}/4 · chứa ${capacityOf(hudNpc)}`);
-  shelterEl.title = (level ? `${HOUSE_LEVELS[level - 1].name}: ${HOUSE_LEVELS[level - 1].perk}. ` : 'Chưa có nhà. ') + (next ? `Cấp ${next.level} (${next.name}) cần ${cost}.` : 'Nhà đã hoàn chỉnh.');
+  const cost = next ? [...Object.entries(next.cost).map(([k, v]) => `${v} ${{ wood: 'gỗ', reeds: 'lau', coal: 'than', herbs: 'thảo dược', relics: 'cổ vật' }[k] || k}`), `${next.coins} xu`].join(', ') : '';
+  setTextIfChanged(shelterEl, 'shelter', `${hudNpc.plotId == null ? 'chưa có đất' : `cấp ${level}/4`}${hudNpc.plot2Id != null ? ' + nhà phụ' : ''} · chứa ${capacityOf(hudNpc)}`);
+  shelterEl.title = (level ? `${HOUSE_LEVELS[level - 1].name}: ${HOUSE_LEVELS[level - 1].perk}. ` : 'Chưa có nhà. ') + (hudNpc.plotId == null ? 'Phải mua ô đất trước (6–20 xu, ô có đường đi tốt đắt hơn). ' : '') + (next ? `Cấp ${next.level} (${next.name}) cần ${cost}.` : 'Nhà đã hoàn chỉnh.') + (level >= SECOND_HOUSE.minLevel && hudNpc.plot2Id == null ? ` Có thể mua nhà phụ: ô đất + ${SECOND_HOUSE.coins} xu + 6 gỗ, 4 lau.` : '');
   setTextIfChanged(gardenEl, 'garden', hudNpc.hasGarden ? 'Có' : 'Chưa');
   setTextIfChanged(hearthEl, 'hearth', hudNpc.hasHearth ? 'Có' : 'Chưa');
 

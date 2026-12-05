@@ -2,7 +2,7 @@
 // building plots and the houses on them (by level), the 3 seats at the centre fire,
 // the extra fruit bushes / wood piles (they shrink as they are picked) and polluted lakes.
 import * as T from 'ben-three';
-import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, isPolluted, houseLevel } from '../shared/sim.mjs';
+import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, isPolluted, houseLevel, plotPrice, centerOpen } from '../shared/sim.mjs';
 
 const mat = (color, extra = {}) => new T.MeshStandardMaterial({ color, roughness: 0.92, ...extra });
 const M = {
@@ -180,19 +180,32 @@ export function createHomesteads(scene, makeLabel) {
     const st = state.market?.stock || {};
     const kinds = [st.food || 0, st.wood || 0, (st.coal || 0) + (st.relics || 0), (st.herbs || 0) + (st.reeds || 0)];
     piles.forEach((b, i) => { const k = Math.min(1, kinds[i] / 30); b.visible = kinds[i] > 0; b.scale.set(0.12 + 0.2 * k, 0.08 + 0.22 * k, 0.12 + 0.2 * k); });
+    // Main houses (any level) and second houses (always level 1, no hearth / garden).
     const owners = new Map();
-    for (const npc of state.npcs) if (!npc.dead && npc.plotId != null) owners.set(npc.plotId, npc);
+    for (const npc of state.npcs) {
+      if (npc.dead) continue;
+      if (npc.plotId != null) owners.set(npc.plotId, { npc, second: false });
+      if (npc.plot2Id != null) owners.set(npc.plot2Id, { npc, second: true });
+    }
     for (const pl of plots) {
-      const owner = owners.get(pl.p.id);
-      const level = owner ? houseLevel(owner) : 0;
+      const own = owners.get(pl.p.id);
+      const owner = own?.npc;
+      const level = owner ? (own.second ? 1 : houseLevel(owner)) : 0;
       pl.line.material = owner ? takenLine : freeLine;
       pl.house.levels.forEach((g, i) => { g.visible = level > i; });
-      pl.hearth.visible = Boolean(owner?.hasHearth) && level >= 1;
-      pl.garden.visible = Boolean(owner?.hasGarden) && level >= 1;
-      const text = owner ? `${owner.name} · nhà cấp ${level}` : '';
+      pl.hearth.visible = Boolean(owner?.hasHearth) && !own.second && level >= 1;
+      pl.garden.visible = Boolean(owner?.hasGarden) && !own.second && level >= 1;
+      // Owned: owner and level; free: its price (better routes cost more).
+      const text = owner ? (own.second ? `${owner.name} · nhà phụ` : level ? `${owner.name} · nhà cấp ${level}` : `${owner.name} · đất đã mua`)
+        : `Ô ${pl.p.id + 1} · 🪙 ${plotPrice(pl.p.id)}`;
       if (text !== pl.tagText) {
         if (pl.tag) { pl.g.remove(pl.tag); pl.tag.material.map.dispose(); pl.tag.material.dispose(); pl.tag = null; }
-        if (text) { pl.tag = makeLabel(text, '#ffb347'); pl.tag.position.y = 4.4; pl.tag.scale.set(6.4, 1.2, 1); pl.g.add(pl.tag); }
+        if (text) {
+          pl.tag = makeLabel(text, owner ? '#ffb347' : '#cfd8c4');
+          pl.tag.position.y = owner ? 4.4 : 1.6;
+          pl.tag.scale.set(owner ? 6.4 : 4.2, owner ? 1.2 : 0.8, 1);
+          pl.g.add(pl.tag);
+        }
         pl.tagText = text;
       }
     }
@@ -202,9 +215,9 @@ export function createHomesteads(scene, makeLabel) {
       if (taken) used++;
       m.material = taken ? seatUsed : seatFree;
     });
-    const text = `🔥 Trung tâm · ${used}/${CENTER_SEATS.length} chỗ`;
+    const text = centerOpen(state) ? `🔥 Trung tâm · ${used}/${CENTER_SEATS.length} chỗ` : `🔒 Trung tâm đóng cửa · mở lại ngày ${state.day + 1}`;
     if (text !== centreText) {
-      const fresh = makeLabel(text, used >= CENTER_SEATS.length ? '#ff6a4a' : '#ffb347');
+      const fresh = makeLabel(text, !centerOpen(state) || used >= CENTER_SEATS.length ? '#ff6a4a' : '#ffb347');
       centreTag.material.map.dispose();
       centreTag.material.map = fresh.material.map;
       centreTag.material.needsUpdate = true;
