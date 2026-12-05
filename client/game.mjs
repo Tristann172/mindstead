@@ -2,6 +2,7 @@ import {
   BIOMES, ACTION_LABELS, HAZARDS, ROCKSLIDE_BLOCK, FEEDBACK_WEIGHT,
   gameClock, describeState, rollingAverageReward, hazardRadius, currentQRow, currentStateKey,
   ambientTemp, houseLevel, capacityOf, HOUSE_LEVELS, N_FEATURES, isPolluted, NODES,
+  leaderboard, sellPrice, buyPrice, STOCK_KEYS, STOCK_NAMES, MARKET_MAX,
 } from '../shared/sim.mjs';
 import { SPEED_STEPS, FEEDBACK_DELTA } from '../shared/commands.mjs';
 import { createWorld } from './world.mjs';
@@ -101,6 +102,11 @@ const camPillEl = $('#cam-pill');
 const viewLabelEl = $('#view-label');
 const unlockCamBtn = $('#unlock-cam');
 const drawerToggleEl = $('#drawer-toggle');
+const rankToggleEl = $('#rank-toggle');
+const rankPanelEl = $('#rank-panel');
+const rankListEl = $('#rank-list');
+const marketListEl = $('#market-list');
+const marketNoteEl = $('#market-note');
 const drawerEl = $('#drawer');
 const hintEl = $('#hint');
 const goalEl = $('#goal');
@@ -270,7 +276,36 @@ function setMessage(text) {
   messageTime = performance.now() + 3400;
 }
 
+function setRankOpen(open) {
+  rankPanelEl.hidden = !open;
+  rankToggleEl.setAttribute('aria-expanded', String(open));
+  rankToggleEl.setAttribute('aria-pressed', String(open));
+  if (open) { if (!drawerEl.hidden) setDrawerOpen(false); renderRanking(); }
+}
+
+const escapeHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+let rankHtml = '', marketHtml = '';
+/** The coin ranking (top half green, bottom half red) and the centre market's stock and prices. */
+function renderRanking() {
+  if (rankPanelEl.hidden) return;
+  const board = leaderboard(state);
+  const rows = [];
+  board.forEach((r, i) => {
+    if (i > 0 && board[i - 1].top && !r.top) rows.push('<div class="rank-split">▲ nửa trên · nửa dưới ▼</div>');
+    const me = r.id === session.myAgentId ? ' me' : '';
+    rows.push(`<div class="rank-row ${r.top ? 'top' : 'bottom'}${me}"><span>${r.rank}</span><span>${escapeHtml(r.name)}${r.ownerId == null ? ' <small>(dân làng)</small>' : ''}</span><strong>🪙 ${r.coins}</strong></div>`);
+  });
+  const html = rows.join('') || '<p>Chưa có ai.</p>';
+  if (html !== rankHtml) { rankListEl.innerHTML = html; rankHtml = html; }
+  const me = findNpc(session.myAgentId);
+  const m = state.market?.stock || {};
+  const mhtml = STOCK_KEYS.map(k => `<tr><td>${STOCK_NAMES[k]}</td><td>${Math.floor(m[k] || 0)}/${MARKET_MAX}</td><td>${sellPrice(state, k).toFixed(1)}</td><td>${buyPrice(state, k, me)}</td></tr>`).join('');
+  if (mhtml !== marketHtml) { marketListEl.innerHTML = mhtml; marketHtml = mhtml; }
+  setTextIfChanged(marketNoteEl, 'marketNote', `Chợ trả ít dần khi kho chung đã nhiều (giữ giá, tránh lạm phát); giá mua luôn cao hơn giá bán. Tổng xu chợ đã trả ${state.market?.paid || 0}, đã thu về ${state.market?.taken || 0}.${me ? ' Giá mua tính theo hạng của nhân vật bạn.' : ''}`);
+}
+
 function setDrawerOpen(open) {
+  if (open && !rankPanelEl.hidden) setRankOpen(false);
   drawerEl.hidden = !open;
   drawerToggleEl.setAttribute('aria-expanded', String(open));
   drawerToggleEl.setAttribute('aria-pressed', String(open));
@@ -282,7 +317,7 @@ function renderInspector() {
   const rl = npc.rl;
   const avg = rollingAverageReward(rl);
   const titleText = `Tâm trí RL · ${npc.name} — ${npcRole(npc)} (${npc.dead ? '☠ đã mất' : `${livesText(npc)} · ${biomeNameById[npc.currentBiome] || 'Trại'}`})`;
-  const statsText = `DQN ${N_FEATURES}→64→64→10 · ε=${rl.epsilon.toFixed(2)} · Cập nhật: ${rl.updates} · TB: ${avg.toFixed(1)} · Tổng: ${Math.round(rl.totalReward)}`;
+  const statsText = `DQN ${N_FEATURES}→64→64→${ACTION_KEYS.length} · ε=${rl.epsilon.toFixed(2)} · Cập nhật: ${rl.updates} · TB: ${avg.toFixed(1)} · Tổng: ${Math.round(rl.totalReward)}`;
   setTextIfChanged(inspTitleEl, 'inspTitle', titleText);
   setTextIfChanged(inspStatsEl, 'inspStats', statsText);
   setTextIfChanged(inspStateEl, 'inspState', describeState(npc.lastStateKey));
@@ -405,7 +440,8 @@ function renderUi() {
   const dirty = NODES.filter(n => n.kind === 'water' && isPolluted(state, n.id)).map(n => n.name);
   setTextIfChanged(dayLabelEl, 'day', `Ngày ${state.day} · ${gameClock(state.time)} · 🌡${temp}°C${dirty.length ? ` · ☣ ${dirty.join(', ')}` : ''}`);
   setTextIfChanged(stockOwnerEl, 'stockOwner', `Kho ${hudNpc.id === session.myAgentId ? 'của bạn' : hudNpc.name}:`);
-  setTextIfChanged(stockEl, 'stock', `💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}`);
+  setTextIfChanged(stockEl, 'stock', `🪙${Math.floor(hudNpc.coins || 0)} · 💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}`);
+  renderRanking();
   const level = houseLevel(hudNpc), next = HOUSE_LEVELS[level];
   const cost = next ? Object.entries(next.cost).map(([k, v]) => `${v} ${{ wood: 'gỗ', reeds: 'lau', coal: 'than', herbs: 'thảo dược', relics: 'cổ vật' }[k] || k}`).join(', ') : '';
   setTextIfChanged(shelterEl, 'shelter', `cấp ${level}/4 · chứa ${capacityOf(hudNpc)}`);
@@ -561,6 +597,7 @@ addEventListener('keydown', event => {
   if (event.code === 'Escape' && !event.repeat) {
     if (lockedNpcId !== null) unlockCamera();
     else if (!drawerEl.hidden) setDrawerOpen(false);
+    else if (!rankPanelEl.hidden) setRankOpen(false);
   }
   keys.add(event.code);
 });
@@ -589,6 +626,7 @@ for (const btn of document.querySelectorAll('[data-cam]')) {
 
 unlockCamBtn.addEventListener('click', () => unlockCamera());
 drawerToggleEl.addEventListener('click', () => setDrawerOpen(drawerEl.hidden));
+rankToggleEl.addEventListener('click', () => setRankOpen(rankPanelEl.hidden));
 $('#drawer-close').addEventListener('click', () => setDrawerOpen(false));
 $('#map-in').addEventListener('click', () => world.changeZoom(0.8));
 $('#map-out').addEventListener('click', () => world.changeZoom(1.25));

@@ -66,6 +66,20 @@
   .map-tools button{padding:5px 8px;min-height:32px;min-width:32px;font-size:12px}
   .map-tools button.zoom-btn{font-size:16px;padding:3px 9px}
 
+  .rank-panel{position:absolute;top:56px;right:12px;width:min(330px,calc(100vw - 24px));max-height:calc(100dvh - 156px);overflow-y:auto;padding:10px 12px;z-index:24;font-size:12.5px;color:#e3ece2}
+  .rank-panel[hidden]{display:none}
+  .rank-panel h3{margin:0 0 6px;font-size:14px;color:#f0cf96}
+  .rank-panel h4{margin:10px 0 4px;font-size:12.5px;color:#f0cf96}
+  .rank-row{display:grid;grid-template-columns:24px 1fr auto;gap:6px;align-items:center;padding:3px 7px;border-radius:6px;margin:2px 0;font-variant-numeric:tabular-nums}
+  .rank-row.top{background:rgba(66,118,74,0.32)}
+  .rank-row.bottom{background:rgba(128,58,44,0.30)}
+  .rank-row.me{outline:1px solid #9fe0a8}
+  .rank-split{margin:5px 0;border-top:1px dashed rgba(240,207,150,0.6);font-size:11px;color:#f0cf96;text-align:center;padding-top:2px}
+  .rank-rules{margin:6px 0 0;padding-left:16px;color:#cfdccd;font-size:11.5px;line-height:1.45}
+  .market-table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}
+  .market-table th,.market-table td{padding:2px 4px;text-align:right}
+  .market-table th:first-child,.market-table td:first-child{text-align:left}
+  .market-table th{color:#9fb8a3;font-weight:600}
   .drawer{position:absolute;top:56px;right:12px;width:min(410px,calc(100vw - 24px));max-height:calc(100dvh - 156px);overflow-y:auto;padding:12px;z-index:25}
   .drawer[hidden]{display:none}
   .drawer-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
@@ -167,6 +181,7 @@
       <button id="unlock-cam" class="cam-unlock" type="button" title="Mở khóa camera (WASD / Esc)" hidden>×</button>
     </div>
     <button id="speed" aria-pressed="false">1×</button>
+    <button id="rank-toggle" type="button" aria-expanded="false">🏆 Xếp hạng xu</button>
     <button id="drawer-toggle" type="button" aria-expanded="false">RL &amp; Cài đặt</button>
     <button id="logout" type="button" hidden>Đăng xuất</button>
   </div>
@@ -196,6 +211,21 @@
       </div>
     </div>
   </div>
+
+  <aside class="rank-panel glass" id="rank-panel" aria-label="Bảng xếp hạng xu và chợ trung tâm" hidden>
+    <h3>🏆 Bảng xếp hạng xu</h3>
+    <div id="rank-list"></div>
+    <ul class="rank-rules">
+      <li><strong>Nửa trên</strong> (mỗi sáng): nhận 1 thức ăn + 1 nước từ kho trung tâm, mua ở chợ rẻ hơn 20%.</li>
+      <li><strong>Nửa dưới</strong> (mỗi sáng): nộp 10% số xu làm thuế (xu bị hủy), mua ở chợ đắt hơn 20%.</li>
+    </ul>
+    <h4>🪙 Chợ trung tâm · kho chung</h4>
+    <table class="market-table">
+      <thead><tr><th>Đồ</th><th>Trong kho</th><th>Chợ trả</th><th>Giá mua</th></tr></thead>
+      <tbody id="market-list"></tbody>
+    </table>
+    <p class="rank-rules" id="market-note"></p>
+  </aside>
 
   <aside class="drawer glass" id="drawer" aria-label="Bảng điều khiển và tâm trí RL" hidden>
     <div class="drawer-head">

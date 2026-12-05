@@ -28,7 +28,7 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân
   - **Lửa nhà giữ ấm như lửa trung tâm**: ngồi nghỉ trong nhà đốt gỗ/than của chính mình; bếp đá làm lửa nhà ấm hơn 40% và đốt ít hơn 25%. Tường nhà chắn lạnh (mỗi cấp bớt 20% độ lạnh).
   - **Trung tâm chỉ 3 chỗ** quanh bếp lửa: đi nghỉ thì về nhà nếu có; chưa có nhà thì ngồi ghế trung tâm nếu còn chỗ; hết chỗ thì sang lửa trạm gần đó, nếu không thì nghỉ ở rìa trại (không có lửa). Nhãn "🔥 Trung tâm · n/3 chỗ" cho biết còn bao nhiêu ghế.
 - **Deep Q-Network (DQN) cho từng NPC** (`shared/dqn.mjs`, JavaScript thuần, chạy cả trên server lẫn bản offline):
-  - Mỗi nhân vật có một mạng nơ-ron riêng **53 → 64 → 64 → 10**: đầu vào là 53 con số về tình huống (sức, đói, khát, ấm, số mạng, giờ trong ngày, nhiệt độ, biến cố, từng loại đồ trong kho so với sức chứa, nhiên liệu, cấp nhà, vị trí, vùng địa hình, vùng nguy hiểm, lượng còn lại của từng loại tài nguyên, hồ nào đang ô nhiễm, số ghế trống ở trung tâm, ưu tiên của admin); đầu ra là giá trị Q của 10 việc. Đổi số đầu vào nên mạng đã lưu từ bản trước được làm mới.
+  - Mỗi nhân vật có một mạng nơ-ron riêng **56 → 64 → 64 → 11**: đầu vào là 56 con số về tình huống (sức, đói, khát, ấm, số mạng, giờ trong ngày, nhiệt độ, biến cố, từng loại đồ trong kho so với sức chứa, nhiên liệu, cấp nhà, vị trí, vùng địa hình, vùng nguy hiểm, lượng còn lại của từng loại tài nguyên, hồ nào đang ô nhiễm, số ghế trống ở trung tâm, số xu và thứ hạng trên bảng xu, quãng đường đã đi trong chuyến, ưu tiên của admin); đầu ra là giá trị Q của 11 việc (thêm việc **Đổi đồ lấy xu / mua ở chợ**). Đổi số đầu vào nên mạng đã lưu từ bản trước được làm mới.
   - Học bằng experience replay (3000 trải nghiệm gần nhất), Double DQN với mạng mục tiêu (đồng bộ mỗi 150 bước), Huber loss, Adam (lr 0,001), γ = 0,9, 2 minibatch × 32 cho mỗi quyết định. `ε` giảm từ 0,38 xuống 0,05; khi mạng chưa học gì thì chọn ngẫu nhiên.
   - Khen/nhắc của người chơi đẩy Q của việc đã chọn ±5,3 trong đúng tình huống hiện tại (vài bước gradient tập trung); mạng có thể dần "quên" nếu trải nghiệm thực tế nói ngược lại.
   - Chỉ trọng số mạng được lưu (base64, ~43 KB mỗi nhân vật); bản lưu cũ dùng Q-table sẽ được nạp với mạng mới tinh.
@@ -39,10 +39,20 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân
 - **Mỗi nhân vật có kho riêng**: nước, thức ăn, gỗ, than, lau sậy, thảo dược, cổ vật, nhà, vườn và bếp đá đều của riêng từng nhân vật. Nhân vật chỉ ăn uống, sưởi lửa (cần củi/than của mình) và xây bằng đồ trong kho của mình. HUD hiện kho, cấp nhà và sức chứa của nhân vật đang xem. Một loại đồ đầy sức chứa thì nhân vật thôi đi lấy loại đó.
 - **Tiêu hao & nhiệt độ** (chỉnh trong `ECONOMY` ở `shared/sim.mjs`):
   - Mỗi ngày một nhân vật đói ~130 và khát ~170; mỗi bữa ăn +32, mỗi lần uống +36, nên một ngày cần khoảng 4 phần thức ăn và 5 phần nước.
-  - **Nhiệt độ theo giờ**: ấm nhất khoảng 13–14 giờ (~26°C), lạnh nhất sau nửa đêm (~2°C); vùng xa lạnh hơn (Rừng −2, Đầm −1, Tàn tích −3, Bãi đá −4°C), bão −6, sương −3, hạn +3. HUD hiện nhiệt độ cạnh đồng hồ.
+  - **Nhiệt độ theo giờ**: ấm nhất khoảng 13–14 giờ (~24°C), lạnh nhất sau nửa đêm (~0°C); vùng xa lạnh hơn (Rừng −2, Đầm −1, Tàn tích −3, Bãi đá −4°C), bão −6, sương −3, hạn +3. HUD hiện nhiệt độ cạnh đồng hồ.
   - Trên 18°C nắng làm ấm dần (tối đa 85); dưới 18°C độ ấm tụt theo mức lạnh (ở trung tâm tụt 60%, trong nhà bớt theo cấp nhà, bão ngoài trời lạnh thêm). Muốn ấm hơn thì phải **ngồi bên lửa**: ghế trung tâm hoặc lửa nhà đốt **gỗ/than của chính nhân vật** (50 độ ấm mỗi gỗ, 1 than = 3 gỗ), lửa trạm ở các vùng xa miễn phí nhưng yếu. Lạnh dưới 22 thì mất sức và bị trừ điểm.
+  - **Đi càng xa càng mệt**: mỗi bước tốn thêm sức theo quãng đường đã đi từ lúc rời nhà/chỗ nghỉ (đi gần gần như không tốn thêm; sau 60 bước tốn gấp đôi, tối đa gấp 3). Về nhà cất đồ hoặc ngồi nghỉ thì tính lại từ đầu.
+  - Chưa có nhà và trung tâm hết ghế: nhóm **lửa nhỏ ở rìa trại** (ấm 60% so với lửa trung tâm, tốn củi hơn 30%).
   - Mỗi sáng: thức ăn vượt 75% sức chứa bị hỏng 25% phần dư; vườn cần 1 nước mới cho thu hoạch; cứ 2 ngày một cổ vật (dụng cụ) bị mòn; lửa đêm đốt 1 gỗ (bão 2, trừ khi có bếp đá hoặc nhà cấp 2) hoặc 1 than nếu có bếp đá. Nhà không còn bị xuống cấp.
   - Thảo dược: hồi sức khi mệt, pha trà +25 độ ấm khi bị lạnh.
+- **Xu & chợ trung tâm** (`MARKET` ở `shared/sim.mjs`): nhân vật mang đồ thừa (quá nửa sức chứa) ra **Chợ trung tâm** đổi lấy xu; đồ bán vào thành **kho chung**. Có xu thì mua lại đồ trong kho chung khi thiếu nước / thức ăn / củi, hoặc khi chỉ còn thiếu vài món để nâng nhà, nhưng **giá mua luôn đắt hơn giá bán**.
+  - Giá trị gốc (xu/món) theo độ khó kiếm: nước 2, thức ăn 4, gỗ 4, lau 6, than 8, thảo dược 8, cổ vật 20.
+  - Chống lạm phát: chợ trả 1,5 × giá gốc khi kho chung trống, giảm dần còn 0,25 × khi kho chung có từ 38 món trở lên (tối đa nhận 90 món mỗi loại); giá mua = 2 × giá gốc × (0,8–1,6 tùy kho nhiều hay ít), làm tròn lên. Xu bị rút khỏi thế giới qua chênh lệch mua/bán, thuế nửa dưới và phần lẻ khi làm tròn; thức ăn trong kho chung cũng hỏng dần. Mô phỏng 10 ngày với 8 nhân vật: tổng xu chỉ khoảng 50, giá giữ ổn định.
+  - Cứu người cũng được 20% số xu của người được cứu.
+- **Bảng xếp hạng xu** (nút 🏆 ở góc trên): xếp nhân vật còn sống theo số xu, chia đôi. Mỗi sáng:
+  - **Nửa trên** (làm tròn lên): nhận 1 thức ăn + 1 nước từ kho chung, mua ở chợ rẻ hơn 20%, +6 điểm thưởng.
+  - **Nửa dưới**: nộp **10% số xu** làm thuế (xu bị hủy), mua ở chợ đắt hơn 20%, −6 điểm.
+  - Bảng cũng hiện kho chung và giá bán/mua hiện tại của từng loại đồ.
 - **Mạng sống**: mỗi nhân vật có **3 mạng** (❤). Mỗi lần kiệt sức mất 1 mạng (−45 điểm; còn 1 mạng thì −75). Hết mạng là **chết hẳn** (−120), để lại bia mộ:
   - Dân làng chết sẽ nằm đó tới ván sau, rồi sống lại với trí nhớ RL trắng.
   - Nhân vật của người chơi chết thì sau 60 giây người chơi được cấp **nhân vật mới bắt đầu lại từ đầu** (kho, công trình, trí nhớ đều mất).
@@ -68,6 +78,10 @@ Trò chơi mô phỏng sinh tồn 3D trên nền WebGL2 (Three.js), nơi 4 nhân
 | Đi ăn uống / sưởi nhưng kho riêng không còn đồ ăn hoặc củi | −5 |
 | Cất đồ khi kho đã đầy / đã trên 70% sức chứa | −6 / −2 |
 | Nâng nhà lên cấp 1 / 2 / 3 / 4 | +16 / +18 / +20 / +26 |
+| Bán đồ ở chợ | +2 + 0,3 × số xu nhận (tối đa +12) |
+| Mua được thứ đang thiếu / mảnh cuối để nâng nhà | +8 mỗi nhu cầu (tối đa +12) / +4 |
+| Ra chợ mà không có gì để đổi | −5 |
+| Mỗi sáng ở nửa trên / nửa dưới bảng xu | +6 / −6 |
 | Cất đúng thứ đang thiếu nhất | +4 |
 | Trú đêm, tránh sương, nghỉ khi kho đã đủ | 0 |
 | Đứng trong vùng nguy hiểm | −2/giây (×1,6 ban đêm/bão/sương) |
@@ -179,7 +193,7 @@ mindstead/
 │   ├── session.mjs             # Kết nối WebSocket + nội suy vị trí NPC / chế độ offline
 │   ├── auth.mjs                # Màn hình đăng nhập / tạo tài khoản
 │   ├── world.mjs               # Dựng cảnh Three.js từ GLB, raycast chọn NPC
-│   ├── homesteads.mjs          # Ô đất, nhà theo cấp, 3 ghế trung tâm, bụi quả/đống gỗ vơi dần, hồ ô nhiễm
+│   ├── homesteads.mjs          # Ô đất, nhà theo cấp, 3 ghế trung tâm, chợ trung tâm, bụi quả/đống gỗ vơi dần, hồ ô nhiễm
 │   ├── motion.mjs              # Hàm nội suy mượt (ease)
 │   ├── model/bo-ho-trang-suong.glb
 │   └── vendor/three/           # Three.js

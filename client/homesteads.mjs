@@ -2,7 +2,7 @@
 // building plots and the houses on them (by level), the 3 seats at the centre fire,
 // the extra fruit bushes / wood piles (they shrink as they are picked) and polluted lakes.
 import * as T from 'ben-three';
-import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, isPolluted, houseLevel } from '../shared/sim.mjs';
+import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, isPolluted, houseLevel } from '../shared/sim.mjs';
 
 const mat = (color, extra = {}) => new T.MeshStandardMaterial({ color, roughness: 0.92, ...extra });
 const M = {
@@ -111,6 +111,22 @@ export function createHomesteads(scene, makeLabel) {
     return { p, g, line, house, hearth, garden, tag: null, tagText: '' };
   });
 
+  // ---- the market stall: goods sold for coins pile up here (the centre store) ----
+  const stall = new T.Group();
+  stall.position.set(MARKET.x, 0, MARKET.z);
+  stall.rotation.y = Math.atan2(-MARKET.x, -MARKET.z) + Math.PI;
+  stall.add(part(BOX, M.darkWood, 0, 0.55, 0, 2.2, 1.1, 0.8));
+  stall.add(part(BOX, M.wood, 0, 1.12, 0, 2.4, 0.08, 1.0));
+  for (const x of [-1.1, 1.1]) stall.add(part(CYL, M.wood, x, 1.2, -0.45, 0.07, 2.4, 0.07));
+  stall.add(part(BOX, mat(0xc0563a), 0, 2.45, -0.15, 2.6, 0.08, 1.3, 0, -0.35));
+  const pileMats = [M.berry, M.log, M.stone, M.crop];
+  const piles = pileMats.map((m, i) => { const b = part(BALL, m, -0.8 + i * 0.53, 1.25, 0.05, 0.2, 0.14, 0.2); stall.add(b); return b; });
+  root.add(stall);
+  const marketTag = makeLabel('🪙 Chợ trung tâm', '#f0cf6a');
+  marketTag.position.set(MARKET.x, 4.4, MARKET.z);
+  marketTag.scale.set(6.2, 1.2, 1);
+  root.add(marketTag);
+
   // ---- the 3 seats at the centre fire ----
   const centre = OUTPOST_FIRES.find(f => f.id === 'camp_hearth');
   const seatFree = mat(0x8a6a48), seatUsed = mat(0xe0a24a, { emissive: 0x5a3000 });
@@ -161,6 +177,9 @@ export function createHomesteads(scene, makeLabel) {
   });
 
   function update(state, elapsed = 0) {
+    const st = state.market?.stock || {};
+    const kinds = [st.food || 0, st.wood || 0, (st.coal || 0) + (st.relics || 0), (st.herbs || 0) + (st.reeds || 0)];
+    piles.forEach((b, i) => { const k = Math.min(1, kinds[i] / 30); b.visible = kinds[i] > 0; b.scale.set(0.12 + 0.2 * k, 0.08 + 0.22 * k, 0.12 + 0.2 * k); });
     const owners = new Map();
     for (const npc of state.npcs) if (!npc.dead && npc.plotId != null) owners.set(npc.plotId, npc);
     for (const pl of plots) {
