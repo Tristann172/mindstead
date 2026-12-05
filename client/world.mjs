@@ -1,5 +1,8 @@
 import * as T from 'ben-three';
-import { BIOMES, NODES, DAY_SECONDS, daylightAt, HAZARDS, ROCKSLIDE_BLOCK, hazardRadius } from '../shared/sim.mjs';
+import {
+  BIOMES, NODES, DAY_SECONDS, daylightAt, HAZARDS, ROCKSLIDE_BLOCK, hazardRadius, rockslideSite,
+  FORECAST_LEAD, forecastIn, WOLF_DENS, LOOK_COUNT, FIRST_PLAYER_NPC_ID,
+} from '../shared/sim.mjs';
 import { ease } from './motion.mjs';
 import { createHomesteads } from './homesteads.mjs';
 
@@ -257,9 +260,13 @@ export async function createWorld(canvas, options = {}) {
     return o;
   }
 
+  // The rockslide model sits around ROCKSLIDE_BLOCK in the file; the holder moves / scales it to the live site.
+  const rockslideHolder = new T.Group();
+  rockslideHolder.visible = false;
+  scene.add(rockslideHolder);
   const rockslideGroup = new T.Group();
-  rockslideGroup.visible = false;
-  scene.add(rockslideGroup);
+  rockslideGroup.position.set(-ROCKSLIDE_BLOCK.x, 0, -ROCKSLIDE_BLOCK.z);
+  rockslideHolder.add(rockslideGroup);
   for (const i of doc.scenes[0].nodes) {
     if (i === population) {
       for (const child of doc.nodes[i].children) {
@@ -427,9 +434,23 @@ export async function createWorld(canvas, options = {}) {
   const visuals = new Map(); // npc id -> visual
   const pickTargets = [];
 
+  // Villagers beyond the 4 baked looks reuse a look with a soft colour tint and another height.
+  const VILLAGER_TINTS = [[0xffdcbc, 1.04], [0xd2e3ff, 0.95], [0xe0f4cc, 1.02], [0xefd8f6, 0.97], [0xfff0bd, 1.06]];
+  const tintedMats = new Map();
   function createVisual(npc) {
     const look = Number.isInteger(npc.look) ? npc.look % templates.length : npc.id % templates.length;
     const root = templates[look].clone(true);
+    const variant = npc.id >= LOOK_COUNT && npc.id < FIRST_PLAYER_NPC_ID ? VILLAGER_TINTS[(npc.id - LOOK_COUNT) % VILLAGER_TINTS.length] : null;
+    if (variant) {
+      if (!tintedMats.has(variant[0])) {
+        const m = actorJointMat.clone();
+        m.color.setHex(variant[0]);
+        tintedMats.set(variant[0], m);
+      }
+      const mat = tintedMats.get(variant[0]);
+      root.traverse(obj => { if (obj.isMesh && obj.material === actorJointMat) obj.material = mat; });
+      root.scale.multiplyScalar(variant[1]);
+    }
     root.traverse(obj => {
       obj.userData.npcId = npc.id;
     });
@@ -468,6 +489,8 @@ export async function createWorld(canvas, options = {}) {
   function removeVisual(visual) {
     visual.root.removeFromParent();
     visual.hitbox.removeFromParent();
+    visual.torch?.removeFromParent();
+    visual.fire?.removeFromParent();
     visuals.delete(visual.id);
     for (const [list, obj] of [[hitTargets, visual.hitbox], [pickTargets, visual.hitbox], [pickTargets, visual.root]]) {
       const i = list.indexOf(obj);
@@ -590,6 +613,9 @@ export async function createWorld(canvas, options = {}) {
     g.strokeStyle = color; g.lineWidth = 5; g.stroke();
     g.fillStyle = '#fff4dc';
     g.font = '600 40px "Segoe UI", sans-serif';
+    // Long names shrink to fit the tag instead of being cut off.
+    const wide = g.measureText(text).width;
+    if (wide > 470) g.font = `600 ${Math.max(22, Math.floor(40 * 470 / wide))}px "Segoe UI", sans-serif`;
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(text, 256, 50);
     const tex = new T.CanvasTexture(c);
@@ -617,6 +643,118 @@ export async function createWorld(canvas, options = {}) {
   const hazardZones = HAZARDS.map(h => ({ h, ...makeZone(h.x, h.z, hazardColors[h.id] || 0xd84e3f, `⚠ ${h.name}`) }));
   const rockslideZone = makeZone(ROCKSLIDE_BLOCK.x, ROCKSLIDE_BLOCK.z, 0xff3b2a, '⛔ Đá lở chặn đường');
   rockslideZone.group.visible = false;
+  // Forecast of a rockslide: an orange warning ring and pebbles rolling down.
+  const rockWarnZone = makeZone(0, 0, 0xffa22a, '⚠ Sắp đá lở');
+  rockWarnZone.group.visible = false;
+  const pebbleGeo = new T.DodecahedronGeometry(0.22, 0);
+  const pebbleMat = new T.MeshStandardMaterial({ color: 0x8a8178, roughness: 1, flatShading: true });
+  const pebbles = Array.from({ length: 9 }, (_, i) => {
+    const m = new T.Mesh(pebbleGeo, pebbleMat);
+    m.userData.seed = i * 1.37;
+    rockWarnZone.group.add(m);
+    return m;
+  });
+  const zoneText = new Map();
+  function relabel(zone, text, color) {
+    if (zoneText.get(zone) === text) return;
+    zoneText.set(zone, text);
+    const fresh = makeLabel(text, color);
+    zone.tag.material.map.dispose();
+    zone.tag.material.map = fresh.material.map;
+    zone.tag.material.needsUpdate = true;
+    fresh.material.dispose();
+  }
+
+  // ---- wolves: low-poly, built from boxes; forward is +x like the characters ----
+  const wolfFur = new T.MeshStandardMaterial({ color: 0x4d4945, roughness: 0.95, flatShading: true });
+  const wolfPale = new T.MeshStandardMaterial({ color: 0x8c857a, roughness: 0.95, flatShading: true });
+  const wolfEyeMat = new T.MeshBasicMaterial({ color: 0xffd24a, fog: false });
+  const wolfGeo = {
+    body: new T.BoxGeometry(1.1, 0.42, 0.42), chest: new T.BoxGeometry(0.44, 0.52, 0.48), skull: new T.BoxGeometry(0.36, 0.3, 0.32),
+    snout: new T.BoxGeometry(0.28, 0.14, 0.17), ear: new T.ConeGeometry(0.07, 0.2, 4), eye: new T.BoxGeometry(0.05, 0.05, 0.05),
+    tail: new T.BoxGeometry(0.55, 0.12, 0.12), leg: new T.BoxGeometry(0.11, 0.5, 0.11),
+  };
+  const wolfHits = [];
+  const wolves = new Map();
+  function makeWolf(id) {
+    const root = new T.Group();
+    const add = (geo, mat, x, y, z, parent = root) => { const m = new T.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; };
+    add(wolfGeo.body, wolfFur, -0.1, 0.66, 0);
+    add(wolfGeo.chest, wolfPale, 0.4, 0.68, 0);
+    const head = new T.Group();
+    head.position.set(0.72, 0.9, 0);
+    root.add(head);
+    add(wolfGeo.skull, wolfFur, 0, 0, 0, head);
+    add(wolfGeo.snout, wolfPale, 0.27, -0.06, 0, head);
+    for (const side of [-1, 1]) {
+      add(wolfGeo.ear, wolfFur, -0.05, 0.22, 0.09 * side, head);
+      add(wolfGeo.eye, wolfEyeMat, 0.18, 0.05, 0.1 * side, head);
+    }
+    const tail = add(wolfGeo.tail, wolfFur, -0.85, 0.72, 0);
+    tail.rotation.z = 0.55;
+    const legs = [[0.36, 0.13], [0.36, -0.13], [-0.5, 0.13], [-0.5, -0.13]].map(([x, z], i) => {
+      const pivot = new T.Group();
+      pivot.position.set(x, 0.5, z);
+      add(wolfGeo.leg, i % 3 === 0 ? wolfFur : wolfPale, 0, -0.25, 0, pivot);
+      root.add(pivot);
+      return pivot;
+    });
+    const hit = new T.Mesh(new T.BoxGeometry(1.9, 1.3, 0.9), hitMat);
+    hit.position.y = 0.65;
+    hit.userData.wolfId = id;
+    root.add(hit);
+    wolfHits.push(hit);
+    root.visible = false;
+    scene.add(root);
+    return { root, head, tail, legs, phase: id * 1.7 };
+  }
+
+  // ---- torches carried by characters while wolves are out ----
+  const torchStickGeo = new T.CylinderGeometry(0.04, 0.05, 0.75, 6);
+  const torchStickMat = new T.MeshStandardMaterial({ color: 0x5c3d22, roughness: 1 });
+  const torchFlameGeo = new T.ConeGeometry(0.13, 0.36, 7);
+  const torchFlameMat = new T.MeshBasicMaterial({ color: 0xffa53a });
+  function makeTorch() {
+    const g = new T.Group();
+    const stick = new T.Mesh(torchStickGeo, torchStickMat);
+    const flame = new T.Mesh(torchFlameGeo, torchFlameMat);
+    flame.position.y = 0.52;
+    g.add(stick, flame);
+    g.userData.flame = flame;
+    scene.add(g);
+    return g;
+  }
+
+  // Small fire of its own on the edge of the camp (no house, no seat): two crossed logs and a flame.
+  // It burns the character's own wood, so it only shows while that fire is lit.
+  const logGeo = new T.CylinderGeometry(0.07, 0.07, 0.75, 6);
+  const campFlameGeo = new T.ConeGeometry(0.22, 0.55, 7);
+  const fireStoneGeo = new T.DodecahedronGeometry(0.13, 0);
+  const fireStoneMat = new T.MeshStandardMaterial({ color: 0x77736c, roughness: 0.95, flatShading: true });
+  function makeSmallFire() {
+    const g = new T.Group();
+    for (const a of [0.6, -0.6]) {
+      const log = new T.Mesh(logGeo, torchStickMat);
+      log.rotation.set(Math.PI / 2, 0, a);
+      log.position.y = 0.08;
+      g.add(log);
+    }
+    const flame = new T.Mesh(campFlameGeo, torchFlameMat);
+    flame.position.y = 0.36;
+    g.add(flame);
+    // A ring of stones so it reads as a fire pit from far away.
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      const stone = new T.Mesh(fireStoneGeo, fireStoneMat);
+      stone.position.set(Math.cos(a) * 0.5, 0.06, Math.sin(a) * 0.5);
+      stone.rotation.y = a * 1.7;
+      g.add(stone);
+    }
+    g.scale.setScalar(1.6);
+    g.userData.flame = flame;
+    scene.add(g);
+    return g;
+  }
 
   // Plots & houses, centre seats, extra fruit bushes / wood piles, polluted lakes.
   const homesteads = createHomesteads(scene, makeLabel);
@@ -750,7 +888,13 @@ export async function createWorld(canvas, options = {}) {
     const isStorm = inc === 'storm';
     const isFog = inc === 'fog';
 
-    rockslideGroup.visible = inc === 'rockslide';
+    const rs = rockslideSite(state);
+    rockslideHolder.visible = Boolean(rs);
+    if (rs) {
+      rockslideHolder.position.set(rs.x, 0, rs.z);
+      rockslideHolder.scale.setScalar(rs.radius / ROCKSLIDE_BLOCK.radius);
+      rockslideHolder.rotation.y = ((rs.x * 0.37 + rs.z * 0.11) % 6.283);
+    }
     const pulse = 0.65 + 0.35 * Math.sin(elapsed * 3.2);
     for (const z of hazardZones) {
       const r = hazardRadius(state, z.h);
@@ -760,13 +904,36 @@ export async function createWorld(canvas, options = {}) {
       z.disc.material.opacity = grown ? 0.26 : 0.14;
       z.ring.material.opacity = grown ? pulse : 0.7;
     }
-    rockslideZone.group.visible = inc === 'rockslide';
-    if (rockslideZone.group.visible) {
-      const r = ROCKSLIDE_BLOCK.radius + 1;
+    rockslideZone.group.visible = Boolean(rs);
+    if (rs) {
+      rockslideZone.group.position.set(rs.x, 0, rs.z);
+      relabel(rockslideZone, `⛔ Đá lở · ${rs.name}`, '#ff3b2a');
+      const r = rs.radius + 1;
       rockslideZone.disc.scale.setScalar(r);
       rockslideZone.ring.scale.setScalar(r * (1 + 0.06 * Math.sin(elapsed * 4)));
       rockslideZone.disc.material.opacity = 0.3;
       rockslideZone.ring.material.opacity = pulse;
+    }
+
+    // Signs before an incident: how close it is (0 = just noticed, 1 = about to start).
+    const forecast = state.forecast || null;
+    const pre = forecast ? 1 - Math.min(1, forecastIn(state) / FORECAST_LEAD) : 0;
+    const warnSite = forecast?.type === 'rockslide' ? forecast.site : null;
+    rockWarnZone.group.visible = Boolean(warnSite);
+    if (warnSite) {
+      rockWarnZone.group.position.set(warnSite.x, 0, warnSite.z);
+      relabel(rockWarnZone, `⚠ Sắp đá lở · ${warnSite.name}`, '#ffa22a');
+      const r = warnSite.radius + 1;
+      rockWarnZone.disc.scale.setScalar(r);
+      rockWarnZone.ring.scale.setScalar(r);
+      rockWarnZone.disc.material.opacity = 0.12 + 0.12 * pre;
+      rockWarnZone.ring.material.opacity = 0.45 + 0.4 * Math.abs(Math.sin(elapsed * (2 + 4 * pre)));
+      for (const p of pebbles) {
+        const k = p.userData.seed;
+        const t = (elapsed * (0.5 + 0.6 * pre) + k) % 1;
+        p.position.set(Math.cos(k * 4.1) * r * 0.7 * (1 - t * 0.3), 5.5 * (1 - t) * (1 - t) + 0.15, Math.sin(k * 4.1) * r * 0.7);
+        p.rotation.set(t * 9 + k, t * 7, 0);
+      }
     }
 
     for (let i = 0; i < state.nodes.length; i++) {
@@ -807,7 +974,29 @@ export async function createWorld(canvas, options = {}) {
       if (!visual) continue;
       const { root, hitbox, joints, rest } = visual;
       root.visible = !npc.dead;
-      if (npc.dead) continue;
+      if (visual.torch) visual.torch.visible = !npc.dead && npc.torch > 0;
+      // Its own small fire on the edge of the camp, while it sits there and has wood / coal to burn.
+      const restSpot = npc.rest;
+      const smallFire = !npc.dead && npc.task === 'eat_drink_rest' && restSpot?.at === 'outside' && state.incident?.type !== 'storm' &&
+        Math.hypot(npc.x - restSpot.x, npc.z - restSpot.z) < 2.5 && (npc.stock?.wood || 0) + (npc.stock?.coal || 0) > 0;
+      if (smallFire && !visual.fire) visual.fire = makeSmallFire();
+      if (visual.fire) {
+        visual.fire.visible = smallFire;
+        if (smallFire) {
+          // Between the character's spot and the centre, so it does not move when the character turns.
+          const dx = -restSpot.x, dz = 3 - restSpot.z, d = Math.hypot(dx, dz) || 1;
+          visual.fire.position.set(restSpot.x + (dx / d) * 1.1, 0, restSpot.z + (dz / d) * 1.1);
+          visual.fire.userData.flame.scale.set(1, 0.8 + 0.3 * Math.sin(elapsed * 11 + npc.id * 1.7), 1);
+        }
+      }
+      if (npc.dead) { hitbox.position.y = -60; continue; }
+      if (npc.torch > 0) {
+        if (!visual.torch) visual.torch = makeTorch();
+        const h = npc.heading, t = visual.torch;
+        t.visible = true;
+        t.position.set(npc.x + Math.cos(h) * 0.25 - Math.sin(h) * 0.42, 1.25, npc.z + Math.sin(h) * 0.25 + Math.cos(h) * 0.42);
+        t.userData.flame.scale.set(1, 0.85 + 0.25 * Math.sin(elapsed * 13 + npc.id), 1);
+      }
       const motion = state.finished ? 'idle' : npc.phase;
       const walking = motion === 'walk';
       const actuallyMoving = walking && (npc.moveSpeed === undefined || npc.moveSpeed > 0.35);
@@ -852,6 +1041,23 @@ export async function createWorld(canvas, options = {}) {
         limb('Elbow Near', actuallyMoving ? 0.14 * Math.max(0, -cycle) * moveFactor : working && !resting ? 0.15 : 0);
       }
       if (visual.pouch) visual.pouch.rotation.z = ease(visual.pouch.rotation.z, actuallyMoving ? 0.07 * cycle * moveFactor : 0.015 * cycle, 7, dt);
+    }
+
+    // Wolves
+    for (const w of state.wolves || []) {
+      let v = wolves.get(w.id);
+      if (!v) { v = makeWolf(w.id); wolves.set(w.id, v); }
+      const den = WOLF_DENS[w.den] || WOLF_DENS[0];
+      v.root.visible = w.mode !== 'den' || Math.hypot(w.x - den.x, w.z - den.z) > 1.5;
+      if (!v.root.visible) { v.root.position.y = -60; continue; }
+      v.root.position.set(w.x, 0, w.z);
+      v.root.rotation.set(0, -w.heading, 0);
+      const speed = w.moveSpeed || 0;
+      v.phase += dt * (speed > 0.1 ? 3 + speed * 2.2 : 1.2);
+      const swing = speed > 0.1 ? Math.sin(v.phase) * Math.min(0.75, 0.25 + speed * 0.12) : 0;
+      v.legs.forEach((leg, i) => { leg.rotation.z = (i === 0 || i === 3 ? 1 : -1) * swing; });
+      v.head.position.y = 0.9 + (speed > 0.1 ? 0.03 * Math.sin(v.phase * 2) : 0.02 * Math.sin(elapsed * 1.5));
+      v.tail.rotation.z = 0.55 + (speed > 3 ? -0.35 : 0.12 * Math.sin(elapsed * 3 + w.id));
     }
 
     // Camera follow / free-pan target & lock ring
@@ -899,8 +1105,12 @@ export async function createWorld(canvas, options = {}) {
     // Sun, atmosphere & 2-light local PointLight pool
     sun.position.set(focus.x + 42 * Math.cos(angle), 46 * Math.max(0.22, Math.sin(angle)), focus.z - 9);
     sun.target.position.set(focus.x, 0, focus.z);
-    sun.intensity = (0.55 + 2.35 * daylight) * (isStorm ? 0.45 : isFog ? 0.75 : 1);
-    sky.intensity = (0.38 + 0.75 * daylight) * (isStorm ? 0.55 : isFog ? 0.8 : 1);
+    const preStorm = forecast?.type === 'storm' ? pre : 0;
+    const preFog = forecast?.type === 'fog' ? pre : 0;
+    const preDry = forecast?.type === 'drought' ? pre : 0;
+    sun.intensity = (0.55 + 2.35 * daylight) * (isStorm ? 0.45 : isFog ? 0.75 : 1) * (1 - 0.35 * preStorm);
+    sky.intensity = (0.38 + 0.75 * daylight) * (isStorm ? 0.55 : isFog ? 0.8 : 1) * (1 - 0.25 * preStorm);
+    sun.color.setRGB(1, 0.898 - 0.1 * preDry, 0.729 - 0.22 * preDry);
     orb.position.set(115 * Math.cos(angle), 110 * Math.sin(angle), -25);
     orb.visible = daylight > 0.05;
 
@@ -942,9 +1152,10 @@ export async function createWorld(canvas, options = {}) {
     }
 
     if (backdropMat) backdropMat.color.setScalar(0.28 + 0.72 * daylight);
-    scene.fog.near = isFog ? 30 : isStorm ? 45 : 95;
-    scene.fog.far = isFog ? 95 : isStorm ? 130 : 245;
-    scene.fog.color.setRGB((0.12 + 0.55 * daylight) * (isStorm ? 0.55 : 1), (0.15 + 0.52 * daylight) * (isStorm ? 0.58 : 1), (0.18 + 0.48 * daylight) * (isStorm ? 0.65 : 1));
+    scene.fog.near = isFog ? 30 : isStorm ? 45 : 95 - 45 * preFog - 25 * preStorm;
+    scene.fog.far = isFog ? 95 : isStorm ? 130 : 245 - 90 * preFog - 60 * preStorm;
+    const gloom = isStorm ? 1 : 1 - 0.3 * preStorm;
+    scene.fog.color.setRGB((0.12 + 0.55 * daylight) * (isStorm ? 0.55 : gloom) * (1 + 0.08 * preDry), (0.15 + 0.52 * daylight) * (isStorm ? 0.58 : gloom), (0.18 + 0.48 * daylight) * (isStorm ? 0.65 : gloom) * (1 - 0.12 * preDry));
     scene.background.copy(scene.fog.color);
 
     renderer.render(scene, camera);
@@ -953,8 +1164,8 @@ export async function createWorld(canvas, options = {}) {
   const raycaster = new T.Raycaster();
   const pointerNdc = new T.Vector2();
 
-  /** Returns the id of the NPC under the pointer, or -1. */
-  function pickNpcAt(clientX, clientY, targets = pickTargets) {
+  /** Returns the id (userData[key]) of what is under the pointer, or -1. */
+  function pickNpcAt(clientX, clientY, targets = pickTargets, key = 'npcId') {
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return -1;
     pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -964,7 +1175,7 @@ export async function createWorld(canvas, options = {}) {
     for (let i = 0; i < hits.length; i++) {
       let obj = hits[i].object;
       while (obj) {
-        if (typeof obj.userData?.npcId === 'number') return obj.userData.npcId;
+        if (typeof obj.userData?.[key] === 'number') return obj.userData[key];
         obj = obj.parent;
       }
     }
@@ -982,10 +1193,17 @@ export async function createWorld(canvas, options = {}) {
       pitch = Math.max(0.13, Math.min(1.43, pitch + (event.clientY - dragging.y) * 0.004));
       dragging.x = event.clientX;
       dragging.y = event.clientY;
+      options?.onHover?.(null);
     } else if (!(event.buttons & 1)) {
-      canvas.style.cursor = pickNpcAt(event.clientX, event.clientY, hitTargets) >= 0 ? 'pointer' : 'grab';
+      // Hover: characters show their name; wolves show a warning.
+      const id = pickNpcAt(event.clientX, event.clientY, hitTargets);
+      const wolfId = id < 0 ? pickNpcAt(event.clientX, event.clientY, wolfHits, 'wolfId') : -1;
+      const info = id >= 0 ? { kind: 'npc', id } : wolfId >= 0 ? { kind: 'wolf', id: wolfId } : null;
+      canvas.style.cursor = id >= 0 && (options?.canSelect?.(id) ?? true) ? 'pointer' : 'grab';
+      options?.onHover?.(info, event.clientX, event.clientY);
     }
   });
+  canvas.addEventListener('pointerleave', () => options?.onHover?.(null));
   canvas.addEventListener('pointerup', event => {
     if (dragging?.id !== event.pointerId) return;
     const moved = Math.hypot(event.clientX - dragging.startX, event.clientY - dragging.startY);
@@ -1039,6 +1257,7 @@ export async function createWorld(canvas, options = {}) {
     setCameraTarget,
     panCamera,
     getFocus: () => ({ x: focus.x, z: focus.z }),
+    getView: () => ({ x: focus.x, z: focus.z, yaw, dist: camDist }),
     setOwnNpc: id => { ownNpcId = id; },
     getCameraTarget: () => ({ ...cameraTarget }),
     setYaw,

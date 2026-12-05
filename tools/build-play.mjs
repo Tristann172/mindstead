@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
-const [page, license, core, three, dqn, sim, commands, motion, homesteads, world, session, auth, game, glb] = await Promise.all([
+const [page, license, core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game, glb] = await Promise.all([
   read('client/index.html'),
   read('client/vendor/three/LICENSE.txt'),
   read('client/vendor/three/three.core.js'),
@@ -14,6 +14,7 @@ const [page, license, core, three, dqn, sim, commands, motion, homesteads, world
   read('shared/commands.mjs'),
   read('client/motion.mjs'),
   read('client/homesteads.mjs'),
+  read('client/minimap.mjs'),
   read('client/world.mjs'),
   read('client/session.mjs'),
   read('client/auth.mjs'),
@@ -21,7 +22,7 @@ const [page, license, core, three, dqn, sim, commands, motion, homesteads, world
   readFile(new URL('client/model/bo-ho-trang-suong.glb', root)),
 ]);
 
-const source = JSON.stringify({ core, three, dqn, sim, commands, motion, homesteads, world, session, auth, game }).replaceAll('<', '\\u003c');
+const source = JSON.stringify({ core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game }).replaceAll('<', '\\u003c');
 const glbB64 = gzipSync(glb).toString('base64');
 
 const script = `<!--
@@ -48,10 +49,11 @@ try {
   const commands=moduleUrl('commands',{'./sim.mjs':sim});
   const motion=moduleUrl('motion');
   const homesteads=moduleUrl('homesteads',{'ben-three':three,'../shared/sim.mjs':sim});
+  const minimap=moduleUrl('minimap',{'../shared/sim.mjs':sim});
   const world=moduleUrl('world',{'ben-three':three,'../shared/sim.mjs':sim,'./motion.mjs':motion,'./homesteads.mjs':homesteads});
   const session=moduleUrl('session',{'../shared/sim.mjs':sim,'../shared/commands.mjs':commands});
-  const auth=moduleUrl('auth');
-  await import(moduleUrl('game',{'../shared/sim.mjs':sim,'../shared/commands.mjs':commands,'./world.mjs':world,'./session.mjs':session,'./auth.mjs':auth}));
+  const auth=moduleUrl('auth',{'../shared/sim.mjs':sim});
+  await import(moduleUrl('game',{'../shared/sim.mjs':sim,'../shared/commands.mjs':commands,'./world.mjs':world,'./session.mjs':session,'./auth.mjs':auth,'./minimap.mjs':minimap}));
 } catch(error) {
   const loading=document.querySelector('#loading');
   if(loading) loading.textContent='Không mở được cảnh 3D: ' + error.message;

@@ -199,6 +199,7 @@ class RemoteSession extends BaseSession {
       case 'welcome':
         this.retryMs = 1000;
         this.isAdmin = Boolean(msg.you?.isAdmin);
+        this.isObserver = Boolean(msg.you?.observer); // the admin account: no character, watches everyone
         this.account = { id: msg.you?.accountId, name: msg.you?.name };
         this.myAgentId = msg.you?.agentId ?? null;
         this.feedbackCooldownMs = Number(msg.you?.feedbackCooldownMs) || 0;
@@ -287,6 +288,21 @@ class RemoteSession extends BaseSession {
       npc.moveSpeed = pb[4];
       npc.phase = pb[5];
       npc.task = pb[6];
+    }
+    if (b.wolves && this.state.wolves) {
+      const wa = new Map((a.wolves || []).map(r => [r[0], r]));
+      const wb = new Map(b.wolves.map(r => [r[0], r]));
+      for (const w of this.state.wolves) {
+        const pb = wb.get(w.id);
+        if (!pb) continue;
+        const pa = wa.get(w.id) || pb;
+        w.x = pa[1] + (pb[1] - pa[1]) * k;
+        w.z = pa[2] + (pb[2] - pa[2]) * k;
+        let dh = pb[3] - pa[3];
+        dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+        w.heading = pa[3] + dh * k;
+        w.moveSpeed = pb[4];
+      }
     }
   }
 

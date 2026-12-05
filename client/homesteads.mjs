@@ -1,8 +1,8 @@
 // Things in the world that change with the game state and are not part of the baked 3D model:
-// building plots and the houses on them (by level), the 3 seats at the centre fire,
+// building plots and the houses on them (by level), the seats at the centre fire,
 // the extra fruit bushes / wood piles (they shrink as they are picked) and polluted lakes.
 import * as T from 'ben-three';
-import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, isPolluted, houseLevel, plotPrice, centerOpen } from '../shared/sim.mjs';
+import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, isPolluted, houseLevel, plotPrice, centerOpen, lakeAt } from '../shared/sim.mjs';
 
 const mat = (color, extra = {}) => new T.MeshStandardMaterial({ color, roughness: 0.92, ...extra });
 const M = {
@@ -127,11 +127,11 @@ export function createHomesteads(scene, makeLabel) {
   marketTag.scale.set(6.2, 1.2, 1);
   root.add(marketTag);
 
-  // ---- the 3 seats at the centre fire ----
+  // ---- the seats at the centre fire ----
   const centre = OUTPOST_FIRES.find(f => f.id === 'camp_hearth');
   const seatFree = mat(0x8a6a48), seatUsed = mat(0xe0a24a, { emissive: 0x5a3000 });
   const seats = CENTER_SEATS.map(s => { const m = part(CYL, seatFree, s.x, 0.22, s.z, 0.38, 0.44, 0.38); root.add(m); return m; });
-  const centreTag = makeLabel('🔥 Trung tâm · 3 chỗ', '#ffb347');
+  const centreTag = makeLabel(`🔥 Trung tâm · ${CENTER_SEATS.length} chỗ`, '#ffb347');
   centreTag.position.set(centre.x, 5.6, centre.z);
   centreTag.scale.set(7, 1.3, 1);
   root.add(centreTag);
@@ -162,15 +162,46 @@ export function createHomesteads(scene, makeLabel) {
     return { n, items };
   });
 
-  // ---- polluted lakes ----
-  const dirty = NODES.filter(n => n.kind === 'water').map(n => {
+  // ---- polluted lakes: a murky layer over the lake's whole surface (shape taken from the simulation) ----
+  const LAKE_AREAS = {
+    camp_water: { x0: 7, x1: 33, z0: -21, z1: 20, y: 0.2, tagX: 20, tagZ: 0 },
+    marsh_water: { x0: -7, x1: 23, z0: 50, z1: 76, y: 0.18, tagX: 12, tagZ: 63 },
+  };
+  function scumTexture(id, a) {
+    const W = 192, H = Math.round(W * (a.z1 - a.z0) / (a.x1 - a.x0));
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const img = g.createImageData(W, H);
+    for (let j = 0; j < H; j++) {
+      for (let i = 0; i < W; i++) {
+        const x = a.x0 + ((i + 0.5) / W) * (a.x1 - a.x0), z = a.z0 + ((j + 0.5) / H) * (a.z1 - a.z0);
+        if (lakeAt(x, z) !== id) continue;
+        const n = Math.sin(x * 1.3 + z * 0.7) * Math.sin(z * 1.1 - x * 0.4) + 0.35 * Math.sin(x * 3.7 + z * 2.9);
+        const k = (j * W + i) * 4;
+        img.data[k] = 92 + 30 * n; img.data[k + 1] = 96 + 22 * n; img.data[k + 2] = 34 + 8 * n;
+        img.data[k + 3] = n > 0.95 ? 245 : 205;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+  const dirty = NODES.filter(n => n.kind === 'water' && LAKE_AREAS[n.id]).map(n => {
+    const a = LAKE_AREAS[n.id];
     const g = new T.Group();
-    g.position.set(n.x, 0, n.z);
-    const disc = new T.Mesh(new T.CircleGeometry(5.5, 40), new T.MeshBasicMaterial({ color: 0x5b5a1c, transparent: true, opacity: 0.55, depthWrite: false }));
-    disc.rotation.x = -Math.PI / 2; disc.position.y = 0.14;
-    const tag = makeLabel(`☣ ${n.name} ô nhiễm`, '#a8b83a');
-    tag.position.y = 5.0;
-    g.add(disc, tag);
+    const disc = new T.Mesh(new T.PlaneGeometry(a.x1 - a.x0, a.z1 - a.z0), new T.MeshBasicMaterial({ map: scumTexture(n.id, a), transparent: true, opacity: 0.85, depthWrite: false }));
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.set((a.x0 + a.x1) / 2, a.y, (a.z0 + a.z1) / 2);
+    const tag = makeLabel(`☣ ${n.name} bị ô nhiễm`, '#c6d23a');
+    tag.position.set(a.tagX, 6.5, a.tagZ);
+    tag.scale.set(13, 2.4, 1);
+    // A warning post at the drawing spot, where characters come for water.
+    const post = makeLabel('☣ Nước bẩn · không lấy được', '#c6d23a');
+    post.position.set(n.x, 3.2, n.z);
+    post.scale.set(7, 1.3, 1);
+    g.add(disc, tag, post);
     g.visible = false;
     root.add(g);
     return { n, g, disc };
@@ -230,7 +261,7 @@ export function createHomesteads(scene, makeLabel) {
     }
     for (const d of dirty) {
       d.g.visible = isPolluted(state, d.n.id);
-      if (d.g.visible) d.disc.material.opacity = 0.5 + 0.1 * Math.sin(elapsed * 2);
+      if (d.g.visible) d.disc.material.opacity = 0.75 + 0.12 * Math.sin(elapsed * 1.6);
     }
   }
 

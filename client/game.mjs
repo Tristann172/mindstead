@@ -2,18 +2,21 @@ import {
   BIOMES, ACTION_LABELS, HAZARDS, ROCKSLIDE_BLOCK, FEEDBACK_WEIGHT,
   gameClock, describeState, rollingAverageReward, hazardRadius, currentQRow, currentStateKey,
   ambientTemp, houseLevel, capacityOf, HOUSE_LEVELS, N_FEATURES, isPolluted, NODES,
-  leaderboard, sellPrice, buyPrice, STOCK_KEYS, STOCK_NAMES, MARKET_MAX,
+  leaderboard, sellPrice, buyPrice, STOCK_KEYS, STOCK_NAMES, MARKET_CAP, CENTER_SEATS,
   POTION, SEAT_RENT, HOUSE_TAX, SECOND_HOUSE, centerOpen, seatRent,
+  rockslideSite, forecastText, forecastIn, wolvesOut, CRAFT_COSTS, cheapestFreePlot, TORCH, DAY_SECONDS,
+  SKILL_INFO, isNewcomer, SPOIL_RATES, ECONOMY, skillsOn, formatCoins, coinsOf,
 } from '../shared/sim.mjs';
+import { drawMap, mapToWorld, MAP_LEGEND } from './minimap.mjs';
 import { SPEED_STEPS, FEEDBACK_DELTA } from '../shared/commands.mjs';
 import { createWorld } from './world.mjs';
 import { createSession, isOfflineMode } from './session.mjs';
-import { ensureLoggedIn, logout } from './auth.mjs';
+import { ensureLoggedIn, logout, buildSkillPicker, PLAYER_SKILLS } from './auth.mjs';
 
 const $ = selector => document.querySelector(selector);
 const keys = new Set();
 const touches = new Set();
-const DEFAULT_HINT = 'WASD di chuyển camera tự do · Bấm vào nhân vật để khóa góc nhìn · Kéo chuột xoay · Lăn chuột zoom';
+let DEFAULT_HINT = 'WASD di chuyển camera · Trỏ chuột vào nhân vật để xem tên · Bấm vào nhân vật của bạn để theo dõi · Kéo chuột xoay · Lăn chuột zoom';
 
 const loadingEl = $('#loading');
 const netPillEl = $('#net-pill');
@@ -22,13 +25,23 @@ const online = !isOfflineMode();
 let state = null;
 let selectedNpcId = null;
 let lockedNpcId = null;
+let sessionRef = null; // set once the session exists (world callbacks may fire before)
+let uiReady = false; // the HUD is built (hover events can come while the page is still loading)
+
+/** Players can only follow their own character; the admin (and offline play) can watch anyone. */
+const canWatch = id => Boolean(sessionRef) && (sessionRef.isAdmin || (sessionRef.myAgentId != null && id === sessionRef.myAgentId));
 
 // Start loading the 3D scene right away (it loads behind the login screen).
 let worldReady = false;
 const worldPromise = createWorld($('#scene'), {
   onSelectNpc: id => {
-    if (state && findNpc(id)) lockCameraOnNpc(id);
+    const npc = state && findNpc(id);
+    if (!npc) return;
+    if (canWatch(id)) lockCameraOnNpc(id);
+    else setMessage(`Đó là ${npc.name} (${npcRole(npc)}). Bạn chỉ theo dõi được nhân vật của mình.`);
   },
+  canSelect: id => canWatch(id),
+  onHover: (info, x, y) => { if (uiReady) showHoverTip(info, x, y); },
 }).then(w => {
   worldReady = true;
   return w;
@@ -44,6 +57,7 @@ if (online) {
 }
 
 const session = createSession();
+sessionRef = session;
 session.onStatus(status => {
   if (status.needLogin) {
     location.reload(); // shows the login screen again
@@ -95,6 +109,8 @@ const uiCache = {
 const dayLabelEl = $('#day-label');
 const fpsBadgeEl = $('#fps-badge');
 const stockEl = $('#stock');
+const spoilListEl = $('#spoil-list');
+const skillsToggleEl = $('#skills-toggle');
 const shelterEl = $('#shelter');
 const gardenEl = $('#garden');
 const hearthEl = $('#hearth');
@@ -160,11 +176,15 @@ function npcRole(npc) {
   return 'dân làng';
 }
 
-/** NPCs listed in the dock and the drawer: your own agent first, then the 4 villagers. */
+/**
+ * NPCs listed in the dock and the drawer. A player only gets their own character (others: hover to see names).
+ * The admin watches everyone: players online first, then offline players, then villagers.
+ */
 function listedNpcs() {
   const mine = findNpc(session.myAgentId);
-  const villagers = state.npcs.filter(n => n.ownerId == null);
-  return mine ? [mine, ...villagers] : villagers;
+  if (!session.isAdmin) return mine ? [mine] : [];
+  const rank = n => (n.id === session.myAgentId ? 0 : n.ownerId != null ? (n.online ? 1 : 2) : 3) + (n.dead ? 4 : 0);
+  return [...state.npcs].sort((a, b) => rank(a) - rank(b) || a.id - b.id);
 }
 
 // ---------- NPC chips (dock) and cards (drawer), rebuilt when the list changes ----------
@@ -234,7 +254,7 @@ function updateCamHeader(label) {
 
 function lockCameraOnNpc(id, { quiet = false } = {}) {
   const npc = findNpc(id);
-  if (!npc) return;
+  if (!npc || !canWatch(id)) return;
   selectedNpcId = id;
   lockedNpcId = id;
   clearBiomePressed();
@@ -300,12 +320,12 @@ function renderRanking() {
   if (html !== rankHtml) { rankListEl.innerHTML = html; rankHtml = html; }
   const me = findNpc(session.myAgentId);
   const m = state.market?.stock || {};
-  const mhtml = STOCK_KEYS.map(k => `<tr><td>${STOCK_NAMES[k]}</td><td>${Math.floor(m[k] || 0)}/${MARKET_MAX}</td><td>${sellPrice(state, k).toFixed(1)}</td><td>${buyPrice(state, k, me)}</td></tr>`).join('')
+  const mhtml = STOCK_KEYS.map(k => `<tr><td>${STOCK_NAMES[k]}</td><td>${Math.floor(m[k] || 0)}/${MARKET_CAP[k]}</td><td>${sellPrice(state, k).toFixed(1)}</td><td>${buyPrice(state, k, me)}</td></tr>`).join('')
     + `<tr><td>🧪 ${POTION.name} (+1 mạng)</td><td>∞</td><td>—</td><td>${POTION.price}</td></tr>`
-    + `<tr><td>🪑 Thuê ghế (ngày / đêm)</td><td>3 ghế</td><td>—</td><td>${SEAT_RENT.day} / ${SEAT_RENT.night}</td></tr>`;
+    + `<tr><td>🪑 Thuê ghế (ngày / đêm, ngày 1 miễn phí)</td><td>${CENTER_SEATS.length} ghế</td><td>—</td><td>${SEAT_RENT.day} / ${SEAT_RENT.night}</td></tr>`;
   if (mhtml !== marketHtml) { marketListEl.innerHTML = mhtml; marketHtml = mhtml; }
   const open = centerOpen(state);
-  setTextIfChanged(marketNoteEl, 'marketNote', `${open ? `Trung tâm đang mở (ghế giờ này ${seatRent(state)} xu).` : `🔒 Hôm nay trung tâm đóng cửa, mở lại ngày ${state.day + 1}.`} Mở 2 ngày, nghỉ 1 ngày. Kho chung mất 10% nước, 8% thức ăn, 5% gỗ mỗi sáng. Thuế nhà ${HOUSE_TAX} xu × cấp nhà mỗi sáng. Chợ trả ít dần khi kho chung đã nhiều (giữ giá, tránh lạm phát); giá mua luôn cao hơn giá bán. Tổng xu chợ đã trả ${state.market?.paid || 0}, đã thu về ${state.market?.taken || 0}.${me ? ' Giá mua tính theo hạng của nhân vật bạn.' : ''}`);
+  setTextIfChanged(marketNoteEl, 'marketNote', `${open ? `Trung tâm đang mở (ghế giờ này ${seatRent(state)} xu).` : `🔒 Hôm nay trung tâm đóng cửa, mở lại ngày ${state.day + 1}.`} Mở 2 ngày, nghỉ 1 ngày. Kho chung mất 10% nước, 8% thức ăn, 5% gỗ mỗi sáng. Thuế nhà ${HOUSE_TAX} xu × cấp nhà mỗi sáng. Chợ trả ít dần khi kho chung đã nhiều (giữ giá, tránh lạm phát); giá mua = 1,2 × giá bán lúc đó (±20% theo hạng). Tổng xu chợ đã trả ${state.market?.paid || 0}, đã thu về ${state.market?.taken || 0}.${me ? ' Giá mua tính theo hạng của nhân vật bạn.' : ''}`);
 }
 
 function setDrawerOpen(open) {
@@ -320,7 +340,7 @@ function renderInspector() {
   const npc = findNpc(selectedNpcId) || findNpc(session.myAgentId) || state.npcs[0];
   const rl = npc.rl;
   const avg = rollingAverageReward(rl);
-  const titleText = `Tâm trí RL · ${npc.name} — ${npcRole(npc)} (${npc.dead ? '☠ đã mất' : `${livesText(npc)} · ${biomeNameById[npc.currentBiome] || 'Trại'}`})`;
+  const titleText = `Tâm trí RL · ${npc.name} — ${npcRole(npc)}${skillText(npc) ? ` · ${skillText(npc)}` : ''} (${npc.dead ? '☠ đã mất' : `${livesText(npc)} · ${biomeNameById[npc.currentBiome] || 'Trại'}`})`;
   const statsText = `DQN ${N_FEATURES}→64→64→${ACTION_KEYS.length} · ε=${rl.epsilon.toFixed(2)} · Cập nhật: ${rl.updates} · TB: ${avg.toFixed(1)} · Tổng: ${Math.round(rl.totalReward)}`;
   setTextIfChanged(inspTitleEl, 'inspTitle', titleText);
   setTextIfChanged(inspStatsEl, 'inspStats', statsText);
@@ -416,23 +436,241 @@ function renderInspector() {
 }
 
 let shownOwnAgentId = session.myAgentId;
-let ownDeathShown = false;
+let ownWasDead = Boolean(findNpc(session.myAgentId)?.dead);
+let deathDismissed = false;
 const livesText = npc => npc.dead ? '☠' : '❤'.repeat(npc.lives ?? 3) + '🖤'.repeat(Math.max(0, 3 - (npc.lives ?? 3)));
+const skillText = npc => {
+  const info = SKILL_INFO[npc?.skill];
+  return info ? `${info.icon} ${info.name}${state && !skillsOn(state) ? ' (đang tắt)' : ''}` : '';
+};
 
-/** Your character died / was replaced: tell the player and follow the new one. */
-function watchOwnAgent() {
+// ---------- death: your character stays dead until you choose to bring it back ----------
+const deathEl = $('#death');
+const deathInfoEl = $('#death-info');
+const deathErrorEl = $('#death-error');
+const deathReviveEl = $('#death-revive');
+const revivePillEl = $('#revive-pill');
+let deathSkills = null;
+
+function setDeathOpen(open) {
   const own = findNpc(session.myAgentId);
-  if (own?.dead && !ownDeathShown) {
-    ownDeathShown = true;
-    setMessage(`☠ ${own.name} đã mất mạng sau 3 lần kiệt sức. Một nhân vật mới (bắt đầu lại từ đầu) sẽ đến trại sau ít phút.`);
+  if (open && !own?.dead) return;
+  deathEl.hidden = !open;
+  if (!open) return;
+  const d = own.death;
+  deathInfoEl.textContent = d
+    ? `${own.name} (${skillText(own) || 'không nghề'}) đã mất ngày ${d.day} tại ${d.place}. Nguyên nhân cuối: ${d.cause}.`
+    : `${own.name} đã mất sau 3 lần kiệt sức.`;
+  deathErrorEl.textContent = '';
+  if (!deathSkills) deathSkills = buildSkillPicker($('#death-skills'), $('#death-skill-hint'), own.skill);
+  else deathSkills.select(PLAYER_SKILLS.includes(own.skill) ? own.skill : PLAYER_SKILLS[0]);
+  deathReviveEl.focus();
+}
+$('#death-later').addEventListener('click', () => {
+  deathDismissed = true;
+  setDeathOpen(false);
+  revivePillEl.hidden = false;
+  setMessage('Bạn vẫn xem thế giới được. Bấm "☠ Sống lại?" ở góc trên khi muốn quay lại.');
+});
+revivePillEl.addEventListener('click', () => setDeathOpen(true));
+deathReviveEl.addEventListener('click', async () => {
+  deathReviveEl.disabled = true;
+  try {
+    const result = await runCommand({ type: 'revive', skill: deathSkills.value });
+    if (!result.ok) deathErrorEl.textContent = result.message || 'Không sống lại được, thử lại.';
+  } finally {
+    deathReviveEl.disabled = false;
   }
+});
+
+/** Your character died / came back: open the death panel, then follow the new life. */
+function watchOwnAgent() {
   if (session.myAgentId !== shownOwnAgentId) {
     shownOwnAgentId = session.myAgentId;
-    ownDeathShown = false;
     world.setOwnNpc(session.myAgentId);
-    lockCameraOnNpc(session.myAgentId, { quiet: true });
-    setMessage('Nhân vật mới của bạn đã đến trại. Hãy giúp nó sống sót lâu hơn!');
   }
+  const own = findNpc(session.myAgentId);
+  const dead = Boolean(own?.dead);
+  // Updated first: the camera calls below re-render the UI, which comes back here.
+  const wasDead = ownWasDead;
+  ownWasDead = dead;
+  if (dead && !wasDead) deathDismissed = false;
+  if (dead && !deathDismissed && deathEl.hidden) setDeathOpen(true);
+  revivePillEl.hidden = !dead || !deathEl.hidden;
+  if (dead && !wasDead && lockedNpcId === own.id) unlockCamera();
+  if (!dead && wasDead && own) {
+    setDeathOpen(false);
+    lockCameraOnNpc(own.id, { quiet: true });
+    setMessage(`${own.name} đã sống lại với nghề ${skillText(own)}. Hãy giúp nó sống sót lâu hơn!`);
+  }
+}
+
+// ---------- hover name tag ----------
+const hoverTipEl = $('#hover-tip');
+let hoverInfo = null, hoverX = 0, hoverY = 0;
+function showHoverTip(info, x, y) {
+  hoverInfo = info;
+  if (Number.isFinite(x)) { hoverX = x; hoverY = y; }
+  renderHoverTip();
+}
+function renderHoverTip() {
+  if (!hoverInfo || !state) { hoverTipEl.hidden = true; return; }
+  let html = '';
+  if (hoverInfo.kind === 'wolf') {
+    html = '<strong>🐺 Sói hoang</strong><br><small>Đi săn ban đêm và khi sương mù. Đi theo nhóm hoặc cầm đuốc thì an toàn.</small>';
+  } else {
+    const npc = findNpc(hoverInfo.id);
+    if (!npc) { hoverTipEl.hidden = true; return; }
+    const where = biomeNameById[npc.currentBiome] || 'Trại';
+    const extra = session.isAdmin || isMine(npc) ? `<br><small>${escapeHtml(npc.activity || '')}</small>` : '';
+    const skill = skillText(npc);
+    const fresh = isNewcomer(state, npc) ? ' · 🌱 người mới (được hỗ trợ 1 ngày)' : '';
+    html = `<strong>${escapeHtml(npc.name)}</strong> · ${npcRole(npc)}${skill || fresh ? `<br><small>${skill ? `Nghề: ${skill}` : ''}${fresh}</small>` : ''}<br><small>${livesText(npc)} · ${where}${npc.torch > 0 ? ' · 🔦 cầm đuốc' : ''}</small>${extra}`;
+  }
+  if (hoverTipEl.innerHTML !== html) hoverTipEl.innerHTML = html;
+  hoverTipEl.hidden = false;
+  const w = hoverTipEl.offsetWidth, h = hoverTipEl.offsetHeight;
+  hoverTipEl.style.left = `${Math.min(innerWidth - w - 6, hoverX + 14)}px`;
+  hoverTipEl.style.top = `${Math.min(innerHeight - h - 6, hoverY + 16)}px`;
+}
+
+// ---------- alerts: forecast pill, wolves pill and short toasts when something starts ----------
+const forecastPillEl = $('#forecast-pill');
+const wolfPillEl = $('#wolf-pill');
+const toastEl = $('#toast');
+let toastTimer = 0;
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('bad', bad);
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, 6000);
+}
+const gameHours = seconds => Math.max(1, Math.round(seconds / (DAY_SECONDS / 24)));
+let seen = null; // what the last update saw, to announce changes only once
+function renderAlerts(hudNpc) {
+  const f = state.forecast;
+  forecastPillEl.hidden = !f;
+  if (f) setTextIfChanged(forecastPillEl, 'forecast', `⚠ ${forecastText(f)} · còn ~${gameHours(forecastIn(state))} giờ`);
+  const out = wolvesOut(state);
+  wolfPillEl.hidden = !out;
+  if (out) {
+    const mine = findNpc(session.myAgentId);
+    setTextIfChanged(wolfPillEl, 'wolfPill', `🐺 Sói đang đi săn${mine && !mine.dead ? (mine.torch > 0 ? ' · 🔦 nhân vật của bạn có đuốc' : ` · cần ≥${TORCH.minWood} gỗ để mang đuốc`) : ''}`);
+  }
+  const own = findNpc(session.myAgentId);
+  const now = {
+    forecast: f ? `${f.type}:${f.site?.name || ''}` : '',
+    incident: state.incident?.type || 'none',
+    dirty: NODES.filter(n => n.kind === 'water' && isPolluted(state, n.id)).map(n => n.id),
+    wolves: out,
+    bitten: own?.bittenAt || 0,
+  };
+  if (seen) {
+    if (now.forecast && now.forecast !== seen.forecast) toast(`⚠ Dấu hiệu: ${forecastText(f)} (khoảng ${gameHours(forecastIn(state))} giờ nữa).`);
+    if (now.incident !== 'none' && now.incident !== seen.incident) {
+      const rs = rockslideSite(state);
+      toast(`Biến cố: ${state.incident.name}${rs ? ` tại ${rs.name}` : ''}!`, true);
+    }
+    for (const id of now.dirty) if (!seen.dirty.includes(id)) toast(`☣ ${NODES.find(n => n.id === id)?.name} bị ô nhiễm! Phải lấy nước ở hồ khác.`, true);
+    if (now.wolves && !seen.wolves) toast('🐺 Sói bắt đầu đi săn ở các vùng hoang. Ai đi một mình, không có đuốc, dễ bị tấn công.');
+    if (now.bitten && now.bitten !== seen.bitten && own) toast(`🐺 ${own.name} bị sói tấn công!`, true);
+  }
+  seen = now;
+}
+
+// ---------- minimap, large map and crafting list ----------
+const mapPanelEl = $('#map-panel');
+const minimapEl = $('#minimap');
+const bigmapEl = $('#bigmap');
+const bigmapCanvasEl = $('#bigmap-canvas');
+const mapPaneEl = $('#map-pane');
+const craftPaneEl = $('#craft-pane');
+const craftListEl = $('#craft-list');
+const craftOwnerEl = $('#craft-owner');
+$('#map-legend').innerHTML = MAP_LEGEND.map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
+function mapOptions(big) {
+  return { me: session.myAgentId, watched: lockedNpcId, view: world.getView(), big, names: session.isAdmin };
+}
+function renderMaps() {
+  if (!mapPanelEl.classList.contains('min') && !mapPaneEl.hidden) drawMap(minimapEl, state, mapOptions(false));
+  if (!bigmapEl.hidden) drawMap(bigmapCanvasEl, state, mapOptions(true));
+}
+function setBigMapOpen(open) {
+  bigmapEl.hidden = !open;
+  if (open) { drawMap(bigmapCanvasEl, state, mapOptions(true)); $('#bigmap-close').focus(); }
+}
+function setMapTab(tab) {
+  mapPaneEl.hidden = tab !== 'map';
+  craftPaneEl.hidden = tab !== 'craft';
+  $('#tab-map').setAttribute('aria-pressed', String(tab === 'map'));
+  $('#tab-craft').setAttribute('aria-pressed', String(tab === 'craft'));
+  if (mapPanelEl.classList.contains('min')) setMapPanelMin(false);
+  renderUi();
+}
+function setMapPanelMin(min) {
+  mapPanelEl.classList.toggle('min', min);
+  const btn = $('#map-panel-min');
+  btn.textContent = min ? '+' : '–';
+  btn.setAttribute('aria-expanded', String(!min));
+  btn.setAttribute('aria-label', min ? 'Mở bảng' : 'Thu gọn bảng');
+}
+
+const ICONS = { water: '💧', food: '🍎', wood: '🪵', coal: '🪨', reeds: '🌾', herbs: '🌿', relics: '✨' };
+/** Everything a character can build or make, with what it has against what it needs. */
+/** How much of each kind in this store goes bad by tomorrow morning. */
+function renderSpoil(npc) {
+  const s = npc.stock || {};
+  const rows = STOCK_KEYS.filter(k => SPOIL_RATES[k] > 0).map(k => {
+    const pct = Math.round(SPOIL_RATES[k] * 100);
+    const loss = (s[k] || 0) * SPOIL_RATES[k];
+    return { k, pct, loss, text: `${ICONS[k] || k} −${pct}%${loss >= 0.05 ? ` (~${loss.toFixed(1).replace('.', ',')})` : ''}` };
+  });
+  const html = `<span class="spoil-title">Hỏng sau 1 ngày:</span>${rows.map(r => `<span class="need ${r.loss >= 1 ? 'no' : ''}" title="${STOCK_NAMES[r.k]}: mất ${r.pct}% số đang có mỗi sáng">${r.text}</span>`).join('')}<span class="spoil-note">than, cổ vật không hỏng (cổ vật mòn 1 món / ${ECONOMY.relicWearDays} ngày)</span>`;
+  if (spoilListEl.innerHTML !== html) spoilListEl.innerHTML = html;
+  stockEl.title = `Mỗi sáng một phần đồ trong kho bị hỏng: ${rows.map(r => `${STOCK_NAMES[r.k]} ${r.pct}%`).join(', ')}.`;
+}
+
+function renderCrafting(npc) {
+  renderSpoil(npc);
+  if (craftPaneEl.hidden || mapPanelEl.classList.contains('min')) return;
+  const s = npc.stock || {};
+  const coins = Math.floor(npc.coins || 0);
+  const level = houseLevel(npc);
+  const chip = (have, need, label) => `<span class="need ${have >= need ? 'ok' : 'no'}">${label} ${Math.floor(have)}/${need}</span>`;
+  const needs = (cost = {}, coinCost = 0) => [
+    ...Object.entries(cost).map(([k, v]) => chip(s[k] || 0, v, ICONS[k] || k)),
+    ...(coinCost ? [chip(coins, coinCost, '🪙')] : []),
+  ].join('');
+  const affordable = (cost = {}, coinCost = 0) => Object.entries(cost).every(([k, v]) => (s[k] || 0) >= v) && coins >= coinCost;
+  const cheapest = cheapestFreePlot(state);
+  const items = [
+    {
+      icon: '🟫', name: 'Ô đất', done: npc.plotId != null, needs: Number.isFinite(cheapest) ? chip(coins, cheapest, '🪙') : '<span class="need no">Hết ô trống</span>',
+      perk: 'Phải mua đất trước khi xây (6–20 xu, ô gần tài nguyên và chợ đắt hơn).', ok: coins >= cheapest,
+    },
+    ...HOUSE_LEVELS.map(l => ({
+      icon: '🏠', name: `Nhà cấp ${l.level} · ${l.name}`, done: level >= l.level, needs: needs(l.cost, l.coins), perk: l.perk,
+      lock: npc.plotId == null ? 'cần ô đất' : level < l.level - 1 ? `cần nhà cấp ${l.level - 1}` : '', ok: affordable(l.cost, l.coins),
+    })),
+    {
+      icon: '🏡', name: 'Nhà phụ', done: npc.plot2Id != null, needs: needs(SECOND_HOUSE.cost, SECOND_HOUSE.coins) + '<span class="need">+ 1 ô đất</span>',
+      perk: `+${SECOND_HOUSE.capacity} sức chứa, chỗ cất đồ và nghỉ gần nơi làm việc.`, lock: level < SECOND_HOUSE.minLevel ? `cần nhà cấp ${SECOND_HOUSE.minLevel}` : '',
+      ok: affordable(SECOND_HOUSE.cost, SECOND_HOUSE.coins + (Number.isFinite(cheapest) ? cheapest : 0)),
+    },
+    { icon: '🔥', name: 'Bếp đá', done: npc.hasHearth, needs: needs(CRAFT_COSTS.hearth), perk: 'Lửa nhà ấm hơn 40%, đốt ít củi hơn; đêm chỉ đốt 1 than.', lock: level < 1 ? 'cần nhà cấp 1' : '', ok: affordable(CRAFT_COSTS.hearth) },
+    { icon: '🌱', name: 'Vườn rau', done: npc.hasGarden, needs: needs(CRAFT_COSTS.garden), perk: 'Mỗi sáng tưới 1 nước, thu 4 thức ăn (thêm nhờ cổ vật).', lock: level < 1 ? 'cần nhà cấp 1' : '', ok: affordable(CRAFT_COSTS.garden) },
+    { icon: '🔦', name: 'Đuốc', needs: chip(s.wood || 0, TORCH.minWood, '🪵') + '<span class="need">dùng 1</span>', perk: 'Tự đốt khi ra khỏi trại lúc sói đi săn; sói không dám lại gần.', ok: (s.wood || 0) >= TORCH.minWood, auto: true },
+    { icon: '🍵', name: 'Trà thảo dược', needs: needs({ herbs: 1 }), perk: '+25 độ ấm khi bị lạnh (tự pha khi nghỉ).', ok: (s.herbs || 0) >= 1, auto: true },
+    { icon: '🧪', name: POTION.name, needs: chip(coins, POTION.price, '🪙'), perk: 'Hồi 1 mạng. Mua ở chợ trung tâm (khi trung tâm mở cửa).', ok: coins >= POTION.price },
+  ];
+  const html = items.map(it => {
+    const status = it.done ? '✓ đã có' : it.lock ? `🔒 ${it.lock}` : it.ok ? (it.auto ? 'tự dùng' : 'đủ để làm') : 'còn thiếu';
+    const cls = it.done ? 'done' : !it.lock && it.ok ? 'ready' : '';
+    return `<div class="craft-item ${cls}"><div class="craft-title"><span>${it.icon} ${escapeHtml(it.name)}</span><small>${status}</small></div><div class="craft-needs">${it.needs}</div><div class="craft-perk">${escapeHtml(it.perk)}</div></div>`;
+  }).join('');
+  if (craftListEl.innerHTML !== html) craftListEl.innerHTML = html;
+  setTextIfChanged(craftOwnerEl, 'craftOwner', `Đồ của ${npc.id === session.myAgentId ? 'nhân vật bạn' : npc.name}:`);
 }
 
 function renderUi() {
@@ -444,7 +682,7 @@ function renderUi() {
   const dirty = NODES.filter(n => n.kind === 'water' && isPolluted(state, n.id)).map(n => n.name);
   setTextIfChanged(dayLabelEl, 'day', `Ngày ${state.day} · ${gameClock(state.time)} · 🌡${temp}°C${dirty.length ? ` · ☣ ${dirty.join(', ')}` : ''}`);
   setTextIfChanged(stockOwnerEl, 'stockOwner', `Kho ${hudNpc.id === session.myAgentId ? 'của bạn' : hudNpc.name}:`);
-  setTextIfChanged(stockEl, 'stock', `🪙${Math.floor(hudNpc.coins || 0)} · 💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}`);
+  setTextIfChanged(stockEl, 'stock', `🪙${formatCoins(Math.floor(coinsOf(hudNpc) * 10) / 10)} · 💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}`);
   renderRanking();
   const level = houseLevel(hudNpc), next = HOUSE_LEVELS[level];
   const cost = next ? [...Object.entries(next.cost).map(([k, v]) => `${v} ${{ wood: 'gỗ', reeds: 'lau', coal: 'than', herbs: 'thảo dược', relics: 'cổ vật' }[k] || k}`), `${next.coins} xu`].join(', ') : '';
@@ -452,6 +690,11 @@ function renderUi() {
   shelterEl.title = (level ? `${HOUSE_LEVELS[level - 1].name}: ${HOUSE_LEVELS[level - 1].perk}. ` : 'Chưa có nhà. ') + (hudNpc.plotId == null ? 'Phải mua ô đất trước (6–20 xu, ô có đường đi tốt đắt hơn). ' : '') + (next ? `Cấp ${next.level} (${next.name}) cần ${cost}.` : 'Nhà đã hoàn chỉnh.') + (level >= SECOND_HOUSE.minLevel && hudNpc.plot2Id == null ? ` Có thể mua nhà phụ: ô đất + ${SECOND_HOUSE.coins} xu + 6 gỗ, 4 lau.` : '');
   setTextIfChanged(gardenEl, 'garden', hudNpc.hasGarden ? 'Có' : 'Chưa');
   setTextIfChanged(hearthEl, 'hearth', hudNpc.hasHearth ? 'Có' : 'Chưa');
+  renderAlerts(hudNpc);
+  renderMaps();
+  renderCrafting(hudNpc);
+  renderHoverTip();
+  if (setTextIfChanged(skillsToggleEl, 'skillsToggle', `Nghề: ${skillsOn(state) ? 'Bật' : 'Tắt'}`)) skillsToggleEl.setAttribute('aria-pressed', String(skillsOn(state)));
 
   // Speed and priority are shared values: mirror what the server says.
   if (setTextIfChanged(speedEl, 'speed', `${state.speed}×`)) {
@@ -599,7 +842,9 @@ addEventListener('keydown', event => {
     event.preventDefault();
   }
   if (event.code === 'Escape' && !event.repeat) {
-    if (lockedNpcId !== null) unlockCamera();
+    if (!deathEl.hidden) $('#death-later').click();
+    else if (!bigmapEl.hidden) setBigMapOpen(false);
+    else if (lockedNpcId !== null) unlockCamera();
     else if (!drawerEl.hidden) setDrawerOpen(false);
     else if (!rankPanelEl.hidden) setRankOpen(false);
   }
@@ -629,6 +874,30 @@ for (const btn of document.querySelectorAll('[data-cam]')) {
 }
 
 unlockCamBtn.addEventListener('click', () => unlockCamera());
+minimapEl.addEventListener('click', () => setBigMapOpen(true));
+$('#bigmap-close').addEventListener('click', () => setBigMapOpen(false));
+bigmapEl.addEventListener('click', event => { if (event.target === bigmapEl) setBigMapOpen(false); });
+bigmapCanvasEl.addEventListener('click', event => {
+  const p = mapToWorld(bigmapCanvasEl, event.clientX, event.clientY);
+  lockedNpcId = null;
+  clearBiomePressed();
+  world.setCameraTarget({ mode: 'point', x: p.x, z: p.z });
+  updateCamHeader('Camera tự do · bản đồ');
+  setBigMapOpen(false);
+  renderUi();
+});
+$('#tab-map').addEventListener('click', () => setMapTab('map'));
+$('#tab-craft').addEventListener('click', () => setMapTab('craft'));
+$('#map-panel-min').addEventListener('click', () => { setMapPanelMin(!mapPanelEl.classList.contains('min')); renderUi(); });
+forecastPillEl.addEventListener('click', () => {
+  const site = state.forecast?.site;
+  if (!site) return;
+  lockedNpcId = null;
+  world.setCameraTarget({ mode: 'point', x: site.x, z: site.z });
+  updateCamHeader(`Camera tự do · sắp đá lở ở ${site.name}`);
+  renderUi();
+});
+if (matchMedia('(max-width: 860px)').matches) setMapPanelMin(true);
 drawerToggleEl.addEventListener('click', () => setDrawerOpen(drawerEl.hidden));
 rankToggleEl.addEventListener('click', () => setRankOpen(rankPanelEl.hidden));
 $('#drawer-close').addEventListener('click', () => setDrawerOpen(false));
@@ -674,8 +943,8 @@ incPillEl.addEventListener('click', () => {
   let spot;
   let label;
   if (inc === 'rockslide') {
-    spot = ROCKSLIDE_BLOCK;
-    label = 'Đá lở chặn đường Bắc–Tây';
+    spot = rockslideSite(state) || ROCKSLIDE_BLOCK;
+    label = `Đá lở chặn ${spot.name || 'đường'}`;
   } else if (inc === 'drought') {
     focusBiome('lake_camp');
     setMessage('Hạn hán: mạch nước ở trại gần cạn.');
@@ -695,7 +964,7 @@ incPillEl.addEventListener('click', () => {
 });
 
 $('#restart').addEventListener('click', async () => {
-  if (session.mode === 'remote' && !confirm('Bắt đầu ván mới cho TẤT CẢ người chơi? (Agent của người chơi vẫn giữ trí nhớ)')) return;
+  if (session.mode === 'remote' && !confirm('Bắt đầu ván mới cho TẤT CẢ người chơi? (Mọi nhân vật, cả của người chơi, sẽ mất trí nhớ RL)')) return;
   const result = await runCommand({ type: 'restart' });
   if (!result.ok) return;
   if (session.myAgentId != null) lockCameraOnNpc(session.myAgentId, { quiet: true });
@@ -704,6 +973,8 @@ $('#restart').addEventListener('click', async () => {
     focusBiome('lake_camp');
   }
 });
+
+skillsToggleEl.addEventListener('click', () => runCommand({ type: 'skills', value: !skillsOn(state) }));
 
 $('#reset-rl').addEventListener('click', () => {
   if (session.mode === 'remote' && !confirm('Xóa trí nhớ RL của MỌI nhân vật, kể cả của người chơi?')) return;
@@ -722,9 +993,14 @@ window.__GAME__ = {
 };
 
 updateCamHeader('Camera tự do');
+uiReady = true;
 renderUi();
-// Online: start by watching your own character.
-if (session.myAgentId != null) {
+if (session.isAdmin) DEFAULT_HINT = 'WASD di chuyển camera · Bấm vào bất kỳ nhân vật nào để quan sát · Kéo chuột xoay · Lăn chuột zoom';
+hintEl.textContent = DEFAULT_HINT;
+// Online: start by watching your own character (the admin account has none: it starts at the camp).
+if (session.isObserver) {
+  setMessage(`Chào quản trị viên ${session.account?.name || ''}! Bấm vào bất kỳ nhân vật nào (hoặc danh sách bên dưới) để quan sát.`);
+} else if (session.myAgentId != null) {
   lockCameraOnNpc(session.myAgentId, { quiet: true });
   setMessage(`Chào ${session.account?.name || 'bạn'}! Đây là nhân vật của bạn (vòng xanh). Mở "RL & Cài đặt" để khen / nhắc nó.`);
 }

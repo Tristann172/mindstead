@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 const scrypt = promisify(scryptCb);
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
 const SESSION_DAYS = 30;
-const RESERVED_NAMES = ['an kha', 'phúc', 'lành', 'mộc', 'admin', 'quản trị', 'server', 'hệ thống'];
+const RESERVED_NAMES = ['an kha', 'phúc', 'lành', 'mộc', 'hòa', 'sen', 'thảo', 'khang', 'bình', 'admin', 'quản trị', 'server', 'hệ thống'];
 
 export class AuthError extends Error {
   constructor(status, message) {
@@ -31,6 +31,11 @@ export function checkUsername(raw) {
   const key = name.toLocaleLowerCase('vi');
   if (RESERVED_NAMES.includes(key)) throw new AuthError(400, 'Tên này đã được dành riêng, hãy chọn tên khác.');
   return { name, key };
+}
+
+/** The lookup key of a name typed at login (reserved names allowed: the admin account uses one). */
+function usernameKey(raw) {
+  return typeof raw === 'string' ? raw.normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('vi') : '';
 }
 
 function checkPassword(raw) {
@@ -115,13 +120,31 @@ export class Accounts {
     return user;
   }
 
-  async login(rawName, rawPassword) {
-    let user = null;
-    try {
-      user = this.findByKey(checkUsername(rawName).key);
-    } catch {
-      user = null;
+  /**
+   * Makes sure the admin account exists with this password. It has no character of its own:
+   * it watches every player. Its name is reserved, so nobody can register it.
+   */
+  async ensureAdmin(rawName, password) {
+    const name = String(rawName || 'admin').normalize('NFC').trim() || 'admin';
+    const key = usernameKey(name);
+    checkPassword(password);
+    let user = this.findByKey(key);
+    if (!user) {
+      user = { id: this.data.nextId++, name, key, passHash: await hashPassword(password), isAdmin: true, createdAt: new Date().toISOString() };
+      this.data.users.push(user);
+      await this.save();
+      return { user, created: true };
     }
+    let changed = false;
+    if (!user.isAdmin) { user.isAdmin = true; changed = true; }
+    if (!(await verifyPassword(password, user.passHash))) { user.passHash = await hashPassword(password); changed = true; }
+    if (changed) await this.save();
+    return { user, created: false };
+  }
+
+  async login(rawName, rawPassword) {
+    const key = usernameKey(rawName);
+    const user = key ? this.findByKey(key) : null;
     const password = typeof rawPassword === 'string' ? rawPassword.slice(0, 128) : '';
     const ok = await verifyPassword(password, user ? user.passHash : this.dummyHash);
     if (!user || !ok) throw new AuthError(401, 'Sai tên đăng nhập hoặc mật khẩu.');

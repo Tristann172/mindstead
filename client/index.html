@@ -116,6 +116,65 @@
   .lessons li{margin:2px 0}
   .log{color:#bfcfbe;padding-top:8px;font-size:12.5px}.log summary{cursor:pointer}.log ul{margin:6px 0 0;padding-left:18px;font-size:12px}
 
+  .hud-row3{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px}
+  .pill.warn{background:rgba(120,84,30,0.92);border-color:#f2b54e;color:#ffeccc}
+  .pill.wolf{background:rgba(92,36,36,0.9);border-color:#e0735f;color:#ffdcd3}
+  .pill.dead{background:rgba(60,40,48,0.92);border-color:#c98fa0;color:#ffe3ea}
+  .skill-field{border:1px solid rgba(124,152,130,0.45);border-radius:8px;padding:6px 8px 8px;margin:0}
+  .skill-field legend{font-size:12.5px;color:#c9d7c9;padding:0 4px}
+  .skill-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+  .skill-grid button{display:flex;flex-direction:column;align-items:center;gap:1px;min-height:50px;padding:4px 2px;font-size:11.5px;line-height:1.15;text-align:center}
+  .skill-grid button span{font-size:18px;line-height:1}
+  .skill-grid button[aria-checked="true"]{background:rgba(104,82,55,0.95);border-color:#e5bf7d;color:#fff2d6}
+  .skill-hint{margin:5px 0 0;min-height:1.2em;font-size:11.5px;color:#c7d8cb}
+  .death{position:absolute;inset:0;z-index:40;display:grid;place-items:center;background:rgba(10,8,10,0.6);padding:12px}
+  .death-card{width:min(420px,100%);padding:18px 18px 14px;display:flex;flex-direction:column;gap:8px}
+  .death-card h2{margin:0;font:600 22px/1.2 'Cambria','Times New Roman',serif;color:#f0b8c4}
+  .death-info{margin:0;font-size:13px;color:#e9dccb;line-height:1.5}
+  .death-sub{margin:0;font-size:12.5px;color:#c7d8cb;line-height:1.5}
+  .death-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:2px}
+  .death-actions button.primary{min-height:40px;padding:0 18px;font-weight:600;background:rgba(104,82,55,0.95);border-color:#e5bf7d;color:#fff2d6}
+  .toast{position:absolute;bottom:104px;left:50%;transform:translateX(-50%);z-index:28;padding:8px 14px;font-size:13px;color:#fff2d6;max-width:min(560px,92vw);text-align:center;pointer-events:none;transition:opacity .3s}
+  .toast.bad{border-color:#e0735f}
+  .hover-tip{position:fixed;z-index:35;pointer-events:none;padding:5px 9px;font-size:12px;line-height:1.35;max-width:260px;color:#f3ead6}
+  .hover-tip strong{color:#f4ce90}
+  .hover-tip small{color:#b9cbbd}
+
+  .map-panel{position:absolute;left:12px;bottom:96px;width:244px;padding:8px;z-index:11;font-size:12px}
+  .map-panel-head{display:flex;gap:4px;align-items:center}
+  .map-panel-head button{min-height:28px;padding:3px 8px;font-size:12px}
+  .map-panel-head .cam-unlock{margin-left:auto;font-size:18px;padding:0 6px}
+  .map-panel-body{margin-top:6px}
+  .map-panel.min .map-panel-body{display:none}
+  .map-panel canvas,.bigmap canvas{position:static;inset:auto;height:auto;touch-action:manipulation;display:block;width:100%;aspect-ratio:1;border-radius:8px;background:#1b2a22}
+  #minimap{cursor:zoom-in}
+  .craft-owner{margin:0 0 5px;color:#9fd8b4;font-weight:600}
+  .spoil{display:flex;flex-wrap:wrap;gap:3px;align-items:center;margin:0 0 6px;padding:5px 6px;border-radius:7px;background:rgba(10,18,15,0.45);font-size:11px}
+  .spoil-title{color:#f4ce90;font-weight:600;margin-right:2px}
+  .spoil .need{background:rgba(66,90,74,0.45)}
+  .spoil .need.no{background:rgba(128,58,44,0.5)}
+  .spoil-note{flex-basis:100%;color:#9fb5a5;font-size:10.5px}
+  .craft-list{max-height:min(46dvh,340px);overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding-right:2px}
+  .craft-item{background:rgba(28,44,36,0.78);border:1px solid rgba(112,140,118,0.4);border-radius:7px;padding:5px 7px}
+  .craft-item.done{opacity:.6}
+  .craft-item.ready{border-color:#9fe0a8}
+  .craft-title{display:flex;justify-content:space-between;gap:6px;font-weight:600;color:#f4ce90}
+  .craft-title small{font-weight:500;color:#b9cbbd;white-space:nowrap}
+  .craft-needs{display:flex;flex-wrap:wrap;gap:3px;margin:3px 0 2px}
+  .need{font-size:11px;padding:1px 5px;border-radius:5px;font-variant-numeric:tabular-nums}
+  .need.ok{background:rgba(66,118,74,0.5)}
+  .need.no{background:rgba(128,58,44,0.5)}
+  .craft-perk{color:#c9d7c9;font-size:11px}
+  .bigmap{position:absolute;inset:0;z-index:30;display:grid;place-items:center;background:rgba(8,12,10,0.55);padding:12px}
+  .bigmap-card{padding:12px;width:min(92vw,calc(100dvh - 130px));display:flex;flex-direction:column;gap:8px}
+  .bigmap-head{display:flex;align-items:center;gap:10px}
+  .bigmap-head h3{margin:0;font:600 16px/1.2 'Cambria','Times New Roman',serif;color:#f4ce90}
+  .bigmap-head span{font-size:12px;color:#b9cbbd}
+  .bigmap-head button{margin-left:auto}
+  #bigmap-canvas{cursor:crosshair}
+  .legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:#d5e0d5}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+
   .touch{display:none;position:absolute;left:12px;bottom:92px;z-index:12;pointer-events:auto}
   .pad{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
   .pad button{min-width:40px;min-height:40px;padding:0}
@@ -130,6 +189,7 @@
     .dock-bar{padding:5px 6px;gap:5px}
     .drawer{top:8px;right:8px;width:calc(100vw - 16px);max-height:calc(100dvh - 120px)}
     .touch{display:block;bottom:108px;left:8px}
+    .map-panel{left:8px;bottom:auto;top:104px;width:190px}
   }
 </style>
 </head>
@@ -153,6 +213,11 @@
       <label id="auth-pass2-row" hidden>Nhập lại mật khẩu
         <input id="auth-pass2" type="password" autocomplete="new-password" minlength="6" maxlength="128">
       </label>
+      <fieldset id="auth-skill-row" class="skill-field" hidden>
+        <legend>Chọn nghề</legend>
+        <div id="auth-skills" class="skill-grid" role="radiogroup" aria-label="Nghề của nhân vật"></div>
+        <p class="skill-hint" id="auth-skill-hint"></p>
+      </fieldset>
       <p id="auth-error" class="auth-error" role="alert"></p>
       <button id="auth-submit" type="submit" class="primary">Đăng nhập</button>
       <p class="auth-hint">Tên dài 3–20 ký tự, mật khẩu ít nhất 6 ký tự.</p>
@@ -172,7 +237,28 @@
       <span id="stock"></span>
       <span>Nhà <strong id="shelter"></strong> · Vườn <strong id="garden"></strong> · Bếp <strong id="hearth"></strong></span>
     </div>
+    <div class="hud-row3">
+      <button id="forecast-pill" class="pill warn" type="button" title="Dấu hiệu biến cố sắp tới" hidden></button>
+      <span id="wolf-pill" class="pill wolf" hidden>🐺 Sói đang đi săn</span>
+      <button id="revive-pill" class="pill dead" type="button" title="Mở bảng hồi sinh" hidden>☠ Nhân vật đã mất · Sống lại?</button>
+    </div>
   </div>
+  <div id="death" class="death" hidden>
+    <div class="death-card glass" role="dialog" aria-modal="true" aria-labelledby="death-title">
+      <h2 id="death-title">☠ Nhân vật đã mất</h2>
+      <p id="death-info" class="death-info"></p>
+      <p class="death-sub">Sống lại thì nhân vật bắt đầu lại từ đầu: đồ đạc, nhà và trí nhớ RL đều mất. Ngày đầu được hỗ trợ người mới 🌱: đủ xu mua ô đất rẻ nhất, không bị thuế xếp hạng, chợ mua đúng giá gốc. Chọn nghề cho đời mới:</p>
+      <div id="death-skills" class="skill-grid" role="radiogroup" aria-label="Nghề cho nhân vật mới"></div>
+      <p class="skill-hint" id="death-skill-hint"></p>
+      <p id="death-error" class="auth-error" role="alert"></p>
+      <div class="death-actions">
+        <button id="death-later" type="button">Để sau, xem tiếp</button>
+        <button id="death-revive" type="button" class="primary">Sống lại</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast" class="toast glass" role="status" aria-live="polite" hidden></div>
+  <div id="hover-tip" class="hover-tip glass" hidden></div>
 
   <div class="hud-tr">
     <span id="net-pill" class="glass cam-pill net-pill" role="status" aria-live="polite">Đang kết nối…</span>
@@ -196,7 +282,7 @@
   </div>
 
   <div class="dock-bottom">
-    <div class="hint" id="hint">WASD di chuyển camera tự do · Bấm vào nhân vật để khóa góc nhìn · Kéo chuột xoay · Lăn chuột zoom</div>
+    <div class="hint" id="hint">WASD di chuyển camera · Trỏ chuột vào nhân vật để xem tên · Kéo chuột xoay · Lăn chuột zoom</div>
     <div class="dock-bar glass">
       <div class="chips" id="people" aria-label="Chọn nhân vật để khóa camera"></div>
       <span class="sep" aria-hidden="true"></span>
@@ -209,6 +295,34 @@
         <button id="map-out" class="zoom-btn" type="button" aria-label="Thu nhỏ bản đồ">−</button>
         <button id="map-in" class="zoom-btn" type="button" aria-label="Phóng to bản đồ">+</button>
       </div>
+    </div>
+  </div>
+
+  <aside class="map-panel glass" id="map-panel" aria-label="Bản đồ nhỏ và danh mục chế tạo">
+    <div class="map-panel-head">
+      <button type="button" id="tab-map" aria-pressed="true">🗺 Bản đồ</button>
+      <button type="button" id="tab-craft" aria-pressed="false">🛠 Chế tạo</button>
+      <button type="button" id="map-panel-min" class="cam-unlock" aria-label="Thu gọn bảng" aria-expanded="true">–</button>
+    </div>
+    <div class="map-panel-body">
+      <div id="map-pane"><canvas id="minimap" width="240" height="240" title="Bấm để mở bản đồ lớn"></canvas></div>
+      <div id="craft-pane" hidden>
+        <p class="craft-owner" id="craft-owner"></p>
+        <div class="spoil" id="spoil-list"></div>
+        <div class="craft-list" id="craft-list"></div>
+      </div>
+    </div>
+  </aside>
+
+  <div class="bigmap" id="bigmap" role="dialog" aria-modal="true" aria-label="Bản đồ thế giới" hidden>
+    <div class="bigmap-card glass">
+      <div class="bigmap-head">
+        <h3>🗺 Bản đồ thế giới</h3>
+        <span>Bấm vào một chỗ để đưa camera tới đó</span>
+        <button id="bigmap-close" type="button">Đóng</button>
+      </div>
+      <canvas id="bigmap-canvas" width="720" height="720"></canvas>
+      <div class="legend" id="map-legend"></div>
     </div>
   </div>
 
@@ -259,6 +373,7 @@
       <button id="beacon-btn" type="button">Cắm biển cảnh báo</button>
       <button id="restart" type="button" data-admin>Ván mới</button>
       <button id="reset-rl" type="button" data-admin>Reset RL</button>
+      <button id="skills-toggle" type="button" data-admin aria-pressed="true" title="Bật / tắt thưởng thêm theo nghề cho mọi nhân vật">Nghề: Bật</button>
     </div>
 
     <div class="status-grid" id="people-details"></div>

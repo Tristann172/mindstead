@@ -6,7 +6,7 @@
 //  - Normal players can only reward / punish their OWN agent.
 //  - The environment (incidents, beacons, resource priority, speed, new round, RL reset) is automatic
 //    or admin-only.
-import { createGame, stepGame, log, addPlayerAgent, findNpc, startNewRound } from '../shared/sim.mjs';
+import { createGame, stepGame, log, addPlayerAgent, revivePlayerAgent, findNpc, startNewRound, SKILL_INFO } from '../shared/sim.mjs';
 import { ADMIN_COMMANDS, applyCommand, motionFrame, publicState, sanitizeCommand } from '../shared/commands.mjs';
 import { loadWorld, saveWorld } from './storage.mjs';
 
@@ -77,23 +77,24 @@ export class Room {
     for (let i = 0; i < this.state.speed; i++) stepGame(this.state, dt);
   }
 
-  /** When everyone is exhausted, start a new round after a pause; every agent keeps what it learned. */
+  /** When everyone is exhausted, start a new round after a pause; agents still alive keep what they learned. */
   handleGameOver(now) {
     if (!this.gameOverAt) {
       this.gameOverAt = now;
       return;
     }
     if (now - this.gameOverAt < RESTART_AFTER_GAME_OVER_MS) return;
-    this.state = startNewRound(this.state, { keepVillagerMemory: true });
-    log(this.state, 'Ván mới tự bắt đầu. Mọi nhân vật vẫn giữ những gì đã học.');
+    this.state = startNewRound(this.state, { keepMemory: true });
+    log(this.state, 'Ván mới tự bắt đầu. Ai còn sống giữ những gì đã học, ai đã chết bắt đầu lại từ đầu.');
     this.gameOverAt = 0;
     this.broadcast(this.stateMessage());
   }
 
   /** Makes sure the account has its agent in the world (called on register and login). */
-  ensureAgent(user) {
+  ensureAgent(user, skill) {
+    if (user.isAdmin) return null; // the admin account only watches
     const before = this.state.npcs.length;
-    const npc = addPlayerAgent(this.state, user.id, user.name);
+    const npc = addPlayerAgent(this.state, user.id, user.name, skill);
     if (this.state.npcs.length !== before) {
       console.log(`[room] Tạo agent #${npc.id} cho ${user.name}`);
       this.broadcast(this.stateMessage());
@@ -118,7 +119,7 @@ export class Room {
     console.log(`[room] ${user.name} vào${isAdmin ? ' (ADMIN)' : ''} · đang online: ${this.onlineAccounts().size}`);
     this.send(socket, {
       t: 'welcome',
-      you: { accountId: user.id, name: user.name, agentId: agent.id, isAdmin, feedbackCooldownMs: isAdmin ? 0 : FEEDBACK_COOLDOWN_MS },
+      you: { accountId: user.id, name: user.name, agentId: agent?.id ?? null, isAdmin, observer: Boolean(user.isAdmin), feedbackCooldownMs: isAdmin ? 0 : FEEDBACK_COOLDOWN_MS },
       state: this.statePayload(),
       motion: motionFrame(this.state),
       players: this.onlineAccounts().size,
@@ -166,6 +167,15 @@ export class Room {
     if (ADMIN_COMMANDS.has(cmd.type) && !player.isAdmin) {
       console.log(`[room] ${who}: ${cmd.type} → từ chối (không phải admin)`);
       return reply(false, 'Chỉ quản trị viên mới được thay đổi môi trường.');
+    }
+
+    if (cmd.type === 'revive') {
+      if (player.user.isAdmin) return reply(false, 'Tài khoản quản trị không có nhân vật.');
+      const npc = revivePlayerAgent(this.state, player.user.id, cmd.skill);
+      console.log(`[room] ${who}: revive (${cmd.skill}) → ${npc ? 'OK' : 'từ chối'}`);
+      if (!npc) return reply(false, 'Nhân vật của bạn vẫn còn sống.');
+      this.broadcast(this.stateMessage());
+      return reply(true, `${npc.name} đã sống lại với nghề ${SKILL_INFO[npc.skill]?.name || npc.skill}. Hãy giúp nó sống sót lâu hơn!`);
     }
 
     if (cmd.type === 'feedback' && !player.isAdmin) {

@@ -7,6 +7,8 @@
 //   HOST             bind address (default 0.0.0.0)
 //   ADMIN_KEY        key that unlocks admin-only commands (environment, speed, new game, reset RL).
 //                    If missing, a random key is generated and printed at start-up.
+//   ADMIN_USER       name of the admin account (default "admin"). It has no character and can watch every player.
+//   ADMIN_PASSWORD   its password (default: ADMIN_KEY)
 //   SAVE_FILE        where the world is saved (default data/world.json)
 //   ACCOUNTS_FILE    where accounts and login sessions are saved (default data/accounts.json)
 //   ALLOWED_ORIGINS  comma-separated list of origins allowed to open the WebSocket / call the API
@@ -203,7 +205,7 @@ async function readJsonBody(req, limit = 2048) {
   }
 }
 
-const publicUser = user => ({ id: user.id, name: user.name });
+const publicUser = user => ({ id: user.id, name: user.name, admin: Boolean(user.isAdmin) });
 
 async function handleApi(req, res, path) {
   if (path === '/api/me' && req.method === 'GET') {
@@ -242,7 +244,7 @@ async function handleApi(req, res, path) {
         throw error;
       }
     }
-    room.ensureAgent(user);
+    room.ensureAgent(user, path === '/api/register' ? body?.skill : undefined);
     const { token, maxAge } = await accounts.createSession(user.id);
     console.log(`[accounts] ${path === '/api/register' ? 'Tạo tài khoản' : 'Đăng nhập'}: ${user.name} (#${user.id})`);
     return sendJson(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(req, token, maxAge) });
@@ -253,6 +255,16 @@ async function handleApi(req, res, path) {
 
 const accounts = new Accounts(ACCOUNTS_FILE);
 await accounts.load();
+{
+  const adminUser = process.env.ADMIN_USER || 'admin';
+  const adminPassword = process.env.ADMIN_PASSWORD || ADMIN_KEY;
+  try {
+    const { user, created } = await accounts.ensureAdmin(adminUser, adminPassword);
+    console.log(`[accounts] Tài khoản quản trị "${user.name}" ${created ? 'đã được tạo' : 'sẵn sàng'} (mật khẩu: ADMIN_PASSWORD, mặc định là ADMIN_KEY).`);
+  } catch (error) {
+    console.warn(`[accounts] Không tạo được tài khoản quản trị: ${error.message}`);
+  }
+}
 // Failed logins: 8 per account and 40 per IP every 15 minutes. New accounts: 30 per IP per hour.
 const failedByName = new AttemptLimiter({ max: 8, windowMs: 15 * 60_000 });
 const failedByIp = new AttemptLimiter({ max: 40, windowMs: 15 * 60_000 });
@@ -329,7 +341,7 @@ wss.on('connection', ws => {
       if (hello?.t !== 'hello') return ws.close(4001, 'bad hello');
       clearTimeout(helloTimer);
       joined = true;
-      room.join(ws, { user: ws.user, isAdmin: isAdminKey(hello.adminKey) });
+      room.join(ws, { user: ws.user, isAdmin: Boolean(ws.user.isAdmin) || isAdminKey(hello.adminKey) });
       return;
     }
     if (!room.handleMessage(ws, text)) ws.close(4008, 'too many messages');
@@ -339,13 +351,17 @@ wss.on('connection', ws => {
     clearTimeout(helloTimer);
     room.leave(ws);
   });
-  ws.on('error', () => ws.terminate());
+  ws.on('error', error => {
+    console.warn(`[ws] Lỗi kết nối của ${ws.user?.name || '?'}: ${error.message}`);
+    ws.terminate();
+  });
 });
 
 // Drop connections that stopped answering (closed laptop, lost network…).
 const heartbeat = setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.isAlive) {
+      console.log(`[ws] ${ws.user?.name || '?'} không phản hồi, ngắt kết nối.`);
       ws.terminate();
       continue;
     }

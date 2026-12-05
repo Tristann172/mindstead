@@ -16,6 +16,8 @@ import {
   currentStateKey,
   currentQRow,
   saveableRl,
+  SKILL_INFO,
+  setSkillsOn,
 } from './sim.mjs';
 
 export const FEEDBACK_DELTA = 15;
@@ -27,7 +29,7 @@ export const PRIORITY_VALUES = ['balanced', 'water', 'food', 'shelter', 'coal'];
  * Commands that change the shared environment. In the online world only admins may use them;
  * normal players can only reward or punish their own agent ('feedback').
  */
-export const ADMIN_COMMANDS = new Set(['speed', 'restart', 'resetRL', 'priority', 'incident', 'beacon']);
+export const ADMIN_COMMANDS = new Set(['speed', 'restart', 'resetRL', 'priority', 'incident', 'beacon', 'skills']);
 
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -59,6 +61,10 @@ export function sanitizeCommand(raw) {
     case 'restart':
     case 'resetRL':
       return { type: raw.type };
+    case 'skills':
+      return typeof raw.value === 'boolean' ? { type: 'skills', value: raw.value } : null;
+    case 'revive':
+      return typeof raw.skill === 'string' && Object.hasOwn(SKILL_INFO, raw.skill) ? { type: 'revive', skill: raw.skill } : null;
     default:
       return null;
   }
@@ -99,10 +105,16 @@ export function applyCommand(state, cmd, actor = 'Người chơi') {
       setSpeed(state, cmd.value);
       return { ok: true, message: `Tốc độ ${state.speed}×`, state };
     case 'restart':
-      return { ok: true, message: 'Ván mới bắt đầu. Agent của người chơi vẫn giữ trí nhớ.', state: startNewRound(state) };
+      return { ok: true, message: 'Ván mới bắt đầu. Mọi nhân vật (cả của người chơi) bắt đầu lại từ đầu.', state: startNewRound(state) };
     case 'resetRL':
       resetRL(state);
-      return { ok: true, message: 'Đã đặt lại trí nhớ RL của cả 4 NPC.', state };
+      return { ok: true, message: 'Đã đặt lại trí nhớ RL của mọi nhân vật.', state };
+    case 'skills':
+      setSkillsOn(state, cmd.value);
+      return { ok: true, message: cmd.value ? 'Đã bật nghề nghiệp.' : 'Đã tắt nghề nghiệp (không ai được thưởng thêm theo nghề).', state };
+    case 'revive':
+      // Handled by the server room, which knows whose character it is.
+      return { ok: false, message: 'Chỉ dùng được trong thế giới online.', state };
     default:
       return { ok: false, message: 'Lệnh không hợp lệ.', state };
   }
@@ -143,6 +155,8 @@ export function motionFrame(state) {
       n.phase,
       n.task,
     ]),
+    // Wolves as [id, x, z, heading, speed].
+    wolves: (state.wolves || []).map(w => [w.id, Math.round(w.x * 100) / 100, Math.round(w.z * 100) / 100, Math.round(w.heading * 1000) / 1000, Math.round((w.moveSpeed ?? 0) * 100) / 100]),
   };
 }
 
