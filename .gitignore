@@ -13,3 +13,6 @@ data/
 
 # Local secrets
 .env
+
+# Overnight simulation reports (tools/overnight-sim.mjs)
+reports/

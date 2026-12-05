@@ -1,0 +1,49 @@
+# Overnight simulation: runs a few worlds headless (tools/overnight-sim.mjs) and reports whether people can live in them.
+# Start it by hand (Actions tab, once this file is on the default branch) or by pushing to collab with "[sim]" in the commit message.
+# Each world runs up to ~5.5 hours. The report shows on the run page; report.md, days.csv, summary.json and world.json
+# (a save the server can load) are kept as artifacts for 14 days.
+name: Mô phỏng xuyên đêm
+
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Số ngày game mỗi thế giới
+        default: '200'
+      players:
+        description: Số người chơi giả lập
+        default: '3'
+  push:
+    branches: [collab]
+
+jobs:
+  sim:
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[sim]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        world: [1, 2, 3]
+    env:
+      SIM_DAYS: ${{ inputs.days || '200' }}
+      SIM_PLAYERS: ${{ inputs.players || '3' }}
+      SIM_MINUTES: '320'
+      SIM_OUT: reports/world-${{ matrix.world }}
+      SIM_LABEL: thế giới ${{ matrix.world }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Chạy mô phỏng
+        run: node tools/overnight-sim.mjs
+      - name: Báo cáo
+        if: always()
+        run: cat "$SIM_OUT/report.md" >> "$GITHUB_STEP_SUMMARY" || echo "Không có báo cáo." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mo-phong-the-gioi-${{ matrix.world }}
+          path: reports/world-${{ matrix.world }}
+          retention-days: 14
