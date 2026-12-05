@@ -60,12 +60,12 @@ export const HOUSE_PLOTS = HAMLET_GROUPS.flatMap(g =>
 export const NODES = [
   { id: 'camp_water', name: 'Hồ Trăng Sương', x: 6.6, z: -12.6, kind: 'water', maximum: 99, amount: 99, rate: 0, biomeId: 'lake_camp' },
   { id: 'marsh_water', name: 'Hồ Đầm Lầy', x: 7.4, z: 49.6, kind: 'water', maximum: 99, amount: 99, rate: 0, biomeId: 'reed_marsh' },
-  { id: 'camp_food', name: 'Vườn quả', x: -14.5, z: 9.6, kind: 'food', maximum: 10, amount: 10, rate: 2.8, biomeId: 'lake_camp' },
+  { id: 'camp_food', name: 'Vườn quả', x: -14.5, z: 9.6, kind: 'food', maximum: 15, amount: 15, rate: 4.5, biomeId: 'lake_camp' },
   { id: 'berry_nw', name: 'Bụi mâm xôi Tây Bắc', x: -28, z: -40, kind: 'food', maximum: 12, amount: 12, rate: 3.75, biomeId: 'lake_camp' },
   { id: 'berry_sw', name: 'Bụi dâu Tây Nam', x: -40, z: 32, kind: 'food', maximum: 12, amount: 12, rate: 3.75, biomeId: 'lake_camp' },
   { id: 'berry_ne', name: 'Cây sim Đông Bắc', x: 34, z: -43, kind: 'food', maximum: 12, amount: 12, rate: 3.75, biomeId: 'lake_camp' },
   { id: 'berry_se', name: 'Bụi việt quất Đông Nam', x: 52, z: 37, kind: 'food', maximum: 12, amount: 12, rate: 3.75, biomeId: 'lake_camp' },
-  { id: 'camp_wood', name: 'Rừng gỗ rơi', x: -14.0, z: -6.2, kind: 'wood', maximum: 10, amount: 10, rate: 2.8, biomeId: 'lake_camp' },
+  { id: 'camp_wood', name: 'Rừng gỗ rơi', x: -14.0, z: -6.2, kind: 'wood', maximum: 15, amount: 15, rate: 4.5, biomeId: 'lake_camp' },
   { id: 'deep_wood', name: 'Gỗ thông cổ thụ', x: 1.2, z: -67.8, kind: 'wood', yield: 2, maximum: 24, amount: 24, rate: 6, biomeId: 'deep_forest' },
   { id: 'wood_nw', name: 'Bãi gỗ Tây Bắc', x: -48, z: -36, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'lake_camp' },
   { id: 'wood_sw', name: 'Bãi gỗ Tây Nam', x: -49, z: 29, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'lake_camp' },
@@ -507,11 +507,8 @@ export const REWARDS = {
   wolfBite: -18, // bitten by a wolf while walking alone
   stormExposedPerSec: 0.8, // out in a storm instead of sheltering in its own house or at a centre seat
   stormNoShelter: -10, // sat out a storm by a fire in the open
-  boardReadNew: 2, // visited notice board and discovered open orders
   boardPost: 2, // posted a valid commission or barter order
   boardAccept: 2, // claimed an open order from the notice board
-  boardFulfillMin: 10, // delivered an order at the notice board (scales up to 18)
-  boardFulfillMax: 18,
   orderFulfilledPoster: 6, // poster receives needed goods from another character
   boardWasted: -4, // visited notice board with nothing to post, claim, or turn in
 };
@@ -554,7 +551,7 @@ const fuelUnits = s => (s.wood || 0) + (s.coal || 0) * ECONOMY.coalWood;
  * (coal and herbs: alive / 4, so with 12 alive the mine and the herbs give x3, the rest x2).
  */
 export const POP_BASELINE = 6;
-export const POP_BASELINE_BY_KIND = { coal: 4, herbs: 4 };
+export const POP_BASELINE_BY_KIND = { coal: 4, herbs: 4, reeds: 4 };
 export const POP_SCALE_MAX = 4;
 const aliveCount = state => state.npcs.filter(n => !n.dead).length;
 export const popScale = (state, kind = null, alive = aliveCount(state)) =>
@@ -810,7 +807,79 @@ export function houseWorth(npc) {
   return Math.round(worth);
 }
 
-const newMarket = () => ({ stock: { water: 6, food: 6, wood: 6, coal: 2, reeds: 2, herbs: 2, relics: 0 }, lots: {}, paid: 0, taken: 0 });
+// ---------- giving a house back ----------
+/**
+ * A character whose house (or bare plot) turns out to be in a bad spot can give it back for 80% of what went into it
+ * (plot price, coins and goods of every level, hearth and garden) and settle somewhere better.
+ * "Bad spot": from its own gathering history, a free plot it could afford would cut its average trip by 25% and
+ * at least 6 m. It needs some history first (20 gathers), and one sale per 2 days at most.
+ */
+export const HOUSE_RESALE = { share: 0.8, better: 0.75, minGain: 6, minGathers: 20, cooldown: DAY_SECONDS * 2, reward: 4 };
+const goodsWorth = cost => Object.entries(cost).reduce((a, [k, v]) => a + v * (COIN_VALUE[k] || 0), 0);
+/** Main house: plot, levels, hearth and garden. */
+export function mainHouseValue(npc) {
+  let v = npc.plotPaid || 0;
+  for (let i = 0; i < houseLevel(npc); i++) v += HOUSE_LEVELS[i].coins + goodsWorth(HOUSE_LEVELS[i].cost);
+  if (npc.hasHearth) v += goodsWorth(CRAFT_COSTS.hearth);
+  if (npc.hasGarden) v += goodsWorth(CRAFT_COSTS.garden);
+  return v;
+}
+/** Second house: plot and its levels. */
+export function secondHouseValue(npc) {
+  if (npc.plot2Id == null) return 0;
+  let v = (npc.plot2Paid || 0) + SECOND_HOUSE.coins + goodsWorth(SECOND_HOUSE.cost);
+  for (const l of SECOND_HOUSE_LEVELS.slice(0, house2Level(npc) - 1)) v += l.coins + goodsWorth(l.cost);
+  return v;
+}
+export const resaleCoins = value => Math.round(value * HOUSE_RESALE.share);
+/** Average trip (m) from this plot, weighted by what the character gathers most (as bestPlot judges plots). */
+function plotTrip(npc, plotId) {
+  const uses = npc.gatherCounts || {};
+  const total = ROUTE_KINDS.reduce((a, k) => a + 1 + (uses[k] || 0), 0) + 2;
+  const p = HOUSE_PLOTS[plotId];
+  let trip = 2 * Math.hypot(p.x - MARKET.x, p.z - MARKET.z);
+  for (const k of ROUTE_KINDS) trip += PLOT_ROUTES[plotId][k] * (1 + (uses[k] || 0));
+  return trip / total;
+}
+/** Shortest average trip among free plots within the budget. */
+function bestFreeTrip(state, npc, budget) {
+  const taken = takenPlots(state);
+  let best = Infinity;
+  for (const p of HOUSE_PLOTS) if (!taken.has(p.id) && plotPrice(p.id) <= budget) best = Math.min(best, plotTrip(npc, p.id));
+  return best;
+}
+/** 'sell_second' / 'sell_main' when that house sits in a bad spot (the second house first: the main one goes last). */
+function salePlan(state, npc) {
+  if (isNewcomer(state, npc) || worldClock(state) - (npc.soldAt ?? -Infinity) < HOUSE_RESALE.cooldown) return null;
+  const gathers = Object.values(npc.gatherCounts || {}).reduce((a, b) => a + b, 0);
+  if (gathers < HOUSE_RESALE.minGathers) return null;
+  const bad = (plotId, value, extraCoins) => {
+    const own = plotTrip(npc, plotId);
+    const best = bestFreeTrip(state, npc, (npc.coins || 0) + resaleCoins(value) - extraCoins);
+    return best <= own * HOUSE_RESALE.better && own - best >= HOUSE_RESALE.minGain;
+  };
+  if (npc.plot2Id != null && bad(npc.plot2Id, secondHouseValue(npc), SECOND_HOUSE.coins)) return 'sell_second';
+  if (npc.plotId != null && npc.plot2Id == null && bad(npc.plotId, mainHouseValue(npc), 0)) return 'sell_main';
+  return null;
+}
+/** Gives the main or the second house back for 80% of its value. Returns what happened, for the log / reward. */
+export function sellHouse(state, npc, main) {
+  const id = main ? npc.plotId : npc.plot2Id;
+  if (id == null) return null;
+  const value = main ? mainHouseValue(npc) : secondHouseValue(npc);
+  const coins = resaleCoins(value);
+  const what = main ? (houseLevel(npc) ? `nhà cấp ${houseLevel(npc)} và ô đất số ${id + 1}` : `ô đất số ${id + 1}`) : `nhà phụ cấp ${house2Level(npc)} (ô đất số ${id + 1})`;
+  npc.coins = (npc.coins || 0) + coins;
+  npc.soldAt = worldClock(state);
+  if (main) { npc.plotId = null; npc.plotPaid = 0; npc.shelter = 0; npc.hasHearth = false; npc.hasGarden = false; }
+  else { npc.plot2Id = null; npc.plot2Paid = 0; npc.house2Level = 0; }
+  if (npc.rest?.at === 'house') npc.rest = null;
+  refreshTools(npc);
+  log(state, `🏚 ${npc.name} thấy chỗ ở không tốt, trả lại ${what}, nhận ${coins} xu (80% của ${Math.round(value)}).`);
+  return `Trả lại ${what} (+${coins} xu) để tìm chỗ tốt hơn`;
+}
+
+const newMarket =() => ({ stock: { water: 6, food: 6, wood: 6, coal: 2, reeds: 2, herbs: 2, relics: 0 }, lots: {}, paid: 0, taken: 0 });
 
 /*
  * Who sold what into the centre store: market.lots[kind] = [[npcId, qty], ...], oldest first.
@@ -1013,9 +1082,22 @@ export const centerSeatsFree = state => (centerOpen(state) ? CENTER_SEATS.filter
 export const seatRent = state => (state.day <= 1 ? 0 : daylightAt(state.time) < 0.18 ? SEAT_RENT.night : SEAT_RENT.day);
 
 // ---------- notice board: P2P commissions & barter ----------
+/** An order stays on the board 24 game hours from when it is posted (so it can be delivered the next morning). */
 export const ORDER_DURATION = DAY_SECONDS;
-export const ORDER_ABANDON_AFTER = DAY_SECONDS * 0.45;
+/** A claimed order that is not delivered within this long goes back to the board. */
+export const ORDER_ABANDON_AFTER = DAY_SECONDS * 0.2;
 export const MAX_ORDERS_PER_NPC = 2;
+/** Most orders one character may post in one game day. */
+export const MAX_POSTS_PER_DAY = 2;
+/** Posting and delivering only in the morning (7:00-12:00); claiming any time. */
+export const BOARD_HOURS = { from: 7, to: 12 };
+const clockHour = state => (6 + state.time / (DAY_SECONDS / 24)) % 24;
+export const boardMorning = state => { const h = clockHour(state); return h >= BOARD_HOURS.from && h < BOARD_HOURS.to; };
+const postsToday = (state, npc) => (npc.posts?.day === state.day ? npc.posts.count : 0);
+/** Delivering pays for speed (claim to delivery) plus a share of what the goods are worth. */
+export const ORDER_PAY = { speedMax: 8, speedWindow: DAY_SECONDS * 5 / 24, valueShare: 0.1, min: 2, max: 14 };
+/** The poster loses points when its order expires without anyone taking it. */
+export const ORDER_UNCLAIMED_PENALTY = -4;
 export const BOARD_READ_INTERVAL = DAY_SECONDS * 0.12;
 
 export const TRADE_PRESETS = {
@@ -1023,16 +1105,6 @@ export const TRADE_PRESETS = {
   medium: { wood: 5, reeds: 6, food: 4, water: 5 },
   bulk: { wood: 10, water: 10, food: 8, reeds: 8 },
 };
-
-export const BARTER_RATES = [
-  { want: { wood: 2 }, offer: { water: 3 } },
-  { want: { water: 3 }, offer: { wood: 2 } },
-  { want: { coal: 1 }, offer: { food: 2 } },
-  { want: { food: 2 }, offer: { coal: 1 } },
-  { want: { herbs: 1 }, offer: { coal: 1, wood: 1 } },
-  { want: { relics: 1 }, offer: { coal: 2, herbs: 1 } },
-  { want: { relics: 1 }, offer: { wood: 4, reeds: 2 } },
-];
 
 const newNoticeBoard = () => ({ nextId: 1, orders: [], history: [] });
 const ensureNoticeBoard = state => {
@@ -1046,73 +1118,35 @@ const ensureNoticeBoard = state => {
 const bundleValue = map => Object.entries(map || {}).reduce((a, [k, q]) => a + (COIN_VALUE[k] || 0) * q, 0);
 const formatBundle = map => Object.entries(map || {}).map(([k, q]) => `${q} ${STOCK_NAMES[k] || k}`).join(', ');
 
-/** Win-win P2P unit & bundle quote in [sellPrice * 1.05, buyPrice * 0.95] with bulk discount and urgency boost. */
-export function commissionQuote(state, key, qty, poster, urgent = false) {
-  const sell = sellPrice(state, key);
-  const buy = buyPrice(state, key, poster);
-  const low = sell * 1.05;
-  const high = Math.max(low, buy * 0.95);
-  const bulkMult = qty >= 6 ? 0.82 : qty >= 3 ? 0.90 : 1.0;
-  const urgMult = urgent ? 1.18 : 1.0;
-  const raw = (low + (high - low) * (urgent ? 0.85 : 0.45)) * bulkMult * urgMult;
-  const maxUnit = Math.max(low, buy * (urgent ? 1.05 : 0.95));
-  const unit = Math.max(low, Math.min(maxUnit, raw));
-  const totalCoins = Math.max(Math.ceil(sell * qty * 1.05), Math.round(unit * qty));
+/**
+ * A buy order pays above the market: the poster's own market price (what it would pay at the stall now)
+ * plus 10% for something it merely wants, up to 25% for something it badly needs (need 0..1).
+ */
+export const ORDER_MARKUP = { min: 0.10, max: 0.25 };
+/** On a successful order the buyer and the seller each pay the bank this many coins. */
+export const BANK_FEE = 1;
+export const orderMarkup = need => ORDER_MARKUP.min + (ORDER_MARKUP.max - ORDER_MARKUP.min) * Math.max(0, Math.min(1, need || 0));
+/**
+ * A buy order is only for what the shop cannot sell right now: the centre is closed that day, or its store
+ * holds fewer than the character needs (it ran out: drought, everyone short...). Otherwise buy at the stall.
+ */
+export const shopCannotSell = (state, k, qty) => !centerOpen(state) || (state.market?.stock?.[k] || 0) < qty;
+export function commissionQuote(state, key, qty, poster, need = 0) {
+  const markup = orderMarkup(need);
+  const totalCoins = Math.max(BANK_FEE + 1, Math.ceil(buyPrice(state, key, poster) * (1 + markup) * qty));
   return {
     totalCoins,
+    markup,
     unitPrice: Number((totalCoins / qty).toFixed(2)),
     tier: qty >= 6 ? 'bulk' : qty >= 3 ? 'medium' : 'small',
   };
 }
-
-function safeReserveForOffer(npc, k) {
-  const houseNeed = nextHouse(npc)?.cost?.[k] || 0;
-  if (k === 'water' || k === 'food') return Math.max(3, houseNeed);
-  if (k === 'wood') return Math.max(3, houseNeed);
-  if (k === 'relics') return Math.max(1, houseNeed);
-  return houseNeed;
-}
-
-/** Builds a fair ±15% value barter offer from the NPC's surplus, preferring BARTER_RATES presets first. */
-export function buildBarterOffer(npc, wantKey, wantQty) {
-  const s = npc.stock || {};
-  const canGive = (k, q) => {
-    const have = s[k] || 0;
-    const floor = safeReserveForOffer(npc, k);
-    if (have - q < floor) return false;
-    if (k === 'water' || k === 'food' || k === 'wood') return have > keepAmount(npc, k) || have >= q + 4;
-    return have > keepAmount(npc, k) || have - q >= floor + 1;
-  };
-  for (const rate of BARTER_RATES) {
-    if (!rate.want[wantKey]) continue;
-    if (rate.want[wantKey] > wantQty && wantQty < rate.want[wantKey]) continue;
-    if (Object.entries(rate.offer).every(([k, q]) => canGive(k, q))) {
-      return { want: { ...rate.want }, offerItems: { ...rate.offer } };
-    }
-  }
-  const targetVal = (COIN_VALUE[wantKey] || 5) * wantQty;
-  const candidates = STOCK_KEYS
-    .filter(k => k !== wantKey)
-    .map(k => ({ k, avail: Math.max(0, (s[k] || 0) - Math.max(safeReserveForOffer(npc, k), Math.floor(keepAmount(npc, k) * 0.75))) }))
-    .filter(c => c.avail >= 1)
-    .sort((a, b) => b.avail * (COIN_VALUE[b.k] || 0) - a.avail * (COIN_VALUE[a.k] || 0));
-  if (!candidates.length) return null;
-  const offerItems = {};
-  let offerVal = 0;
-  for (const c of candidates) {
-    if (Object.keys(offerItems).length >= 2) break;
-    const v = COIN_VALUE[c.k] || 5;
-    let take = 0;
-    while (take < c.avail && offerVal + v <= targetVal * 1.15) {
-      take++;
-      offerVal += v;
-    }
-    if (take > 0) offerItems[c.k] = take;
-    if (offerVal >= targetVal * 0.85) break;
-  }
-  if (!Object.keys(offerItems).length || offerVal < targetVal * 0.85 || offerVal > targetVal * 1.15) return null;
-  return { want: { [wantKey]: wantQty }, offerItems };
-}
+/** The bank: where the order fees go (kept, not spent). */
+const ensureBank = state => {
+  if (!state.bank || typeof state.bank !== 'object') state.bank = { coins: 0 };
+  if (!Number.isFinite(state.bank.coins)) state.bank.coins = 0;
+  return state.bank;
+};
 
 function choosePresetQty(key, short, capRoom, wantBulk = false) {
   if (short <= 2) return Math.min(capRoom, short);
@@ -1127,6 +1161,7 @@ function choosePresetQty(key, short, capRoom, wantBulk = false) {
 
 /** Determines whether an NPC wants to post a commission or barter order right now. */
 export function planPostOrder(state, npc) {
+  if (!boardMorning(state) || postsToday(state, npc) >= MAX_POSTS_PER_DAY) return null;
   const board = state.noticeBoard;
   const ownOrders = (board?.orders || []).filter(o => o.posterId === npc.id);
   if (ownOrders.length >= MAX_ORDERS_PER_NPC) return null;
@@ -1137,9 +1172,11 @@ export function planPostOrder(state, npc) {
   const droughtSoon = state.incident?.type === 'drought' || state.forecast?.type === 'drought';
   const stormSoon = state.incident?.type === 'storm' || state.forecast?.type === 'storm';
 
-  if ((s.water || 0) < (droughtSoon ? 5 : 3)) needs.push(['water', droughtSoon ? 5 : 3, true]);
-  if ((s.food || 0) < 3) needs.push(['food', 3, true]);
-  if (fuelUnits(s) < (stormSoon ? 4 : 3)) needs.push(['wood', 4, true]);
+  // [what, how many, how badly 0..1]: out of something to live on is the worst (+25%), a nice-to-have the least (+10%).
+  const lifeNeed = have => (have <= 0 ? 1 : 0.7);
+  if ((s.water || 0) < (droughtSoon ? 5 : 3)) needs.push(['water', droughtSoon ? 5 : 3, lifeNeed(s.water || 0)]);
+  if ((s.food || 0) < 3) needs.push(['food', 3, lifeNeed(s.food || 0)]);
+  if (fuelUnits(s) < (stormSoon ? 4 : 3)) needs.push(['wood', 4, lifeNeed(fuelUnits(s))]);
 
   const next = nextHouse(npc);
   if (next) {
@@ -1150,16 +1187,16 @@ export function planPostOrder(state, npc) {
     const totalMissing = missing.reduce((a, [, q]) => a + q, 0);
     if (missing.length && totalMissing <= 6) {
       const [k, q] = missing[0];
-      needs.push([k, q, totalMissing <= 2]);
+      needs.push([k, q, totalMissing <= 2 ? 0.5 : 0.3]);
     }
   } else if (houseLevel(npc) >= 1) {
     if (!npc.hasHearth) {
       const needCoal = CRAFT_COSTS.hearth.coal - (s.coal || 0);
-      if (needCoal > 0) needs.push(['coal', needCoal, needCoal <= 2]);
+      if (needCoal > 0) needs.push(['coal', needCoal, needCoal <= 2 ? 0.4 : 0.2]);
     }
     if (!npc.hasGarden) {
       for (const [k, v] of Object.entries(CRAFT_COSTS.garden)) {
-        if ((s[k] || 0) < v) needs.push([k, v - (s[k] || 0), false]);
+        if ((s[k] || 0) < v) needs.push([k, v - (s[k] || 0), 0.1]);
       }
     }
   }
@@ -1172,31 +1209,34 @@ export function planPostOrder(state, npc) {
     const kind = k === 'relics' ? 'relic' : k;
     const near = Math.min(...state.nodes.filter(n => n.kind === kind && n.amount >= 1).map(n => dist(home, n)));
     if (!centerOpen(state) || near > 32) {
-      needs.push([k, short, false]);
+      needs.push([k, short, 0]);
     }
   }
 
-  for (const [wantKey, rawShort, urgent] of needs) {
+  for (const [wantKey, rawShort, need] of needs) {
+    const urgent = need >= 0.7;
     if (alreadyWanted.has(wantKey)) continue;
     const capRoom = Math.max(0, cap - (s[wantKey] || 0));
     if (capRoom < 1) continue;
     const wantQty = choosePresetQty(wantKey, rawShort, capRoom, !centerOpen(state) || droughtSoon);
     if (wantQty < 1) continue;
+    if (!shopCannotSell(state, wantKey, wantQty)) continue; // the shop has it: go buy it there
 
-    const barter = buildBarterOffer(npc, wantKey, wantQty);
-    if (barter) {
-      return { kind: 'barter', want: barter.want, offerCoins: 0, offerItems: barter.offerItems, urgent, tier: 'barter', unitPrice: 0 };
-    }
-    const quote = commissionQuote(state, wantKey, wantQty, npc, urgent);
+    // Only buy orders, paid in coins above the market price; the bank fee is held with the payment.
+    // Short of coins: ask for fewer, down to 1.
     const coins = npc.coins || 0;
     const keepCoins = urgent ? 0 : Math.min(savingsGoal(state, npc), 10);
-    if (coins >= quote.totalCoins && coins - quote.totalCoins >= keepCoins) {
+    let qty = wantQty, quote = commissionQuote(state, wantKey, qty, npc, need);
+    while (qty > 1 && coins - quote.totalCoins - BANK_FEE < keepCoins) quote = commissionQuote(state, wantKey, --qty, npc, need);
+    const due = quote.totalCoins + BANK_FEE;
+    if (coins >= due && coins - due >= keepCoins) {
       return {
         kind: 'commission',
-        want: { [wantKey]: wantQty },
+        want: { [wantKey]: qty },
         offerCoins: quote.totalCoins,
         offerItems: {},
         urgent,
+        markup: quote.markup,
         tier: quote.tier,
         unitPrice: quote.unitPrice,
       };
@@ -1245,7 +1285,11 @@ function completeOrder(state, board, order, worker) {
     poster.pendingReward += REWARDS.orderFulfilledPoster;
     poster.pendingReason = `Nhận ${formatBundle(order.want)} từ ủy thác của ${worker.name}`;
   }
-  if (order.offerCoins > 0) worker.coins = (worker.coins || 0) + order.offerCoins;
+  // The seller gets the price minus its bank fee; the buyer's fee was held with the payment.
+  const bank = ensureBank(state);
+  const workerFee = order.offerCoins > 0 ? Math.min(BANK_FEE, order.offerCoins) : 0;
+  if (order.offerCoins > 0) worker.coins = (worker.coins || 0) + order.offerCoins - workerFee;
+  bank.coins += workerFee + (order.fee || 0);
   const wCap = capacityOf(worker);
   for (const [k, q] of Object.entries(order.offerItems || {})) {
     worker.stock[k] = Math.min(wCap, (worker.stock[k] || 0) + q);
@@ -1268,9 +1312,11 @@ function completeOrder(state, board, order, worker) {
     offerItems: { ...(order.offerItems || {}) },
   });
   board.history.length = Math.min(board.history.length, 12);
-  log(state, `📋 ${worker.name} giao ${wantStr} cho ${order.posterName}, nhận ${rewardStr}.`);
+  log(state, `📋 ${worker.name} giao ${wantStr} cho ${order.posterName}, nhận ${rewardStr}${workerFee || order.fee ? ` (mỗi bên nộp ngân hàng ${BANK_FEE} xu)` : ''}.`);
   worker.activity = `Hoàn thành ủy thác: +${rewardStr}`;
-  const rlReward = Math.min(REWARDS.boardFulfillMax, Math.max(REWARDS.boardFulfillMin, Math.round(8 + bundleValue(order.want) * 0.25)));
+  const took = Math.max(0, now - (order.claimedAt || now));
+  const speed = ORDER_PAY.speedMax * Math.max(0, 1 - took / ORDER_PAY.speedWindow);
+  const rlReward = Math.round(Math.min(ORDER_PAY.max, Math.max(ORDER_PAY.min, speed + bundleValue(order.want) * ORDER_PAY.valueShare)) * 10) / 10;
   return { reward: rlReward, reason: `Hoàn thành đơn ủy thác #${order.id} (${wantStr})` };
 }
 
@@ -1283,7 +1329,7 @@ function performNoticeBoard(state, npc) {
     const claimed = board.orders.find(o => o.id === npc.activeOrderId && o.claimedBy === npc.id);
     if (!claimed) {
       npc.activeOrderId = null;
-    } else if (canAfford(npc.stock, claimed.want)) {
+    } else if (canAfford(npc.stock, claimed.want) && boardMorning(state)) {
       return completeOrder(state, board, claimed, npc);
     }
   }
@@ -1298,7 +1344,7 @@ function performNoticeBoard(state, npc) {
   if (npc.activeOrderId == null) {
     const openOrders = board.orders.filter(o => o.claimedBy == null && o.posterId !== npc.id);
     const keepFloor = k => (k === 'water' || k === 'food' ? 3 : k === 'wood' ? 2 : 0);
-    const instant = openOrders.find(o => Object.entries(o.want).every(([k, q]) => (npc.stock?.[k] || 0) - q >= keepFloor(k)));
+    const instant = boardMorning(state) && openOrders.find(o => Object.entries(o.want).every(([k, q]) => (npc.stock?.[k] || 0) - q >= keepFloor(k)));
     if (instant) {
       instant.claimedBy = npc.id;
       instant.claimedName = npc.name;
@@ -1326,7 +1372,8 @@ function performNoticeBoard(state, npc) {
   // 4. Post a new commission or barter order (with immediate escrow).
   const plan = planPostOrder(state, npc);
   if (plan) {
-    if (plan.offerCoins > 0) npc.coins = (npc.coins || 0) - plan.offerCoins;
+    const fee = plan.offerCoins > 0 ? BANK_FEE : 0;
+    if (plan.offerCoins > 0) npc.coins = (npc.coins || 0) - plan.offerCoins - fee;
     if (Object.keys(plan.offerItems).length) spend(npc.stock, plan.offerItems);
     const order = {
       id: board.nextId++,
@@ -1336,6 +1383,8 @@ function performNoticeBoard(state, npc) {
       want: plan.want,
       offerCoins: plan.offerCoins,
       offerItems: plan.offerItems,
+      fee,
+      markup: plan.markup || 0,
       urgent: plan.urgent,
       tier: plan.tier,
       unitPrice: plan.unitPrice,
@@ -1347,23 +1396,24 @@ function performNoticeBoard(state, npc) {
     };
     board.orders.push(order);
     npc.knownCommissions.push(order.id);
+    npc.posts = { day: state.day, count: postsToday(state, npc) + 1 };
     const rewardStr = order.offerCoins > 0 ? `${order.offerCoins} xu` : formatBundle(order.offerItems);
     const wantStr = formatBundle(order.want);
     npc.activity = `Dán đơn cần ${wantStr}`;
-    log(state, `📋 ${npc.name} dán đơn #${order.id}: cần ${wantStr} (trả ${rewardStr}).`);
+    log(state, `📋 ${npc.name} dán đơn #${order.id}: cần ${wantStr} (trả ${rewardStr}, cao hơn giá chợ ${Math.round(order.markup * 100)}%).`);
     return { reward: REWARDS.boardPost, reason: `Dán đơn ủy thác #${order.id} (${wantStr})` };
   }
 
   if (discoveredNew) {
     npc.activity = 'Đọc bảng ủy thác';
-    return { reward: REWARDS.boardReadNew, reason: 'Đọc bảng phát hiện đơn ủy thác mới' };
+    return { reward: 0, reason: 'Đọc bảng ủy thác' }; // reading alone earns nothing
   }
   return { reward: REWARDS.boardWasted, reason: 'Tới bảng ủy thác nhưng chưa có đơn phù hợp' };
 }
 
 function refundOrderEscrow(poster, order) {
   if (!poster || poster.dead) return;
-  if (order.offerCoins > 0) poster.coins = (poster.coins || 0) + order.offerCoins;
+  if (order.offerCoins > 0) poster.coins = (poster.coins || 0) + order.offerCoins + (order.fee || 0);
   const cap = capacityOf(poster);
   for (const [k, q] of Object.entries(order.offerItems || {})) {
     poster.stock[k] = Math.min(cap, (poster.stock[k] || 0) + q);
@@ -1408,6 +1458,7 @@ function stepNoticeBoard(state) {
     }
     if (now >= o.expiresAt) {
       refundOrderEscrow(poster, o);
+      if (o.claimedBy == null) { poster.pendingReward += ORDER_UNCLAIMED_PENALTY; poster.pendingReason = `Đơn ủy thác #${o.id} hết hạn mà không ai nhận`; }
       if (o.claimedBy != null) {
         const claimer = findNpc(state, o.claimedBy);
         if (claimer && claimer.activeOrderId === o.id) claimer.activeOrderId = null;
@@ -1605,7 +1656,9 @@ function getValidActions(state, npc) {
   const claimedReady = Boolean(activeOrder && canAfford(npc.stock, activeOrder.want));
   const boardDue = worldClock(state) - (npc.lastBoardRead ?? -DAY_SECONDS) >= BOARD_READ_INTERVAL;
   const knownOpen = !activeOrder && getKnownEligibleOrders(state, npc).length > 0;
-  if (claimedReady || boardDue || knownOpen || planPostOrder(state, npc)) actions.push('notice_board');
+  // Morning (7-12h): post, deliver, claim, read. Other hours: only to claim an order (or read when due, with nothing in hand).
+  const morning = boardMorning(state);
+  if ((morning && (claimedReady || planPostOrder(state, npc))) || boardDue && !activeOrder || knownOpen) actions.push('notice_board');
   if (state.npcs.some(o => canBeRescued(state, npc, o, 35))) actions.push('assist_ally');
   return actions;
 }
@@ -1786,7 +1839,7 @@ export function revivePlayerAgent(state, ownerId, skill) {
   return npc;
 }
 
-/** A villager that died comes back after this long, as a new person: no memory, no belongings. */
+/** Anyone who died (villager or player character) comes back after this long, as a new person: no memory, no belongings. */
 export const VILLAGER_RESPAWN_AFTER = DAY_SECONDS * 0.1;
 function respawnVillager(state, old) {
   const i = state.npcs.indexOf(old);
@@ -1858,6 +1911,7 @@ export function createGame(controlled = false) {
     nodes: NODES.map(n => ({ ...n })),
     market: newMarket(),
     noticeBoard: newNoticeBoard(),
+    bank: { coins: 0 },
     ranking: { day: 0, top: [], bottom: [] },
     nextNpcId: FIRST_PLAYER_NPC_ID,
     npcs: NAMES.map((name, i) => makeNpc({ id: i, name, skill: SKILLS[i], look: i % LOOK_COUNT, x: SPAWN[i][0], z: SPAWN[i][1] })),
@@ -1966,6 +2020,7 @@ export function hydrateGame(saved, defaultControlled = false) {
       : orders.reduce((m, o) => Math.max(m, o.id + 1), 1);
   }
   hydrated.noticeBoard = nb;
+  hydrated.bank = { coins: Number.isFinite(saved.bank?.coins) && saved.bank.coins >= 0 ? saved.bank.coins : 0 };
   for (const n of hydrated.npcs) {
     n.knownCommissions = Array.isArray(n.knownCommissions) ? n.knownCommissions.filter(Number.isInteger) : [];
     n.lastBoardRead = Number.isFinite(n.lastBoardRead) ? n.lastBoardRead : -DAY_SECONDS;
@@ -2170,6 +2225,8 @@ function chooseRest(state, npc) {
 function buildPlan(state, npc) {
   const coins = npc.coins || 0;
   if (npc.plotId == null) return coins >= cheapestFreePlot(state) ? 'plot' : null;
+  const sale = salePlan(state, npc);
+  if (sale) return sale;
   const next = nextHouse(npc);
   if (next && canAfford(npc.stock, next.cost) && coins >= next.coins) return 'house';
   if (houseLevel(npc) >= SECOND_HOUSE.minLevel && npc.plot2Id == null && canAfford(npc.stock, SECOND_HOUSE.cost) &&
@@ -2248,7 +2305,8 @@ function selectNextRLAction(state, npc) {
     // Buying land: pick the plot now and walk there.
     const plan = buildPlan(state, npc);
     const budget = plan === 'plot' ? npc.coins : plan === 'second' ? npc.coins - SECOND_HOUSE.coins : 0;
-    npc.plotTarget = plan === 'plot' || plan === 'second' ? bestPlot(state, npc, budget)?.id ?? null : null;
+    npc.plotTarget = plan === 'plot' || plan === 'second' ? bestPlot(state, npc, budget)?.id ?? null
+      : plan === 'sell_main' ? npc.plotId : plan === 'sell_second' ? npc.plot2Id : null;
   }
 }
 
@@ -2738,6 +2796,15 @@ function stepNpc(state, npc, dt) {
         }
         return;
       }
+      if (plan === 'sell_main' || plan === 'sell_second') {
+        npc.work += dt; npc.activity = plan === 'sell_main' ? 'Trả lại nhà và đất' : 'Trả lại nhà phụ';
+        if (npc.work >= 3) {
+          npc.work = 0;
+          const what = sellHouse(state, npc, plan === 'sell_main');
+          finishRLStep(state, npc, what ? HOUSE_RESALE.reward : REWARDS.buildNothing, what || 'Không có nhà để trả');
+        }
+        return;
+      }
       if (plan === 'house') {
         const next = nextHouse(npc);
         npc.work += dt; npc.activity = `Xây ${next.name}`;
@@ -3044,9 +3111,13 @@ export function stepGame(state, dt) {
     if (npc.dead) { npc.deadFor = (npc.deadFor || 0) + dt; continue; }
     if (i !== 0 || !state.controlled) stepNpc(state, npc, dt);
   }
-  // A villager that died comes back after a while as a new person. A player's character stays dead
-  // until its owner chooses to bring it back (revivePlayerAgent).
-  for (const dead of state.npcs.filter(n => n.dead && n.ownerId == null && n.deadFor >= VILLAGER_RESPAWN_AFTER)) respawnVillager(state, dead);
+  // Anyone who died comes back after a while as a new person (no memory, no belongings). A player's
+  // character does too, keeping its trade, even with nobody logged in; its owner may bring it back
+  // sooner with a trade of its choice (revivePlayerAgent).
+  for (const dead of state.npcs.filter(n => n.dead && n.deadFor >= VILLAGER_RESPAWN_AFTER)) {
+    if (dead.ownerId == null) respawnVillager(state, dead);
+    else revivePlayerAgent(state, dead.ownerId);
+  }
   if (!state.finished && state.npcs.length && state.npcs.every(n => n.dead)) {
     state.finished = true; state.outcome = 'Không còn ai sống sót.';
     log(state, state.outcome);

@@ -346,7 +346,8 @@ function renderNoticeBoard() {
       const badge = o.kind === 'barter'
         ? '<span class="order-badge barter">🔄 Đổi hàng</span>'
         : '<span class="order-badge">🪙 Trả xu</span>';
-      const urg = o.urgent ? ' <span class="order-badge urgent">⚡ Gấp</span>' : '';
+      const urg = (o.urgent ? ' <span class="order-badge urgent">⚡ Gấp</span>' : '')
+        + (o.markup ? ` <span class="order-badge">+${Math.round(o.markup * 100)}% giá chợ</span>` : '');
       const status = o.claimedName ? `Nhận: <strong>${escapeHtml(o.claimedName)}</strong>` : 'Chờ nhận';
       return `<div class="order-card${o.claimedBy != null ? ' claimed' : ''}">`
         + `<div class="order-head"><strong>#${o.id} · ${escapeHtml(o.posterName)}</strong><span>${badge}${urg}</span></div>`
@@ -363,7 +364,8 @@ function renderNoticeBoard() {
       return `<li>Ngày ${h.day} (${h.time}): <strong>${escapeHtml(h.workerName)}</strong> giao ${formatItemsHtml(h.want)} cho <strong>${escapeHtml(h.posterName)}</strong> → ${rewardStr}</li>`;
     }).join('')
     : '<li>Chưa có giao dịch P2P hoàn thành.</li>';
-  if (hHtml !== boardHistHtml) { boardHistoryEl.innerHTML = hHtml; boardHistHtml = hHtml; }
+  const bankLine = `<li>🏦 Ngân hàng đã thu: <strong>${Math.round(state.bank?.coins || 0)} xu</strong> (1 xu mỗi bên mỗi đơn)</li>`;
+  if (bankLine + hHtml !== boardHistHtml) { boardHistoryEl.innerHTML = bankLine + hHtml; boardHistHtml = bankLine + hHtml; }
 }
 /** The coin ranking (top half green, bottom half red) and the centre market's stock and prices. */
 function renderRanking() {
