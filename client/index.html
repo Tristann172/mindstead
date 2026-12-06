@@ -75,6 +75,7 @@
   .rank-row.bottom{background:rgba(128,58,44,0.30)}
   .rank-row.me{outline:1px solid #9fe0a8}
   .rank-row.dead{opacity:0.55}
+  .rebirth-top{margin:0 0 6px;padding:5px 7px;border-radius:6px;background:rgba(240,207,150,0.12);line-height:1.45}
   .rank-split{margin:5px 0;border-top:1px dashed rgba(240,207,150,0.6);font-size:11px;color:#f0cf96;text-align:center;padding-top:2px}
   .rank-rules{margin:6px 0 0;padding-left:16px;color:#cfdccd;font-size:11.5px;line-height:1.45}
   .market-table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}
@@ -355,16 +356,20 @@
   </aside>
 
   <aside class="rank-panel glass" id="rank-panel" aria-label="Bảng xếp hạng xu và chợ trung tâm" hidden>
-    <h3>🏆 Bảng xếp hạng tài sản (xu + nhà)</h3>
+    <h3>🏆 Bảng xếp hạng tài sản</h3>
+    <p class="rebirth-top" id="rebirth-top"></p>
     <div id="rank-list"></div>
     <ul class="rank-rules">
-      <li>Tài sản = xu + giá trị nhà (tiền đất, xu và vật liệu đã bỏ vào từng cấp nhà, nhà phụ).</li>
+      <li>Tài sản = xu + giá trị nhà (tiền đất, xu và vật liệu đã bỏ vào từng cấp nhà, nhà phụ). Huy hiệu cạnh tên là bậc nghề.</li>
       <li><strong>Nửa trên</strong> (mỗi sáng): nhận 1 thức ăn + 1 nước từ kho trung tâm, mua ở chợ rẻ hơn 20%.</li>
       <li><strong>Nửa dưới</strong> (mỗi sáng): nộp 10% số xu làm thuế (xu bị hủy), mua ở chợ đắt hơn 10%.</li>
     </ul>
     <h4>🔁 Chuỗi chuyển sinh</h4>
     <div id="rebirth-list"></div>
     <p class="rank-rules">Xếp theo 🏅 số lần chuyển sinh cao nhất từng đạt. 🔁 là chuỗi đang chạy (chỉ hiện khi có). Chết thì chuỗi chạy lại từ 0, kỷ lục vẫn được giữ.</p>
+    <h4>🎖 Giỏi nhất từng nghề</h4>
+    <div id="trade-best"></div>
+    <p class="rank-rules">Mang về đúng món nghề mình thì được điểm thành thạo (nước 3, gỗ / thức ăn 5, cá 6, thảo dược 8, cổ vật 15, cứu người 15). 🔰 Tập sự → 🥉 Thạo việc 30 → 🥈 Lành nghề 120 → 🥇 Thợ cả 400 (mở đặc quyền) → 👑 Bậc thầy 1000. Chết hay chuyển sinh thì tính lại từ đầu.</p>
     <h4>🪙 Chợ trung tâm · kho chung</h4>
     <table class="market-table">
       <thead><tr><th>Đồ</th><th>Trong kho</th><th>Chợ trả</th><th>Giá mua</th></tr></thead>

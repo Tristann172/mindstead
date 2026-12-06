@@ -18,9 +18,18 @@ export async function loadWorld(file) {
 }
 
 /** Writes to a temp file first, then renames, so a crash never leaves a half-written save. */
-export async function saveWorld(file, state) {
+async function writeJson(file, data) {
   await mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
-  await writeFile(tmp, JSON.stringify({ version: SAVE_VERSION, savedAt: new Date().toISOString(), state: saveableState(state) }));
+  await writeFile(tmp, JSON.stringify(data));
   await rename(tmp, file);
+}
+
+export async function saveWorld(file, state) {
+  await writeJson(file, { version: SAVE_VERSION, savedAt: new Date().toISOString(), state: saveableState(state) });
+}
+
+/** The record holder's brain on its own (best-model.json next to the world), so it outlives the world file. */
+export async function saveBestModel(file, model) {
+  await writeJson(file, { savedAt: new Date().toISOString(), ...model });
 }

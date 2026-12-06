@@ -30,7 +30,7 @@ if (FROM && !state) console.warn(`Không đọc được ${FROM}, tạo thế gi
 if (!state) {
   state = S.createGame(false);
   if (PEOPLE > 0) PLAYERS = Math.max(0, PEOPLE - state.npcs.length);
-  const skills = ['water', 'relic', 'wood', 'coal', 'herbs', 'food'];
+  const skills = ['water', 'relic', 'wood', 'reeds', 'herbs', 'food'];
   for (let i = 0; i < PLAYERS; i++) S.addPlayerAgent(state, `sim-${i}`, `Người chơi ${i + 1}`, skills[i % skills.length]);
 }
 const startDay = state.day;
@@ -41,7 +41,8 @@ const blankDay = () => ({
   cold: 0, starving: 0, aliveSec: 0, reward: 0, decisions: 0, gathers: {}, bySkill: {},
 });
 // Per trade (npc.skill): time alive, cold / starving time, exhaustions, deaths, gathers (and of its own item), RL reward.
-const blankSkill = () => ({ aliveSec: 0, cold: 0, starving: 0, exh: 0, exhCause: {}, deaths: 0, gathers: 0, own: 0, reward: 0, decisions: 0 });
+// mastery: trade mastery points earned (kept here even when the character later dies or is reborn).
+const blankSkill = () => ({ aliveSec: 0, cold: 0, starving: 0, exh: 0, exhCause: {}, deaths: 0, gathers: 0, own: 0, reward: 0, decisions: 0, mastery: 0 });
 const skillOf = (map, n) => (map[n.skill || '?'] ??= blankSkill());
 const gatherSum = n => Object.values(n.gatherCounts || {}).reduce((a, b) => a + b, 0);
 let today = blankDay();
@@ -80,6 +81,8 @@ function snapshotDay() {
     posted: today.posted,
     delivered: today.delivered,
     bank: state.bank?.coins || 0,
+    bountyPaid: state.bountyPaid || 0, // coins the village has paid for rescues so far
+    rebirthWorth: state.npcs.reduce((a, n) => a + (n.rebirthWorth || 0), 0), // houses given up by the chains alive now
     rewardPerDecision: today.decisions ? today.reward / today.decisions : 0,
     epsilon: avg(n => n.rl?.epsilon ?? 0),
     market: { ...state.market.stock },
@@ -87,7 +90,8 @@ function snapshotDay() {
     standing: Object.fromEntries(S.SKILL_KEYS.map(k => {
       const group = alive.filter(n => n.skill === k);
       const mean = f => (group.length ? group.reduce((a, n) => a + f(n), 0) / group.length : null);
-      return [k, { people: group.length, coins: mean(n => n.coins || 0), house: mean(n => S.houseLevel(n)), worth: mean(n => (n.coins || 0) + S.houseWorth(n)) }];
+      return [k, { people: group.length, coins: mean(n => n.coins || 0), house: mean(n => S.houseLevel(n)), worth: mean(n => (n.coins || 0) + S.houseWorth(n)),
+        mastery: mean(n => n.mastery || 0), masters: group.filter(n => S.masteryRank(n) >= S.MASTER_RANK).length }];
     })),
   };
   days.push(row);
@@ -107,7 +111,7 @@ while (state.day < startDay + DAYS) {
     const before = new Map(state.npcs.map(n => [n.id, {
       lives: n.lives, dead: n.dead, warmth: n.warmth, hunger: n.hunger, thirst: n.thirst, reason: n.pendingReason,
       bitten: n.bittenAt != null && clock() - n.bittenAt < 30, rebirths: n.rebirths || 0, updates: n.rl?.updates || 0, total: n.rl?.totalReward || 0,
-      gathers: gatherSum(n), own: n.gatherCounts?.[n.skill] || 0,
+      gathers: gatherSum(n), own: n.gatherCounts?.[n.skill] || 0, mastery: n.masteryTotal || 0,
     }]));
     S.stepGame(state, DT);
     for (const n of state.npcs) {
@@ -119,6 +123,7 @@ while (state.day < startDay + DAYS) {
         if (n.warmth < 20) { today.cold += DT; sk.cold += DT; }
         if (n.hunger <= 0 || n.thirst <= 0) { today.starving += DT; sk.starving += DT; }
       }
+      if ((n.masteryTotal || 0) > p.mastery) sk.mastery += n.masteryTotal - p.mastery;
       if (gatherSum(n) > p.gathers) { sk.gathers += gatherSum(n) - p.gathers; sk.own += Math.max(0, (n.gatherCounts?.[n.skill] || 0) - p.own); }
       if (!p.dead && (n.lives < p.lives || n.dead)) { const c = causeOf(p); today.exh++; bump(today.exhCause, c); total.exh++; bump(total.exhCause, c); sk.exh++; bump(sk.exhCause, c); }
       if (!p.dead && n.dead) {
@@ -185,7 +190,7 @@ const trend = deathLate < deathEarly * 0.8 ? 'giảm (agent đang học được
 const addSkill = (acc, src) => {
   for (const [k, v] of Object.entries(src || {})) {
     const a = (acc[k] ??= blankSkill());
-    for (const f of ['aliveSec', 'cold', 'starving', 'exh', 'deaths', 'gathers', 'own', 'reward', 'decisions']) a[f] += v[f];
+    for (const f of ['aliveSec', 'cold', 'starving', 'exh', 'deaths', 'gathers', 'own', 'reward', 'decisions', 'mastery']) a[f] += v[f] || 0;
     for (const [c, m] of Object.entries(v.exhCause)) bump(a.exhCause, c, m);
   }
   return acc;
@@ -206,6 +211,7 @@ const bySkill = Object.fromEntries(S.SKILL_KEYS.filter(k => allSk[k]).map(k => {
     coldPct: a.aliveSec ? (100 * a.cold) / a.aliveSec : 0, starvingPct: a.aliveSec ? (100 * a.starving) / a.aliveSec : 0,
     gathersPerDay: pd ? a.gathers / pd : 0, ownPct: a.gathers ? (100 * a.own) / a.gathers : 0,
     coins: stand('coins'), house: stand('house'), worth: stand('worth'),
+    masteryPerPersonDay: pd ? a.mastery / pd : 0, mastery: stand('mastery'), masters: stand('masters'),
     rewardPerDecision: a.decisions ? a.reward / a.decisions : 0,
   }];
 }));
@@ -230,13 +236,13 @@ md.push(`- Chuyển sinh: ${total.rebirths}. Trả lại nhà / đất: ${total.
 md.push('');
 md.push('## Theo nghề');
 md.push('');
-md.push('| Nghề | Số người | Chết | Chết / người-ngày (cuối) | Kiệt sức / người-ngày (cả đợt → cuối) | Kiệt sức hay vì | Lạnh % | Đói % | Thu hoạch / người-ngày | Đúng nghề % | Xu TB | Cấp nhà TB | Tài sản TB | Thưởng / quyết định |');
-md.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+md.push('| Nghề | Số người | Chết | Chết / người-ngày (cuối) | Kiệt sức / người-ngày (cả đợt → cuối) | Kiệt sức hay vì | Lạnh % | Đói % | Thu hoạch / người-ngày | Đúng nghề % | Điểm nghề / người-ngày | Điểm nghề TB | Thợ cả+ | Xu TB | Cấp nhà TB | Tài sản TB | Thưởng / quyết định |');
+md.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
 for (const [k, b] of Object.entries(bySkill)) {
-  md.push(`| ${b.icon} ${b.name} | ${fmt(b.people)} | ${b.deaths} | ${fmt(b.deathPerPersonDayLate, 3)} | ${fmt(b.exhPerPersonDay, 2)} → ${fmt(b.exhPerPersonDayLate, 2)} | ${b.topExhCause || '–'} | ${fmt(b.coldPct)} | ${fmt(b.starvingPct)} | ${fmt(b.gathersPerDay)} | ${k === 'support' ? '–' : fmt(b.ownPct, 0)} | ${fmt(b.coins, 0)} | ${fmt(b.house)} | ${fmt(b.worth, 0)} | ${fmt(b.rewardPerDecision, 2)} |`);
+  md.push(`| ${b.icon} ${b.name} | ${fmt(b.people)} | ${b.deaths} | ${fmt(b.deathPerPersonDayLate, 3)} | ${fmt(b.exhPerPersonDay, 2)} → ${fmt(b.exhPerPersonDayLate, 2)} | ${b.topExhCause || '–'} | ${fmt(b.coldPct)} | ${fmt(b.starvingPct)} | ${fmt(b.gathersPerDay)} | ${k === 'support' ? '–' : fmt(b.ownPct, 0)} | ${fmt(b.masteryPerPersonDay)} | ${fmt(b.mastery, 0)} | ${fmt(b.masters)} | ${fmt(b.coins, 0)} | ${fmt(b.house)} | ${fmt(b.worth, 0)} | ${fmt(b.rewardPerDecision, 2)} |`);
 }
 md.push('');
-md.push('*Số người, xu, cấp nhà, tài sản*: trung bình 10 ngày cuối. *Đúng nghề %*: phần thu hoạch là món của nghề mình. *(cuối)*: 1/4 cuối đợt.');
+md.push('*Điểm nghề / người-ngày*: điểm thành thạo kiếm được (kể cả của người sau đó chết hay chuyển sinh). *Điểm nghề TB, Thợ cả+*: người đang sống. *Số người, xu, cấp nhà, tài sản*: trung bình 10 ngày cuối. *Đúng nghề %*: phần thu hoạch là món của nghề mình. *(cuối)*: 1/4 cuối đợt.');
 md.push('');
 md.push('## Theo ngày');
 md.push('');

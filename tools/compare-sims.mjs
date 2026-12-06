@@ -87,6 +87,8 @@ if (skills.length) {
     ['Đói %', 'starvingPct', 1],
     ['Thu hoạch / người-ngày', 'gathersPerDay', 1],
     ['Đúng nghề %', 'ownPct', 0],
+    ['Điểm nghề / người-ngày', 'masteryPerPersonDay', 1],
+    ['Thợ cả+', 'masters', 1],
     ['Xu TB', 'coins', 0],
     ['Cấp nhà TB', 'house', 1],
     ['Tài sản TB', 'worth', 0],

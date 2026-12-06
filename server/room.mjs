@@ -6,9 +6,10 @@
 //  - Normal players can only reward / punish their OWN agent.
 //  - The environment (incidents, beacons, resource priority, speed, new round, RL reset) is automatic
 //    or admin-only.
-import { createGame, stepGame, log, addPlayerAgent, revivePlayerAgent, findNpc, startNewRound, SKILL_INFO } from '../shared/sim.mjs';
+import { createGame, stepGame, log, addPlayerAgent, revivePlayerAgent, findNpc, startNewRound, SKILL_INFO, RECIPES, craft } from '../shared/sim.mjs';
 import { ADMIN_COMMANDS, applyCommand, motionFrame, publicState, sanitizeCommand } from '../shared/commands.mjs';
-import { loadWorld, saveWorld } from './storage.mjs';
+import { join, dirname } from 'node:path';
+import { loadWorld, saveWorld, saveBestModel } from './storage.mjs';
 
 const TICK_MS = 50; // simulation: 20 steps per second
 const MOTION_MS = 100; // NPC positions: 10 times per second
@@ -26,6 +27,8 @@ const RATE_MAX = 40;
 export class Room {
   constructor({ saveFile }) {
     this.saveFile = saveFile;
+    this.bestModelFile = join(dirname(saveFile), 'best-model.json');
+    this.savedBestModel = null; // the record brain last written to bestModelFile
     this.state = createGame(false);
     this.players = new Map(); // socket -> player
     this.feedbackAt = new Map(); // account id -> last feedback time (shared by all tabs of that account)
@@ -61,6 +64,12 @@ export class Room {
   async save() {
     try {
       await saveWorld(this.saveFile, this.state);
+      const best = this.state.bestModel;
+      if (best && best !== this.savedBestModel) {
+        await saveBestModel(this.bestModelFile, best);
+        this.savedBestModel = best;
+        console.log(`[room] Lưu bộ não kỷ lục: ${best.name}, ${best.rebirths} lần chuyển sinh → ${this.bestModelFile}`);
+      }
     } catch (error) {
       console.error('[room] Lưu thất bại:', error.message);
     }
@@ -176,6 +185,15 @@ export class Room {
       if (!npc) return reply(false, 'Nhân vật của bạn vẫn còn sống.');
       this.broadcast(this.stateMessage());
       return reply(true, `${npc.name} đã sống lại với nghề ${SKILL_INFO[npc.skill]?.name || npc.skill}. Hãy giúp nó sống sót lâu hơn!`);
+    }
+
+    if (cmd.type === 'craft') {
+      const npc = this.state.npcs.find(n => n.ownerId === player.user.id && !n.dead);
+      const recipe = RECIPES[cmd.recipe];
+      if (!npc) return reply(false, 'Bạn chưa có nhân vật còn sống.');
+      if (!craft(this.state, npc, cmd.recipe)) return reply(false, `Chưa làm được ${recipe.name.toLowerCase()}: cần bậc Thợ cả đúng nghề và đủ nguyên liệu.`);
+      this.broadcast(this.stateMessage());
+      return reply(true, `${npc.name}: ${recipe.name.toLowerCase()} xong.`);
     }
 
     if (cmd.type === 'feedback' && !player.isAdmin) {

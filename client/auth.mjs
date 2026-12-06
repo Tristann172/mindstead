@@ -3,7 +3,7 @@
 import { SKILL_INFO } from '../shared/sim.mjs';
 
 /** Trades a player can pick (gathering trades first, rescue last). */
-export const PLAYER_SKILLS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relic', 'support'];
+export const PLAYER_SKILLS = ['water', 'food', 'wood', 'reeds', 'herbs', 'relic', 'support'];
 
 /**
  * Fills `grid` with one radio button per trade and shows the chosen one's effect in `hintEl`.

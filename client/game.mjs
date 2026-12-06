@@ -6,6 +6,7 @@ import {
   POTION, SEAT_RENT, HOUSE_TAX, SECOND_HOUSE, SECOND_HOUSE_LEVELS, SECOND_HOUSE_MAX, house2Level, REBIRTH, rebirthBoard, MARKET_DECAY, RANK_RULES, centerOpen, seatRent, NOTICE_BOARD,
   rockslideSite, forecastText, forecastIn, wolvesOut, CRAFT_COSTS, cheapestFreePlot, TORCH, DAY_SECONDS,
   SKILL_INFO, isNewcomer, SPOIL_RATES, ECONOMY, skillsOn, formatCoins, coinsOf,
+  MASTERY, masteryRank, PERKS, RECIPES, canCraft, SKILL_KEYS,
 } from '../shared/sim.mjs';
 import { drawMap, mapToWorld, MAP_LEGEND } from './minimap.mjs';
 import { SPEED_STEPS, FEEDBACK_DELTA } from '../shared/commands.mjs';
@@ -130,6 +131,10 @@ const rankListEl = $('#rank-list');
 const marketListEl = $('#market-list');
 const rebirthListEl = $('#rebirth-list');
 let rebirthHtml = '';
+const rebirthTopEl = $('#rebirth-top');
+let rebirthTopHtml = '';
+const tradeBestEl = $('#trade-best');
+let tradeBestHtml = '';
 const marketNoteEl = $('#market-note');
 const drawerEl = $('#drawer');
 const hintEl = $('#hint');
@@ -336,11 +341,13 @@ function renderNoticeBoard() {
   const orders = nb.orders || [];
   setTextIfChanged(boardToggleEl, 'boardBtn', orders.length ? `📋 Ủy thác (${orders.length})` : '📋 Ủy thác');
   if (boardPanelEl.hidden) return;
+  // An order pays coins, goods, or both.
+  const payHtml = (o, coinIcon = '') => [o.offerCoins > 0 ? `${coinIcon}${o.offerCoins} xu` : '', Object.keys(o.offerItems || {}).length ? formatItemsHtml(o.offerItems) : ''].filter(Boolean).join(' + ') || '0 xu';
   setTextIfChanged(boardCountEl, 'boardCount', String(orders.length));
   const nowClock = state.day * DAY_SECONDS + state.time;
   const oHtml = orders.length
     ? orders.map(o => {
-      const rewardStr = o.offerCoins > 0 ? `🪙 ${o.offerCoins} xu` : formatItemsHtml(o.offerItems);
+      const rewardStr = payHtml(o, '🪙 ');
       const wantStr = formatItemsHtml(o.want);
       const hours = Math.max(1, Math.ceil((o.expiresAt - nowClock) / (DAY_SECONDS / 24)));
       const badge = o.kind === 'barter'
@@ -360,7 +367,7 @@ function renderNoticeBoard() {
   const hist = nb.history || [];
   const hHtml = hist.length
     ? hist.map(h => {
-      const rewardStr = h.offerCoins > 0 ? `${h.offerCoins} xu` : formatItemsHtml(h.offerItems);
+      const rewardStr = payHtml(h);
       return `<li>Ngày ${h.day} (${h.time}): <strong>${escapeHtml(h.workerName)}</strong> giao ${formatItemsHtml(h.want)} cho <strong>${escapeHtml(h.posterName)}</strong> → ${rewardStr}</li>`;
     }).join('')
     : '<li>Chưa có giao dịch P2P hoàn thành.</li>';
@@ -375,7 +382,8 @@ function renderRanking() {
   board.forEach((r, i) => {
     if (i > 0 && board[i - 1].top && !r.top) rows.push('<div class="rank-split">▲ nửa trên · nửa dưới ▼</div>');
     const me = r.id === session.myAgentId ? ' me' : '';
-    rows.push(`<div class="rank-row ${r.top ? 'top' : 'bottom'}${me}" title="${r.coins} xu + nhà ${r.house}"><span>${r.rank}</span><span>${escapeHtml(r.name)}${r.ownerId == null ? ' <small>(dân làng)</small>' : ''}<br><small>🪙 ${r.coins} · 🏠 ${r.house}${findNpc(r.id)?.rebirths ? ` · 🔁 ${findNpc(r.id).rebirths}` : ''}</small></span><strong>${r.worth}</strong></div>`);
+    const n = findNpc(r.id), chain = n?.rebirths || 0, badge = MASTERY.ranks[masteryRank(n)];
+    rows.push(`<div class="rank-row ${r.top ? 'top' : 'bottom'}${me}" title="${r.coins} xu + nhà ${r.house}"><span>${r.rank}</span><span>${escapeHtml(r.name)} <small title="${badge.name}">${badge.icon}</small>${r.ownerId == null ? ' <small>(dân làng)</small>' : ''}<br><small>🪙 ${r.coins} · 🏠 ${r.house}${chain ? ` · 🔁 ${chain}` : ''}</small></span><strong>${r.worth}</strong></div>`);
   });
   const html = rows.join('') || '<p>Chưa có ai.</p>';
   if (html !== rankHtml) { rankListEl.innerHTML = html; rankHtml = html; }
@@ -385,6 +393,20 @@ function renderRanking() {
     ? rb.map((r, i) => `<div class="rank-row${r.id === session.myAgentId ? ' me' : ''}${r.dead ? ' dead' : ''}"><span>${i + 1}</span><span>${escapeHtml(r.name)}${r.ownerId == null ? ' <small>(dân làng)</small>' : ''}${r.dead ? ' <small>☠</small>' : ''}${r.current > 0 ? `<br><small>đang chuỗi 🔁 ${r.current}</small>` : ''}</span><strong>🏅 ${r.best}</strong></div>`).join('')
     : '<p class="rank-rules">Chưa ai chuyển sinh. Xây xong nhà cấp 4, nhà phụ cấp 3, bếp đá và vườn thì nhân vật chuyển sinh, chuỗi +1.</p>';
   if (rbHtml !== rebirthHtml) { rebirthListEl.innerHTML = rbHtml; rebirthHtml = rbHtml; }
+  // The record holder, at the top of the panel so it shows without scrolling.
+  const rec = rb[0];
+  const live = rebirthBoard(state).filter(r => r.current > 0).sort((a, b) => b.current - a.current)[0];
+  const recHtml = rec
+    ? `🏅 Kỷ lục chuyển sinh: <strong>${escapeHtml(rec.name)}</strong> ${rec.best} lần${rec.dead ? ' ☠' : ''}${live ? ` · 🔁 chuỗi dài nhất đang chạy: <strong>${escapeHtml(live.name)}</strong> ${live.current}` : ''}${state.bestModel ? ` · 🧠 đã lưu bộ não của ${escapeHtml(state.bestModel.name)} (${state.bestModel.rebirths} lần)` : ''}`
+    : '🔁 Chưa ai chuyển sinh.';
+  if (recHtml !== rebirthTopHtml) { rebirthTopEl.innerHTML = recHtml; rebirthTopHtml = recHtml; }
+  // The best of each trade (living characters, most mastery points).
+  const tbHtml = SKILL_KEYS.map(k => {
+    const best = state.npcs.filter(n => !n.dead && n.skill === k).sort((a, b) => (b.mastery || 0) - (a.mastery || 0))[0];
+    const r = best ? MASTERY.ranks[masteryRank(best)] : null;
+    return `<div class="rank-row${best?.id === session.myAgentId ? ' me' : ''}"><span>${SKILL_INFO[k].icon}</span><span>${SKILL_INFO[k].name}<br><small>${best ? `${escapeHtml(best.name)} · ${r.icon} ${r.name}` : 'chưa có ai'}</small></span><strong>${best ? Math.floor(best.mastery || 0) : ''}</strong></div>`;
+  }).join('');
+  if (tbHtml !== tradeBestHtml) { tradeBestEl.innerHTML = tbHtml; tradeBestHtml = tbHtml; }
   const me = findNpc(session.myAgentId);
   const m = state.market?.stock || {};
   const mhtml = STOCK_KEYS.map(k => `<tr><td>${STOCK_NAMES[k]}</td><td>${Math.floor(m[k] || 0)}/${MARKET_CAP[k]}</td><td>${sellPrice(state, k).toFixed(1)}</td><td>${buyPrice(state, k, me)}</td></tr>`).join('')
@@ -509,7 +531,9 @@ let deathDismissed = false;
 const livesText = npc => npc.dead ? '☠' : '❤'.repeat(npc.lives ?? 3) + '🖤'.repeat(Math.max(0, 3 - (npc.lives ?? 3)));
 const skillText = npc => {
   const info = SKILL_INFO[npc?.skill];
-  return info ? `${info.icon} ${info.name}${state && !skillsOn(state) ? ' (đang tắt)' : ''}` : '';
+  if (!info) return '';
+  const r = MASTERY.ranks[masteryRank(npc)];
+  return `${info.icon} ${info.name} · ${r.icon} ${r.name}${state && !skillsOn(state) ? ' (đang tắt)' : ''}`;
 };
 
 // ---------- death: your character stays dead until you choose to bring it back ----------
@@ -655,6 +679,10 @@ const bigmapCanvasEl = $('#bigmap-canvas');
 const mapPaneEl = $('#map-pane');
 const craftPaneEl = $('#craft-pane');
 const craftListEl = $('#craft-list');
+craftListEl.addEventListener('click', e => {
+  const key = e.target.closest('[data-recipe]')?.dataset.recipe;
+  if (key) runCommand({ type: 'craft', recipe: key });
+});
 const craftOwnerEl = $('#craft-owner');
 $('#map-legend').innerHTML = MAP_LEGEND.map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join('');
 function mapOptions(big) {
@@ -712,7 +740,23 @@ function renderCrafting(npc) {
   ].join('');
   const affordable = (cost = {}, coinCost = 0) => Object.entries(cost).every(([k, v]) => (s[k] || 0) >= v) && coins >= coinCost;
   const cheapest = cheapestFreePlot(state);
+  const info = SKILL_INFO[npc.skill], rank = masteryRank(npc), r = MASTERY.ranks[rank], next = MASTERY.ranks[rank + 1];
+  const tradeItems = info ? [
+    {
+      icon: r.icon, name: `Nghề ${info.name} · ${r.name}`, done: !next,
+      needs: `<span class="need">${Math.floor(npc.mastery || 0)}${next ? `/${next.at} điểm → ${next.icon} ${next.name}` : ' điểm'}</span>`,
+      perk: `Thêm 1 món mỗi lần: ${Math.round(r.extra * 100)}% · làm nhanh hơn ${Math.round(MASTERY.speedPerRank * rank * 100)}%. Thợ cả: ${PERKS[npc.skill] || '—'}${npc.skill !== 'support' ? '. Bậc thầy: bán món nghề mình được giá hơn.' : '.'}`,
+      ok: true, auto: true,
+    },
+    ...Object.entries(RECIPES).filter(([, rc]) => rc.skill === npc.skill).map(([key, rc]) => ({
+      icon: '⚒', name: rc.name, recipe: npc.id === session.myAgentId ? key : null,
+      needs: needs(rc.from) + `<span class="need">→ ${Object.entries(rc.to).map(([k, v]) => `${v} ${ICONS[k] || k}`).join(' ')}</span>`,
+      perk: 'Tự làm khi nghỉ nếu dư gỗ và thiếu than.' + (npc.id === session.myAgentId ? ' Bấm để làm ngay.' : ''),
+      lock: rank < 3 ? 'cần bậc Thợ cả' : '', ok: canCraft(state, npc, key),
+    })),
+  ] : [];
   const items = [
+    ...tradeItems,
     {
       icon: '🟫', name: 'Ô đất', done: npc.plotId != null, needs: Number.isFinite(cheapest) ? chip(coins, cheapest, '🪙') : '<span class="need no">Hết ô trống</span>',
       perk: 'Phải mua đất trước khi xây (6–20 xu, ô gần tài nguyên và chợ đắt hơn).', ok: coins >= cheapest,
@@ -739,13 +783,12 @@ function renderCrafting(npc) {
       lock: level < HOUSE_LEVELS.length || house2Level(npc) < SECOND_HOUSE_MAX || !npc.hasHearth || !npc.hasGarden ? 'chưa xây xong tất cả' : '', ok: true, auto: true,
     },
     { icon: '🔦', name: 'Đuốc', needs: chip(s.wood || 0, TORCH.minWood, '🪵') + '<span class="need">dùng 1</span>', perk: 'Tự đốt khi ra khỏi trại lúc sói đi săn; sói không dám lại gần.', ok: (s.wood || 0) >= TORCH.minWood, auto: true },
-    { icon: '🍵', name: 'Trà thảo dược', needs: needs({ herbs: 1 }), perk: '+25 độ ấm khi bị lạnh (tự pha khi nghỉ).', ok: (s.herbs || 0) >= 1, auto: true },
     { icon: '🧪', name: POTION.name, needs: chip(coins, POTION.price, '🪙'), perk: 'Hồi 1 mạng. Mua ở chợ trung tâm (khi trung tâm mở cửa).', ok: coins >= POTION.price },
   ];
   const html = items.map(it => {
     const status = it.done ? '✓ đã có' : it.lock ? `🔒 ${it.lock}` : it.ok ? (it.auto ? 'tự dùng' : 'đủ để làm') : 'còn thiếu';
     const cls = it.done ? 'done' : !it.lock && it.ok ? 'ready' : '';
-    return `<div class="craft-item ${cls}"><div class="craft-title"><span>${it.icon} ${escapeHtml(it.name)}</span><small>${status}</small></div><div class="craft-needs">${it.needs}</div><div class="craft-perk">${escapeHtml(it.perk)}</div></div>`;
+    return `<div class="craft-item ${cls}"${it.recipe && !it.lock && it.ok ? ` data-recipe="${it.recipe}" role="button" tabindex="0" style="cursor:pointer"` : ''}><div class="craft-title"><span>${it.icon} ${escapeHtml(it.name)}</span><small>${status}</small></div><div class="craft-needs">${it.needs}</div><div class="craft-perk">${escapeHtml(it.perk)}</div></div>`;
   }).join('');
   if (craftListEl.innerHTML !== html) craftListEl.innerHTML = html;
   setTextIfChanged(craftOwnerEl, 'craftOwner', `Đồ của ${npc.id === session.myAgentId ? 'nhân vật bạn' : npc.name}:`);

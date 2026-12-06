@@ -18,6 +18,7 @@ import {
   saveableRl,
   SKILL_INFO,
   setSkillsOn,
+  RECIPES,
 } from './sim.mjs';
 
 export const FEEDBACK_DELTA = 15;
@@ -65,6 +66,8 @@ export function sanitizeCommand(raw) {
       return typeof raw.value === 'boolean' ? { type: 'skills', value: raw.value } : null;
     case 'revive':
       return typeof raw.skill === 'string' && Object.hasOwn(SKILL_INFO, raw.skill) ? { type: 'revive', skill: raw.skill } : null;
+    case 'craft':
+      return typeof raw.recipe === 'string' && Object.hasOwn(RECIPES, raw.recipe) ? { type: 'craft', recipe: raw.recipe } : null;
     default:
       return null;
   }
@@ -112,6 +115,7 @@ export function applyCommand(state, cmd, actor = 'Người chơi') {
     case 'skills':
       setSkillsOn(state, cmd.value);
       return { ok: true, message: cmd.value ? 'Đã bật nghề nghiệp.' : 'Đã tắt nghề nghiệp (không ai được thưởng thêm theo nghề).', state };
+    case 'craft':
     case 'revive':
       // Handled by the server room, which knows whose character it is.
       return { ok: false, message: 'Chỉ dùng được trong thế giới online.', state };
@@ -122,8 +126,11 @@ export function applyCommand(state, cmd, actor = 'Người chơi') {
 
 /** The part of the state that clients need (drops the large Q-tables and paths). */
 export function publicState(state) {
+  const best = state.bestModel;
   return {
     ...state,
+    // Who holds the saved record brain; the network itself stays on the server.
+    bestModel: best ? { id: best.id, name: best.name, rebirths: best.rebirths, day: best.day } : null,
     npcs: state.npcs.map(({ path, rl, lastFeatures, ...npc }) => ({
       ...npc,
       // The situation the agent is in right now and what it has learned about it:

@@ -1,0 +1,70 @@
+// Trade mastery: ranks, perks, rescue bounty and the miner trade's removal. Run: npm test
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as S from '../shared/sim.mjs';
+import { saveableState } from '../shared/commands.mjs';
+
+const rankAt = points => S.masteryRank({ mastery: points });
+
+test('ranks: 0 / 30 / 120 / 400 / 1000 points', () => {
+  assert.deepEqual([0, 29, 30, 119, 120, 399, 400, 999, 1000].map(rankAt), [0, 0, 1, 1, 2, 2, 3, 3, 4]);
+  assert.deepEqual(S.MASTERY.ranks.map(r => r.extra), [0, 0.05, 0.15, 0.35, 0.7]);
+  assert.equal(S.MASTERY.points.relic, 15);
+});
+
+test('the miner trade is gone: villagers and old saves become woodcutters', () => {
+  assert.equal(S.SKILL_INFO.coal, undefined);
+  const state = S.createGame(false);
+  assert.ok(state.npcs.every(n => n.skill !== 'coal'));
+  const p = S.addPlayerAgent(state, 1, 'Mỏ', 'wood');
+  p.skill = 'coal';
+  const loaded = S.hydrateGame(JSON.parse(JSON.stringify(saveableState(state))));
+  assert.equal(loaded.npcs.find(n => n.id === p.id).skill, 'wood');
+});
+
+test('a master water carrier with a house gets a well by the house; others do not', () => {
+  const state = S.createGame(false);
+  const n = S.addPlayerAgent(state, 1, 'Nước', 'water');
+  n.plotId = 0; n.shelter = 25;
+  assert.equal(S.homeSource(state, n), null, 'no well before Thợ cả');
+  n.mastery = 400;
+  const well = S.homeSource(state, n);
+  assert.equal(well.kind, 'water');
+  assert.equal(well.amount, 30);
+  const other = S.addPlayerAgent(state, 2, 'Gỗ', 'wood');
+  other.mastery = 400; other.plotId = 1;
+  assert.equal(S.homeSource(state, other), null);
+  state.skillsOn = false;
+  assert.equal(S.homeSource(state, n), null, 'trades off: no perks');
+});
+
+test('woodcutter master turns 2 wood into 1 coal', () => {
+  const state = S.createGame(false);
+  const n = S.addPlayerAgent(state, 1, 'Gỗ', 'wood');
+  n.stock.wood = 5; n.stock.coal = 0;
+  assert.equal(S.craft(state, n, 'coal'), false, 'not before Thợ cả');
+  n.mastery = 400;
+  assert.equal(S.craft(state, n, 'coal'), true);
+  assert.equal(n.stock.wood, 3);
+  assert.equal(n.stock.coal, 1);
+});
+
+test('Bậc thầy sells its own trade goods for at least the base price, +20% on today\'s price', () => {
+  const state = S.createGame(false);
+  const n = S.addPlayerAgent(state, 1, 'Cổ', 'relic');
+  state.market.stock.relics = 40; // a full market pays little
+  const low = S.sellPrice(state, 'relics', n);
+  n.mastery = 1000;
+  assert.equal(S.sellPrice(state, 'relics', n), Math.max(S.COIN_VALUE.relics, low * 1.2));
+  assert.equal(S.sellPrice(state, 'wood', n), S.sellPrice(state, 'wood'), 'other goods: the normal price');
+});
+
+test('rebirth starts the trade rank again', () => {
+  const state = S.createGame(false);
+  const n = state.npcs[1];
+  n.mastery = 500; n.masteryTotal = 500;
+  S.rebirthNpc(state, n);
+  assert.equal(n.mastery, 0);
+  assert.equal(n.masteryTotal, 500, 'the life total stays for the reports');
+  assert.ok(n.rl.explore > 0);
+});
