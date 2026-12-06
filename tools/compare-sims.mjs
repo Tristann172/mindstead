@@ -1,8 +1,8 @@
-// Compares overnight simulation runs (tools/overnight-sim.mjs) by head count: overall and per trade.
-// Reads every summary.json under the given folder, groups the worlds by how many people they had,
-// averages the worlds of a group and prints a Markdown report.
-//
-//   node tools/compare-sims.mjs reports > compare.md
+// Compares overnight simulation runs (tools/overnight-sim.mjs): overall and per trade.
+// Reads every summary.json under the given folder and averages the worlds of each group.
+//   node tools/compare-sims.mjs reports            groups by head count (12 vs 20 people)
+//   node tools/compare-sims.mjs reports --by version   old vs new code, separately for each head count;
+//     the version comes from the folder name: "cu" / "old" = old, "moi" / "new" = new (e.g. mo-phong-moi-12-nguoi-the-gioi-1)
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -15,19 +15,14 @@ async function findSummaries(dir) {
   }
   return out;
 }
+const versionOf = file => (/(^|[\/-])(moi|new)([\/-]|$)/.test(file) ? 'mới' : /(^|[\/-])(cu|old)([\/-]|$)/.test(file) ? 'cũ' : '?');
 
+const byVersion = process.argv.includes('--by') && process.argv[process.argv.indexOf('--by') + 1] === 'version';
 const runs = [];
 for (const file of await findSummaries(process.argv[2] || 'reports')) {
-  try { runs.push(JSON.parse(await readFile(file, 'utf8'))); } catch (error) { console.error(`Bỏ qua ${file}: ${error.message}`); }
+  try { runs.push({ ...JSON.parse(await readFile(file, 'utf8')), version: versionOf(file) }); } catch (error) { console.error(`Bỏ qua ${file}: ${error.message}`); }
 }
 if (!runs.length) { console.log('Không có kết quả nào để so sánh.'); process.exit(0); }
-
-const groups = new Map();
-for (const r of runs) {
-  if (!groups.has(r.people)) groups.set(r.people, []);
-  groups.get(r.people).push(r);
-}
-const sizes = [...groups.keys()].sort((a, b) => a - b);
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d).replace('.', ',') : '–');
 const mean = values => { const v = values.filter(Number.isFinite); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
@@ -39,13 +34,15 @@ const cell = (values, d) => {
   const change = Math.abs(a) > 1e-9 ? `${b >= a ? '+' : ''}${Math.round((100 * (b - a)) / Math.abs(a))}%` : b === a ? '±0' : 'mới có';
   return `${text} (${change})`;
 };
-
 const md = [];
-md.push('# So sánh theo số người');
-md.push('');
-md.push(`Nhóm: ${sizes.map(n => `**${n} người** (${groups.get(n).length} thế giới)`).join(', ')}. Mỗi ô là trung bình các thế giới cùng nhóm${sizes.length === 2 ? `, theo thứ tự ${sizes[0]} → ${sizes[1]} người, kèm mức thay đổi` : ''}.`);
-md.push('');
 
+/** One report: groups (Map key -> runs), in the order of keys, named by name(key). */
+function report(title, groups, keys, name) {
+  const sizes = keys;
+  md.push(`# ${title}`);
+  md.push('');
+  md.push(`Nhóm: ${sizes.map(n => `**${name(n)}** (${groups.get(n).length} thế giới)`).join(', ')}. Mỗi ô là trung bình các thế giới cùng nhóm${sizes.length === 2 ? `, theo thứ tự ${name(sizes[0])} → ${name(sizes[1])}, kèm mức thay đổi` : ''}.`);
+  md.push('');
 // ---------- overall ----------
 const lastDay = r => r.days?.[r.days.length - 1] || {};
 const overall = [
@@ -65,7 +62,7 @@ const overall = [
 ];
 md.push('## Toàn làng');
 md.push('');
-md.push(`| | ${sizes.map(n => `${n} người`).join(' | ')} |${sizes.length === 2 ? ' Thay đổi |' : ''}`);
+md.push(`| | ${sizes.map(n => name(n)).join(' | ')} |${sizes.length === 2 ? ' Thay đổi |' : ''}`);
 md.push(`|---|${sizes.map(() => '---').join('|')}|${sizes.length === 2 ? '---|' : ''}`);
 for (const [label, num, text, d] of overall) {
   if (text) { md.push(`| ${label} | ${sizes.map(n => text(groups.get(n))).join(' | ')} |${sizes.length === 2 ? ' |' : ''}`); continue; }
@@ -77,7 +74,7 @@ md.push('');
 
 // ---------- per trade ----------
 const skills = [];
-for (const r of runs) for (const [k, b] of Object.entries(r.bySkill || {})) if (!skills.some(s => s.key === k)) skills.push({ key: k, name: b.name, icon: b.icon });
+for (const r of [...groups.values()].flat()) for (const [k, b] of Object.entries(r.bySkill || {})) if (!skills.some(s => s.key === k)) skills.push({ key: k, name: b.name, icon: b.icon });
 if (skills.length) {
   const metrics = [
     ['Số người', 'people', 1],
@@ -112,12 +109,25 @@ if (skills.length) {
 // ---------- each world ----------
 md.push('## Từng thế giới');
 md.push('');
-md.push('| Thế giới | Người | Ngày | Đánh giá | Chết (cả đợt) | Chết / người-ngày (đầu → cuối) | Có nhà cuối đợt |');
-md.push('|---|---|---|---|---|---|---|');
+md.push('| Thế giới | Bản | Người | Ngày | Đánh giá | Chết (cả đợt) | Chết / người-ngày (đầu → cuối) | Có nhà cuối đợt |');
+md.push('|---|---|---|---|---|---|---|---|');
 for (const n of sizes) {
   for (const r of groups.get(n)) {
     const l = lastDay(r);
-    md.push(`| ${r.label || '–'} | ${r.people} | ${r.days?.length ?? '–'} | ${r.verdict?.split(':')[0] || '–'} | ${r.totals?.deaths ?? '–'} | ${fmt(r.deathPerPersonDay?.early, 3)} → ${fmt(r.deathPerPersonDay?.late, 3)} | ${l.houses ?? '–'}/${r.people} |`);
+    md.push(`| ${r.label || '–'} | ${r.version} | ${r.people} | ${r.days?.length ?? '–'} | ${r.verdict?.split(':')[0] || '–'} | ${r.totals?.deaths ?? '–'} | ${fmt(r.deathPerPersonDay?.early, 3)} → ${fmt(r.deathPerPersonDay?.late, 3)} | ${l.houses ?? '–'}/${r.people} |`);
   }
+}
+}
+
+const groupBy = (list, key) => { const g = new Map(); for (const r of list) { const k = key(r); if (!g.has(k)) g.set(k, []); g.get(k).push(r); } return g; };
+if (byVersion) {
+  for (const [people, list] of [...groupBy(runs, r => r.people)].sort((a, b) => a[0] - b[0])) {
+    const g = groupBy(list, r => r.version);
+    report(`Bản cũ → bản mới · ${people} người`, g, ['cũ', 'mới', '?'].filter(k => g.has(k)), k => `bản ${k}`);
+    md.push('');
+  }
+} else {
+  const g = groupBy(runs, r => r.people);
+  report('So sánh theo số người', g, [...g.keys()].sort((a, b) => a - b), n => `${n} người`);
 }
 console.log(md.join('\n'));

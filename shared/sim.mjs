@@ -76,7 +76,7 @@ export const NODES = [
   { id: 'wood_s', name: 'Bãi gỗ Đầm Lầy', x: 24, z: 38, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'reed_marsh' },
   { id: 'wood_w', name: 'Bãi gỗ Bãi Đá', x: -32, z: 17, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'rocky_gorge' },
   { id: 'camp_garden', name: 'Luống rau', x: -1.5, z: 11.2, kind: 'garden', maximum: 0, amount: 0, rate: 0, biomeId: 'lake_camp' },
-  { id: 'forest_herbs', name: 'Nấm & Thảo dược', x: 10.2, z: -57.5, kind: 'herbs', maximum: 16, amount: 16, rate: 4, biomeId: 'deep_forest' },
+  { id: 'forest_herbs', name: 'Nấm & Thảo dược', x: 10.2, z: -57.5, kind: 'herbs', maximum: 16, amount: 16, rate: 4.8, biomeId: 'deep_forest' },
   { id: 'gorge_coal', name: 'Đá & Vỉa than', x: -66.5, z: -1.2, kind: 'coal', maximum: 16, amount: 16, rate: 4, biomeId: 'rocky_gorge' },
   { id: 'marsh_catch', name: 'Đó cá & Lau sậy', x: 7.6, z: 58.6, kind: 'reeds', alsoFood: true, maximum: 14, amount: 14, rate: 4, biomeId: 'reed_marsh' },
   { id: 'ruins_relics', name: 'Hạt giống & Cổ vật', x: 62.0, z: -9.0, kind: 'relic', maximum: 8, amount: 8, rate: 2, biomeId: 'ancient_ruins' },
@@ -720,14 +720,10 @@ function claimPlot(state, npc) {
  * water is next door and endless, relics are rare and far away.
  */
 export const COIN_VALUE = { water: 3, food: 5, wood: 5, reeds: 6, coal: 8, herbs: 8, relics: 20 };
-/**
- * How many of each kind the centre store holds, from what it is worth: cheap goods fill a bigger shelf,
- * dear ones a small one (water 40, food / wood 24, ... relics 6), so the price of a dear good falls fast.
- */
-export const MARKET_CAP = {
-  ...Object.fromEntries(Object.entries(COIN_VALUE).map(([k, v]) => [k, Math.max(6, Math.min(40, Math.round(120 / v)))])),
-  water: 90, // water has its own price steps (WATER_PRICE_STEPS)
-};
+/** How many of each kind the centre store holds (water has its own price steps, WATER_PRICE_STEPS). */
+export const MARKET_CAP = { water: 90, food: 60, wood: 60, reeds: 35, coal: 35, herbs: 18, relics: 10 };
+/** Price curve: the market pays value x (high - slope x fill), never under floor x value (a full shelf). */
+export const MARKET_PRICE = { high: 1.3, slope: 0.8, floor: 0.5 };
 /**
  * Water: full value up to 30 in the store, then -20% above 30, -30% above 50, -50% above 70, -70% above 80;
  * at 90 the market buys no more.
@@ -735,18 +731,18 @@ export const MARKET_CAP = {
 export const WATER_PRICE_STEPS = [[80, 0.3], [70, 0.5], [50, 0.7], [30, 0.8]];
 const waterPriceMult = held => (WATER_PRICE_STEPS.find(([above]) => held > above)?.[1] ?? 1);
 /**
- * Dawn ranking: the top 3 get 15 / 10 / 5 coins, the top half buys 10% cheaper, the bottom half pays 5% of its coins
- * into the village fund, and whoever grew its wealth most since the last dawn gets 10. Prizes come out of the fund
+ * Dawn ranking: the top 3 get 6 / 4 / 2 coins, the top half buys 10% cheaper, the bottom half pays 5% of its coins
+ * into the village fund, and whoever grew its wealth most since the last dawn gets 4. Prizes come out of the fund
  * (only as far as it goes). Newcomers sit the ranking out for their first 3 days.
  */
-export const RANK_RULES = { topDiscount: 0.9, bottomMarkup: 1, bottomTax: 0.05, topPrizes: [15, 10, 5], progressPrize: 10, exemptDays: 3 };
+export const RANK_RULES = { topDiscount: 0.9, bottomMarkup: 1, bottomTax: 0.05, topPrizes: [6, 4, 2], progressPrize: 4, exemptDays: 3 };
 /** The village fund (state.bank): starts with this, takes the house tax, the ranking tax and the notice-board fees, pays prizes and rescue bounties. */
 export const FUND_START = 150;
 const marketFill = (state, k) => Math.min(1, (state.market?.stock?.[k] || 0) / MARKET_CAP[k]);
-/** Coins paid for one unit: 1.5x value when the store is empty, falling evenly to 0.25x when its shelf is full. */
+/** Coins paid for one unit: 1.3x value when the store is empty, falling evenly to 0.5x when its shelf is full (MARKET_PRICE). */
 export const sellPrice = (state, k, npc = null) => {
   const price = COIN_VALUE[k] * Math.max(isNewcomer(state, npc) ? NEWCOMER.sellFloor : 0.25,
-    k === 'water' ? waterPriceMult(state.market?.stock?.water || 0) : 1.5 - 1.25 * marketFill(state, k));
+    k === 'water' ? waterPriceMult(state.market?.stock?.water || 0) : Math.max(MARKET_PRICE.floor, MARKET_PRICE.high - MARKET_PRICE.slope * marketFill(state, k)));
   // Bậc thầy: its own trade's goods sell for the base price or today's price + 20%, whichever is more.
   const own = npc && skillsOn(state) && (npc.skill === 'relic' ? 'relics' : npc.skill) === k && masteryRank(npc) >= GRANDMASTER_RANK;
   return own ? Math.max(COIN_VALUE[k], price * MASTERY.masterSellBonus) : price;
@@ -783,6 +779,11 @@ export const centerOpen = state => state.day % 3 !== 0;
 export const nextOpenDay = state => (centerOpen(state) ? state.day : state.day + 1);
 /** Each dawn the centre store loses this share of its everyday goods (evaporates, rots). */
 export const MARKET_DECAY = { water: 0.25, food: 0.08, wood: 0.05 };
+/**
+ * A travelling merchant comes by every dawn: of each good (not water) whose shelf is more than half full, it buys 20% of
+ * what is above half, paying 50% of the base value into the village fund. Shelves stop sitting full and the fund gets an income.
+ */
+export const MERCHANT = { above: 0.5, share: 0.2, pay: 0.5 };
 
 // ---------- plots: price by how good the routes from there are ----------
 const ROUTE_KINDS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relic'];
@@ -1912,11 +1913,11 @@ export function craft(state, npc, key) {
 /** Fishers from Thợ cả eat fish when the food runs out (a smaller meal). */
 const FISH_MEAL = 24;
 /**
- * The village pays whoever saves someone: 4 coins (rescuers 7), twice a day (rescuers three times); past that only
- * saving someone with no coins at all still pays, 2 (rescuers 4). RL reward: the same 0.6 per coin as gathering.
+ * The village pays whoever saves someone: 2 coins (rescuers 4), twice a day (rescuers three times); past that only
+ * saving someone with no coins at all still pays, 1 (rescuers 2). RL reward: the same 0.6 per coin as gathering.
  */
 // Paid out of the village fund (state.bank) while it has coins.
-export const RESCUE_BOUNTY = { coins: 4, supportCoins: 7, perDay: 2, supportPerDay: 3, poorCoins: 2, supportPoorCoins: 4 };
+export const RESCUE_BOUNTY = { coins: 2, supportCoins: 4, perDay: 2, supportPerDay: 3, poorCoins: 1, supportPoorCoins: 2 };
 function rescueBounty(state, npc, poor) {
   const support = skillsOn(state) && npc.skill === 'support';
   if (npc.bountyDay !== state.day) { npc.bountyDay = state.day; npc.bountyCount = 0; }
@@ -2833,8 +2834,12 @@ function sittingFire(state, npc) {
   return null;
 }
 
+/** Fishers know the marsh: no slower and no more tiring than home ground there (its mud patch still slows them). */
+const FISHER_HOME = 'reed_marsh';
 function stepNpc(state, npc, dt) {
-  const terrain = getTerrainAt(npc.x, npc.z, state);
+  const ground = getTerrainAt(npc.x, npc.z, state);
+  const fisherAtHome = ground.biome.id === FISHER_HOME && skillsOn(state) && npc.skill === 'reeds';
+  const terrain = fisherAtHome ? { ...ground, speedMult: ground.hazard ? ground.speedMult : 1, energyMult: 1 } : ground;
   npc.currentBiome = terrain.biome.id;
   const isNight = daylightAt(state.time) < 0.18;
   const storm = state.incident.type === 'storm';
@@ -3129,6 +3134,8 @@ function stepNpc(state, npc, dt) {
   npc.work = 0;
   if (node.private || node.kind !== 'water' || state.incident.type === 'drought') node.amount = Math.max(0, node.amount - 1);
   npc.carry = node.kind; npc.carryAmount = (node.yield || 1) + (houseLevel(npc) >= 3 ? 1 : 0);
+  // Fishers bring two fish per catch (the trap loses one, as for anyone).
+  if (node.kind === 'reeds' && ownTrade(state, npc, 'reeds')) npc.carryAmount++;
   if (ownTrade(state, npc, node.kind) && Math.random() < masteryInfo(npc).extra) npc.carryAmount++;
   npc.energy = clamp(npc.energy - 2);
   npc.gatherCounts = npc.gatherCounts || {};
@@ -3423,6 +3430,21 @@ export function stepGame(state, dt) {
   if (state.market) {
     // The centre store slowly loses everyday goods (water evaporates, food and wood rot).
     for (const [k, rate] of Object.entries(MARKET_DECAY)) takeFromStore(state.market, k, Math.floor((state.market.stock[k] || 0) * rate));
+    const bought = [];
+    let merchantPaid = 0;
+    for (const k of STOCK_KEYS) {
+      if (k === 'water') continue;
+      const extra = (state.market.stock[k] || 0) - MARKET_CAP[k] * MERCHANT.above;
+      const qty = extra > 0 ? Math.ceil(extra * MERCHANT.share) : 0;
+      if (!qty) continue;
+      takeFromStore(state.market, k, qty);
+      merchantPaid += qty * COIN_VALUE[k] * MERCHANT.pay;
+      bought.push(`${qty} ${STOCK_NAMES[k]}`);
+    }
+    if (bought.length) {
+      ensureBank(state).coins += Math.round(merchantPaid);
+      log(state, `🐎 Thương lái mua ${bought.join(', ')} ở chợ, trả ${Math.round(merchantPaid)} xu vào quỹ làng.`);
+    }
     // House tax.
     for (const n of state.npcs) {
       if (n.dead) continue;

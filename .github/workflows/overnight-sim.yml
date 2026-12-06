@@ -1,6 +1,6 @@
-# Overnight simulation: runs a few worlds headless (tools/overnight-sim.mjs) and reports whether people can live in them,
-# at two head counts (12 and 20 people: the 9 villagers plus simulated players), then compares them overall and per trade
-# (tools/compare-sims.mjs).
+# Overnight simulation, A/B: runs the OLD code (inputs.base, by default the commit before trade mastery) and the NEW code
+# (this commit) side by side, each at 12 and 20 people (the 9 villagers plus simulated players), 3 worlds each, headless
+# (tools/overnight-sim.mjs of each version), then compares old -> new overall and per trade (tools/compare-sims.mjs --by version).
 # Start it by hand (Actions tab, once this file is on the default branch) or by pushing to collab with "[sim]" in the commit message.
 # Each world runs up to ~5.5 hours. The reports show on the run page; report.md, days.csv, summary.json and world.json
 # (a save the server can load) are kept as artifacts for 14 days, and the comparison as "so-sanh".
@@ -12,6 +12,9 @@ on:
       days:
         description: Số ngày game mỗi thế giới
         default: '200'
+      base:
+        description: Bản cũ để so sánh (commit / nhánh)
+        default: '4033fbb62660aa24c3b2b8eec557d674a36106eb'
   push:
     branches: [collab]
 
@@ -23,16 +26,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        version: [cu, moi]
         people: [12, 20]
         world: [1, 2, 3]
     env:
       SIM_DAYS: ${{ inputs.days || '200' }}
       SIM_PEOPLE: ${{ matrix.people }}
       SIM_MINUTES: '320'
-      SIM_OUT: reports/p${{ matrix.people }}-w${{ matrix.world }}
-      SIM_LABEL: ${{ matrix.people }} người · thế giới ${{ matrix.world }}
+      SIM_OUT: reports/${{ matrix.version }}-p${{ matrix.people }}-w${{ matrix.world }}
+      SIM_LABEL: bản ${{ matrix.version == 'cu' && 'cũ' || 'mới' }} · ${{ matrix.people }} người · thế giới ${{ matrix.world }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.version == 'cu' && (inputs.base || '4033fbb62660aa24c3b2b8eec557d674a36106eb') || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -44,8 +50,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mo-phong-${{ matrix.people }}-nguoi-the-gioi-${{ matrix.world }}
-          path: reports/p${{ matrix.people }}-w${{ matrix.world }}
+          name: mo-phong-${{ matrix.version }}-${{ matrix.people }}-nguoi-the-gioi-${{ matrix.world }}
+          path: reports/${{ matrix.version }}-p${{ matrix.people }}-w${{ matrix.world }}
           retention-days: 14
 
   compare:
@@ -61,9 +67,9 @@ jobs:
         with:
           pattern: mo-phong-*
           path: reports
-      - name: So sánh 12 và 20 người
+      - name: So sánh bản cũ và bản mới
         run: |
-          node tools/compare-sims.mjs reports > compare.md
+          node tools/compare-sims.mjs reports --by version > compare.md
           cat compare.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
