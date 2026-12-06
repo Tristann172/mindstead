@@ -44,10 +44,10 @@ test('paid in coins: post, deliver, bank gets 1 coin from each side', () => {
   assert.ok(order.offerCoins > 0);
   assert.deepEqual(totals(state), start);
 
-  const workerCoins = worker.coins;
+  const workerCoins = worker.coins, fundBefore = state.bank.coins;
   S.performNoticeBoard(state, worker);
   assert.equal(state.noticeBoard.orders.length, 0, 'delivered on the spot');
-  assert.equal(state.bank.coins, 2 * S.BANK_FEE);
+  assert.equal(state.bank.coins, fundBefore + 2 * S.BANK_FEE);
   assert.equal(worker.coins, workerCoins + order.offerCoins - S.BANK_FEE);
   assert.equal(poster.stock.water, order.want.water);
   assert.deepEqual(totals(state), start); // water moved from worker to poster, coins to worker and bank
@@ -81,7 +81,7 @@ test('expired with nobody taking it: payment and fee go back to the poster', () 
   const { state, poster } = world();
   poster.coins = 3;
   poster.stock.relics = 6;
-  const before = { coins: poster.coins, stock: { ...poster.stock } };
+  const before = { coins: poster.coins, stock: { ...poster.stock }, fund: state.bank.coins };
   S.performNoticeBoard(state, poster);
   assert.equal(state.noticeBoard.orders.length, 1);
   state.noticeBoard.orders[0].expiresAt = -1;
@@ -89,7 +89,7 @@ test('expired with nobody taking it: payment and fee go back to the poster', () 
   assert.equal(state.noticeBoard.orders.length, 0);
   assert.equal(poster.coins, before.coins);
   assert.deepEqual(poster.stock, before.stock);
-  assert.equal(state.bank.coins, 0);
+  assert.equal(state.bank.coins, before.fund);
 });
 
 test('a house in a bad spot is given back, but not while the store holds more than it could keep afterwards', () => {

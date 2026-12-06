@@ -371,7 +371,7 @@ function renderNoticeBoard() {
       return `<li>Ngày ${h.day} (${h.time}): <strong>${escapeHtml(h.workerName)}</strong> giao ${formatItemsHtml(h.want)} cho <strong>${escapeHtml(h.posterName)}</strong> → ${rewardStr}</li>`;
     }).join('')
     : '<li>Chưa có giao dịch P2P hoàn thành.</li>';
-  const bankLine = `<li>🏦 Ngân hàng đã thu: <strong>${Math.round(state.bank?.coins || 0)} xu</strong> (1 xu mỗi bên mỗi đơn)</li>`;
+  const bankLine = `<li>🏦 Quỹ làng: <strong>${Math.round(state.bank?.coins || 0)} xu</strong> (thu thuế nhà, thuế nửa dưới và 1 xu mỗi bên mỗi đơn; trả giải xếp hạng và thưởng cứu người)</li>`;
   if (bankLine + hHtml !== boardHistHtml) { boardHistoryEl.innerHTML = bankLine + hHtml; boardHistHtml = bankLine + hHtml; }
 }
 /** The coin ranking (top half green, bottom half red) and the centre market's stock and prices. */

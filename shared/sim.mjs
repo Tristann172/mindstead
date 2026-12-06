@@ -734,7 +734,14 @@ export const MARKET_CAP = {
  */
 export const WATER_PRICE_STEPS = [[80, 0.3], [70, 0.5], [50, 0.7], [30, 0.8]];
 const waterPriceMult = held => (WATER_PRICE_STEPS.find(([above]) => held > above)?.[1] ?? 1);
-export const RANK_RULES = { topDiscount: 0.8, bottomMarkup: 1.1, bottomTax: 0.1, topRation: ['food', 'water'] };
+/**
+ * Dawn ranking: the top 3 get 15 / 10 / 5 coins, the top half buys 10% cheaper, the bottom half pays 5% of its coins
+ * into the village fund, and whoever grew its wealth most since the last dawn gets 10. Prizes come out of the fund
+ * (only as far as it goes). Newcomers sit the ranking out for their first 3 days.
+ */
+export const RANK_RULES = { topDiscount: 0.9, bottomMarkup: 1, bottomTax: 0.05, topPrizes: [15, 10, 5], progressPrize: 10, exemptDays: 3 };
+/** The village fund (state.bank): starts with this, takes the house tax, the ranking tax and the notice-board fees, pays prizes and rescue bounties. */
+export const FUND_START = 150;
 const marketFill = (state, k) => Math.min(1, (state.market?.stock?.[k] || 0) / MARKET_CAP[k]);
 /** Coins paid for one unit: 1.5x value when the store is empty, falling evenly to 0.25x when its shelf is full. */
 export const sellPrice = (state, k, npc = null) => {
@@ -976,30 +983,47 @@ export function rankHalf(state, npc) {
   return null;
 }
 
-/** Each dawn: the top half gets a ration from the centre store, the bottom half pays a coin tax (destroyed). */
+/** Each dawn: prizes for the top 3 and the most progress, a discount for the top half, a tax into the fund for the bottom half. */
 function settleRanking(state) {
-  // Newcomers sit this one out (no ration, no tax); the halves are made from everyone else.
-  const board = leaderboard(state).filter(r => !isNewcomer(state, findNpc(state, r.id)));
+  const fund = ensureBank(state);
+  const pay = (n, coins, why) => {
+    const c = Math.min(coins, Math.floor(fund.coins));
+    if (c <= 0) return 0;
+    fund.coins -= c; n.coins = (n.coins || 0) + c;
+    n.pendingReward += c * GATHER.rewardPerCoin; n.pendingReason = why;
+    return c;
+  };
+  // Newcomers sit it out for their first days (no prize, no tax); the halves are made from everyone else.
+  const exempt = n => (n.newUntil || 0) + (RANK_RULES.exemptDays - 1) * DAY_SECONDS > worldClock(state);
+  const board = leaderboard(state).filter(r => !exempt(findNpc(state, r.id)));
   const half = Math.ceil(board.length / 2);
-  const top = [], bottom = [];
+  const top = [], bottom = [], prizes = [];
   let taxed = 0;
   for (const [i, row] of board.entries()) {
     const n = findNpc(state, row.id);
     if (i < half || board.length < 2) {
       top.push(n.id);
-      for (const k of RANK_RULES.topRation) {
-        if ((state.market.stock[k] || 0) >= 1 && n.stock[k] < capacityOf(n)) { takeFromStore(state.market, k, 1); n.stock[k]++; }
-      }
       if (board.length >= 2) { n.pendingReward += REWARDS.rankTop; n.pendingReason = `Hạng ${i + 1} · nửa trên bảng tài sản`; }
+      const prize = board.length >= 2 ? RANK_RULES.topPrizes[i] || 0 : 0;
+      if (prize && pay(n, prize, `Hạng ${i + 1} bảng tài sản`)) prizes.push(`${n.name} ${prize}`);
     } else {
       bottom.push(n.id);
       const tax = Math.ceil((n.coins || 0) * RANK_RULES.bottomTax);
-      n.coins = (n.coins || 0) - tax; taxed += tax;
+      n.coins = (n.coins || 0) - tax; taxed += tax; fund.coins += tax;
       n.pendingReward += REWARDS.rankBottom; n.pendingReason = `Hạng ${i + 1} · nửa dưới bảng tài sản`;
     }
   }
-  state.ranking = { day: state.day, top, bottom };
-  if (board.length >= 2) log(state, `Xếp hạng tài sản: ${top.length} người nửa trên nhận khẩu phần, mua rẻ ${Math.round((1 - RANK_RULES.topDiscount) * 100)}%; ${bottom.length} người nửa dưới nộp ${taxed} xu thuế, mua đắt ${Math.round((RANK_RULES.bottomMarkup - 1) * 100)}%.`);
+  // Most progress since the last dawn (wealth gained), so a late starter can win too.
+  let best = null, bestGain = 0;
+  for (const row of board) {
+    const n = findNpc(state, row.id);
+    const gain = n.worthAtDawn == null ? 0 : row.worth - n.worthAtDawn;
+    if (gain > bestGain) { bestGain = gain; best = n; }
+  }
+  if (best && board.length >= 2 && pay(best, RANK_RULES.progressPrize, 'Tiến bộ nhất hôm qua')) prizes.push(`tiến bộ nhất: ${best.name} +${Math.round(bestGain)} → ${RANK_RULES.progressPrize}`);
+  for (const row of leaderboard(state)) findNpc(state, row.id).worthAtDawn = row.worth;
+  state.ranking = { day: state.day, top, bottom, progress: best?.id ?? null };
+  if (board.length >= 2) log(state, `Xếp hạng tài sản: thưởng ${prizes.join(', ') || 'không (quỹ làng hết tiền)'}; ${bottom.length} người nửa dưới nộp ${taxed} xu vào quỹ làng (còn ${Math.floor(fund.coins)} xu).`);
 }
 
 const SELL_ORDER = ['relics', 'herbs', 'coal', 'reeds', 'wood', 'food', 'water'];
@@ -1181,9 +1205,9 @@ export function commissionQuote(state, key, qty, poster, need = 0) {
     tier: qty >= 6 ? 'bulk' : qty >= 3 ? 'medium' : 'small',
   };
 }
-/** The bank: where the order fees go (kept, not spent). */
+/** The village fund (shown as Quỹ làng): order fees and the ranking tax go in, prizes and rescue bounties come out. */
 const ensureBank = state => {
-  if (!state.bank || typeof state.bank !== 'object') state.bank = { coins: 0 };
+  if (!state.bank || typeof state.bank !== 'object') state.bank = { coins: FUND_START };
   if (!Number.isFinite(state.bank.coins)) state.bank.coins = 0;
   return state.bank;
 };
@@ -1794,7 +1818,7 @@ export const SKILL_INFO = {
   support: { name: 'Cứu hộ', icon: '🤝', item: null, hint: 'Thưởng thêm khi cứu đồng đội kiệt sức.' },
 };
 export const SKILL_KEYS = Object.keys(SKILL_INFO);
-const SKILL_ITEM_BONUS = 3;
+const SKILL_ITEM_BONUS = 6;
 /** Trades can be switched off by the admin (state.skillsOn = false) to compare with and without them. */
 export const skillsOn = state => state.skillsOn !== false;
 
@@ -1806,7 +1830,7 @@ export const skillsOn = state => state.skillsOn !== false;
  * Death and rebirth start the count again (masteryTotal keeps a life's whole count for the reports).
  */
 export const MASTERY = {
-  points: { water: 3, food: 5, wood: 5, reeds: 6, coal: 8, herbs: 8, relic: 15 },
+  points: { water: 3, food: 5, wood: 3, reeds: 6, coal: 8, herbs: 8, relic: 15 },
   rescuePoints: 15,
   ranks: [
     { name: 'Tập sự', icon: '🔰', at: 0, extra: 0 },
@@ -1891,6 +1915,7 @@ const FISH_MEAL = 24;
  * The village pays whoever saves someone: 4 coins (rescuers 7), twice a day (rescuers three times); past that only
  * saving someone with no coins at all still pays, 2 (rescuers 4). RL reward: the same 0.6 per coin as gathering.
  */
+// Paid out of the village fund (state.bank) while it has coins.
 export const RESCUE_BOUNTY = { coins: 4, supportCoins: 7, perDay: 2, supportPerDay: 3, poorCoins: 2, supportPoorCoins: 4 };
 function rescueBounty(state, npc, poor) {
   const support = skillsOn(state) && npc.skill === 'support';
@@ -1899,6 +1924,10 @@ function rescueBounty(state, npc, poor) {
   let coins = 0;
   if (npc.bountyCount < (support ? B.supportPerDay : B.perDay)) { coins = support ? B.supportCoins : B.coins; npc.bountyCount++; }
   else if (poor) coins = support ? B.supportPoorCoins : B.poorCoins;
+  // Paid out of the village fund, only as far as it goes.
+  const fund = ensureBank(state);
+  coins = Math.max(0, Math.min(coins, Math.floor(fund.coins)));
+  fund.coins -= coins;
   npc.coins = (npc.coins || 0) + coins;
   state.bountyPaid = (state.bountyPaid || 0) + coins;
   return coins;
@@ -2093,7 +2122,7 @@ export function createGame(controlled = false) {
     nodes: NODES.map(n => ({ ...n })),
     market: newMarket(),
     noticeBoard: newNoticeBoard(),
-    bank: { coins: 0 },
+    bank: { coins: FUND_START, funded: true },
     ranking: { day: 0, top: [], bottom: [] },
     nextNpcId: FIRST_PLAYER_NPC_ID,
     npcs: NAMES.map((name, i) => makeNpc({ id: i, name, skill: SKILLS[i], look: i % LOOK_COUNT, x: SPAWN[i][0], z: SPAWN[i][1] })),
@@ -2204,7 +2233,9 @@ export function hydrateGame(saved, defaultControlled = false) {
       : orders.reduce((m, o) => Math.max(m, o.id + 1), 1);
   }
   hydrated.noticeBoard = nb;
-  hydrated.bank = { coins: Number.isFinite(saved.bank?.coins) && saved.bank.coins >= 0 ? saved.bank.coins : 0 };
+  // Saves from before the village fund get its starting coins once (funded marks it).
+  const kept = Number.isFinite(saved.bank?.coins) && saved.bank.coins >= 0 ? saved.bank.coins : 0;
+  hydrated.bank = { coins: saved.bank?.funded ? kept : kept + FUND_START, funded: true };
   for (const n of hydrated.npcs) {
     n.knownCommissions = Array.isArray(n.knownCommissions) ? n.knownCommissions.filter(Number.isInteger) : [];
     n.lastBoardRead = Number.isFinite(n.lastBoardRead) ? n.lastBoardRead : -DAY_SECONDS;
@@ -3398,7 +3429,7 @@ export function stepGame(state, dt) {
       const tax = HOUSE_TAX * (houseLevel(n) + house2Level(n));
       if (!tax || (n.coins || 0) < HOUSE_TAX_FREE_BELOW) continue; // too poor: no tax today
       const paid = Math.min(tax, Math.floor(n.coins || 0));
-      n.coins = (n.coins || 0) - paid; state.market.taken += paid;
+      n.coins = (n.coins || 0) - paid; ensureBank(state).coins += paid; // into the village fund
       if (paid < tax) { n.pendingReward += REWARDS.taxUnpaid; n.pendingReason = `Thiếu ${tax - paid} xu thuế nhà`; }
     }
     settleRanking(state);
