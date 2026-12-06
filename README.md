@@ -246,10 +246,10 @@ Cần nơi chạy được tiến trình Node liên tục và hỗ trợ WebSock
 
 ### Mô phỏng xuyên đêm (GitHub Actions)
 
-`tools/overnight-sim.mjs` chạy thế giới không cần server hay trình duyệt, nhanh hơn thời gian thật nhiều lần (~20–30 giây một ngày game), rồi ghi báo cáo xem cư dân có sống được không: chết và kiệt sức theo ngày (và vì sao), thời gian bị lạnh / đói, nhà cửa, xu, chuyển sinh, trả nhà, bảng ủy thác, thưởng RL. Cuối báo cáo có kết luận (✅ sống ổn / 🟡 tạm được / 🔴 chưa ổn, theo số người chết mỗi người-ngày ở 1/4 cuối) và xu hướng so với 1/4 đầu.
+`tools/overnight-sim.mjs` chạy thế giới không cần server hay trình duyệt, nhanh hơn thời gian thật nhiều lần (~20–30 giây một ngày game), rồi ghi báo cáo xem cư dân có sống được không: chết và kiệt sức theo ngày (và vì sao), thời gian bị lạnh / đói, nhà cửa, xu, chuyển sinh, trả nhà, bảng ủy thác, thưởng RL, và một bảng **theo nghề** (chết, kiệt sức, lạnh / đói, thu hoạch, đúng nghề %, xu, nhà, tài sản). Cuối báo cáo có kết luận (✅ sống ổn / 🟡 tạm được / 🔴 chưa ổn, theo số người chết mỗi người-ngày ở 1/4 cuối) và xu hướng so với 1/4 đầu.
 
-- Trên máy: `node tools/overnight-sim.mjs --days 60 --out reports/run` (thêm `--from data/world.json` để chạy tiếp từ thế giới đang có, `--players 3`, `--minutes 330`). Kết quả: `report.md`, `days.csv`, `summary.json`, `world.json` (bản lưu server đọc được).
-- Trên GitHub (`.github/workflows/overnight-sim.yml`): chạy song song **3 thế giới**, mỗi thế giới tối đa 200 ngày hoặc ~5,5 giờ. Kích hoạt bằng cách **push lên `collab` với chữ `[sim]` trong commit message**, hoặc bấm *Run workflow* ở tab Actions (nút này chỉ hiện khi file workflow đã có trên nhánh mặc định `main`). Báo cáo hiện ngay ở trang của lần chạy; file tải ở mục *Artifacts* (giữ 14 ngày).
+- Trên máy: `node tools/overnight-sim.mjs --days 60 --out reports/run` (thêm `--from data/world.json` để chạy tiếp từ thế giới đang có, `--players 3` hoặc `--people 12` = tổng số người kể cả 9 dân làng, `--minutes 330`). Kết quả: `report.md`, `days.csv`, `summary.json`, `world.json` (bản lưu server đọc được).
+- Trên GitHub (`.github/workflows/overnight-sim.yml`): chạy song song **12 người và 20 người, mỗi loại 3 thế giới**, mỗi thế giới tối đa 200 ngày hoặc ~5,5 giờ; xong thì bước *compare* (`tools/compare-sims.mjs`) gộp lại thành bảng so sánh toàn làng và từng nghề giữa 12 và 20 người. Kích hoạt bằng cách **push lên `collab` với chữ `[sim]` trong commit message**, hoặc bấm *Run workflow* ở tab Actions (nút này chỉ hiện khi file workflow đã có trên nhánh mặc định `main`). Báo cáo hiện ngay ở trang của lần chạy; file tải ở mục *Artifacts* (giữ 14 ngày).
 
 ### Bản chơi đơn offline
 

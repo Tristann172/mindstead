@@ -1,7 +1,9 @@
-# Overnight simulation: runs a few worlds headless (tools/overnight-sim.mjs) and reports whether people can live in them.
+# Overnight simulation: runs a few worlds headless (tools/overnight-sim.mjs) and reports whether people can live in them,
+# at two head counts (12 and 20 people: the 9 villagers plus simulated players), then compares them overall and per trade
+# (tools/compare-sims.mjs).
 # Start it by hand (Actions tab, once this file is on the default branch) or by pushing to collab with "[sim]" in the commit message.
-# Each world runs up to ~5.5 hours. The report shows on the run page; report.md, days.csv, summary.json and world.json
-# (a save the server can load) are kept as artifacts for 14 days.
+# Each world runs up to ~5.5 hours. The reports show on the run page; report.md, days.csv, summary.json and world.json
+# (a save the server can load) are kept as artifacts for 14 days, and the comparison as "so-sanh".
 name: Mô phỏng xuyên đêm
 
 on:
@@ -10,9 +12,6 @@ on:
       days:
         description: Số ngày game mỗi thế giới
         default: '200'
-      players:
-        description: Số người chơi giả lập (cộng 9 dân làng)
-        default: '11'
   push:
     branches: [collab]
 
@@ -24,13 +23,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        people: [12, 20]
         world: [1, 2, 3]
     env:
       SIM_DAYS: ${{ inputs.days || '200' }}
-      SIM_PLAYERS: ${{ inputs.players || '11' }}
+      SIM_PEOPLE: ${{ matrix.people }}
       SIM_MINUTES: '320'
-      SIM_OUT: reports/world-${{ matrix.world }}
-      SIM_LABEL: thế giới ${{ matrix.world }}
+      SIM_OUT: reports/p${{ matrix.people }}-w${{ matrix.world }}
+      SIM_LABEL: ${{ matrix.people }} người · thế giới ${{ matrix.world }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,6 +44,29 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mo-phong-the-gioi-${{ matrix.world }}
-          path: reports/world-${{ matrix.world }}
+          name: mo-phong-${{ matrix.people }}-nguoi-the-gioi-${{ matrix.world }}
+          path: reports/p${{ matrix.people }}-w${{ matrix.world }}
+          retention-days: 14
+
+  compare:
+    needs: sim
+    if: always() && needs.sim.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mo-phong-*
+          path: reports
+      - name: So sánh 12 và 20 người
+        run: |
+          node tools/compare-sims.mjs reports > compare.md
+          cat compare.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: so-sanh
+          path: compare.md
           retention-days: 14
