@@ -11,8 +11,8 @@ on:
         description: Số ngày game mỗi thế giới
         default: '200'
       players:
-        description: Số người chơi giả lập
-        default: '3'
+        description: Số người chơi giả lập (cộng 9 dân làng)
+        default: '11'
   push:
     branches: [collab]
 
@@ -27,7 +27,7 @@ jobs:
         world: [1, 2, 3]
     env:
       SIM_DAYS: ${{ inputs.days || '200' }}
-      SIM_PLAYERS: ${{ inputs.players || '3' }}
+      SIM_PLAYERS: ${{ inputs.players || '11' }}
       SIM_MINUTES: '320'
       SIM_OUT: reports/world-${{ matrix.world }}
       SIM_LABEL: thế giới ${{ matrix.world }}
