@@ -79,7 +79,7 @@ export const NODES = [
   { id: 'forest_herbs', name: 'Nấm & Thảo dược', x: 10.2, z: -57.5, kind: 'herbs', maximum: 16, amount: 16, rate: 4, biomeId: 'deep_forest' },
   { id: 'gorge_coal', name: 'Đá & Vỉa than', x: -66.5, z: -1.2, kind: 'coal', maximum: 16, amount: 16, rate: 4, biomeId: 'rocky_gorge' },
   { id: 'marsh_catch', name: 'Đó cá & Lau sậy', x: 7.6, z: 58.6, kind: 'reeds', alsoFood: true, maximum: 14, amount: 14, rate: 4, biomeId: 'reed_marsh' },
-  { id: 'lake_catch', name: 'Bến câu Bờ Hồ', x: 10.4, z: 9.6, kind: 'reeds', alsoFood: true, maximum: 5, amount: 5, rate: 1.5, biomeId: 'lake_camp' },
+  { id: 'lake_catch', name: 'Bến câu Bờ Hồ', x: 10.4, z: 9.6, kind: 'reeds', alsoFood: true, onlySkill: 'reeds', maximum: 4, amount: 4, rate: 1.0, biomeId: 'lake_camp' },
   { id: 'ruins_relics', name: 'Hạt giống & Cổ vật', x: 62.0, z: -9.0, kind: 'relic', maximum: 8, amount: 8, rate: 2, biomeId: 'ancient_ruins' },
 ];
 export const WATER_NODE_IDS = NODES.filter(n => n.kind === 'water').map(n => n.id);
@@ -454,7 +454,7 @@ export const forecastIn = state => (state.forecast ? Math.max(0, state.incident?
 
 // ---------- Step 3: major disasters & healer clinic ----------
 export const DISASTER_DEFS = {
-  winter: { type: 'winter', name: 'Mùa Đông Khắc Nghiệt', icon: '❄️', interval: [11, 14], warnDays: 1.0, durationDays: 1.5, coldDelta: -5, outpostFireMult: 0.7 },
+  winter: { type: 'winter', name: 'Mùa Đông Khắc Nghiệt', icon: '❄️', interval: [12, 15], warnDays: 1.0, durationDays: 1.5, coldDelta: -5, outpostFireMult: 0.7 },
   blight: { type: 'blight', name: 'Mất Mùa', icon: '🥀', interval: [7, 10], warnDays: 0.5, durationDays: 2.0, foodMult: 0.5, masterGardenMult: 0.75 },
   plague: { type: 'plague', name: 'Dịch Bệnh', icon: '🤒', interval: [10, 14], warnDays: 0.5, durationDays: 2.0 },
   wildfire: { type: 'wildfire', name: 'Cháy Rừng', icon: '🔥', interval: [10, 14], warnDays: 0.25, durationDays: 1.5, regrowthDays: 2.0, regrowthMult: 1.5, droughtPaceMult: 2 },
@@ -618,7 +618,7 @@ export const ECONOMY = {
   pollutionChance: 0.35, // each dawn, chance that each clean lake gets polluted for 1-2 days (both can be at once)
   warmthPerWood: 50, // warmth one wood gives at the camp fire (coal = coalWood woods)
   coalWood: 3,
-  outpostFireMult: 0.15, // outpost fires are free but weak: just enough to hold off the night cold
+  outpostFireMult: 0.22, // outpost fires are free but modest: enough to hold off night cold in outer biomes
   relicWearDays: 2, // one relic (tool) wears out every N days
 };
 const fuelUnits = s => (s.wood || 0) + (s.coal || 0) * ECONOMY.coalWood;
@@ -1692,15 +1692,17 @@ export function ambientTemp(state, biomeId = 'lake_camp') {
 // ---------- lakes ----------
 export const isPolluted = (state, nodeId) => (state.pollution?.[nodeId] || 0) > 0;
 
+export const canUseNode = (state, npc, node) => !node?.onlySkill || !skillsOn(state) || npc?.skill === node.onlySkill;
+
 /** Picks where to gather a kind of resource: a non-empty spot, nearest first with some randomness. */
 function chooseNode(state, npc, kinds) {
   const masterWood = hasPerk(state, npc, 'wood');
-  const usable = n => (n.kind === 'water' ? !isPolluted(state, n.id) : n.amount >= 1 || (n.kind === 'wood' && masterWood && isWildfireNode(state, n.id)));
+  const usable = n => canUseNode(state, npc, n) && (n.kind === 'water' ? !isPolluted(state, n.id) : n.amount >= 1 || (n.kind === 'wood' && masterWood && isWildfireNode(state, n.id)));
   const spots = state.nodes.filter(n => kinds.includes(n.kind) && usable(n));
   const own = homeSource(state, npc);
   if (own && kinds.includes(own.kind) && own.amount >= 1) spots.push(own);
-  const pool = spots.length ? spots : state.nodes.filter(n => kinds.includes(n.kind) && !(n.kind === 'wood' && isWildfireNode(state, n.id) && !masterWood));
-  const list = pool.length ? pool : state.nodes.filter(n => kinds.includes(n.kind));
+  const pool = spots.length ? spots : state.nodes.filter(n => kinds.includes(n.kind) && canUseNode(state, npc, n) && !(n.kind === 'wood' && isWildfireNode(state, n.id) && !masterWood));
+  const list = pool.length ? pool : state.nodes.filter(n => kinds.includes(n.kind) && canUseNode(state, npc, n));
   let best = null, bestScore = Infinity;
   for (const n of list) {
     const score = dist(npc, n) + Math.random() * 18;
@@ -1782,7 +1784,7 @@ export function featuresOf(state, npc) {
   f.push(getTerrainAt(npc.x, npc.z, state).hazard ? 1 : 0);
   // How much of each kind is left out there (water: share of clean lakes).
   for (const kind of FEATURE_KINDS) {
-    const spots = state.nodes.filter(n => n.kind === kind);
+    const spots = state.nodes.filter(n => n.kind === kind && canUseNode(state, npc, n));
     if (kind === 'water') { f.push(spots.filter(n => !isPolluted(state, n.id) && n.amount >= 1).length / Math.max(1, spots.length)); continue; }
     const max = spots.reduce((a, n) => a + nodeMax(state, n), 0);
     f.push(max ? Math.min(1, spots.reduce((a, n) => a + n.amount, 0) / max) : 0);
@@ -1870,7 +1872,7 @@ function getValidActions(state, npc) {
   const room = key => (s[key] ?? 0) < capacity;
   const own = homeSource(state, npc);
   const masterWood = hasPerk(state, npc, 'wood');
-  const any = kind => (own?.kind === kind && own.amount >= 1) || state.nodes.some(n => n.kind === kind && (kind === 'water' ? !isPolluted(state, n.id) : n.amount >= 1 || (kind === 'wood' && masterWood && isWildfireNode(state, n.id))));
+  const any = kind => (own?.kind === kind && own.amount >= 1) || state.nodes.some(n => n.kind === kind && canUseNode(state, npc, n) && (kind === 'water' ? !isPolluted(state, n.id) : n.amount >= 1 || (kind === 'wood' && masterWood && isWildfireNode(state, n.id))));
   if (any('water') && room('water')) actions.push('gather_water');
   if (any('food') && room('food')) actions.push('gather_food');
   if (any('wood') && room('wood')) actions.push('gather_wood');
@@ -2413,7 +2415,7 @@ export function hydrateGame(saved, defaultControlled = false) {
     npcs: [
       ...fresh.npcs.map((base, i) => {
         const old = savedVillager(i);
-        return { ...base, ...old, ...transient, ...restoreOwn(old), id: i, name: base.name, skill: base.skill, look: base.look, ownerId: null, spawnX: base.spawnX, spawnZ: base.spawnZ, rl: restoreRl(base.name, old) };
+        return { ...base, ...old, ...transient, ...restoreOwn(old), id: i, name: base.name, skill: validSkill(old?.skill) || base.skill, look: base.look, ownerId: null, spawnX: base.spawnX, spawnZ: base.spawnZ, rl: restoreRl(base.name, old) };
       }),
       ...players,
     ],
@@ -3793,6 +3795,7 @@ function stepNpc(state, npc, dt) {
     return;
   }
 
+  if (!canUseNode(state, npc, node)) { finishRLStep(state, npc, 0, `${node.name} dành riêng cho nghề khác`); return; }
   if (node.kind === 'water' && isPolluted(state, node.id)) { finishRLStep(state, npc, REWARDS.pollutedWater, `${node.name} đang bị ô nhiễm`); return; }
   const burntWoodSalvage = node.kind === 'wood' && isWildfireNode(state, node.id) && hasPerk(state, npc, 'wood');
   if (node.amount < 1 && !burntWoodSalvage) { finishRLStep(state, npc, REWARDS.nodeEmpty, `${node.name} đã bị hái hết`); return; }

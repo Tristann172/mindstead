@@ -14,8 +14,8 @@ test('featuresOf length matches N_FEATURES and herbs/relic are separate actions'
   assert.ok(!S.ACTION_KEYS.includes('explore_ruins'));
   assert.equal(S.MASTERY.points.reeds, 8);
   const lakeCatch = S.NODES.find(n => n.id === 'lake_catch');
-  assert.equal(lakeCatch.maximum, 5);
-  assert.equal(lakeCatch.rate, 1.5);
+  assert.equal(lakeCatch.maximum, 4);
+  assert.equal(lakeCatch.rate, 1);
 });
 
 test('dueling DQN with N-step return trains with PER, nudges Q-values, and survives serialize/deserialize', () => {

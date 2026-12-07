@@ -11,7 +11,10 @@ test('ranks: 0 / 30 / 120 / 400 / 1000 points', () => {
   assert.deepEqual(S.MASTERY.ranks.map(r => r.extra), [0, 0.05, 0.15, 0.35, 0.7]);
   assert.equal(S.MASTERY.points.relic, 30);
   const lakeCatch = S.NODES.find(n => n.id === 'lake_catch');
-  assert.ok(lakeCatch && lakeCatch.kind === 'reeds' && S.canWalk(lakeCatch.x, lakeCatch.z), 'lake fishing spot is walkable');
+  assert.ok(lakeCatch && lakeCatch.kind === 'reeds' && lakeCatch.onlySkill === 'reeds' && lakeCatch.maximum === 4 && lakeCatch.rate === 1 && S.canWalk(lakeCatch.x, lakeCatch.z), 'lake fishing spot is fisher-only and reduced');
+  const st = S.createGame(false);
+  assert.equal(S.canUseNode(st, st.npcs.find(n => n.skill === 'reeds'), lakeCatch), true);
+  assert.equal(S.canUseNode(st, st.npcs.find(n => n.skill === 'water'), lakeCatch), false);
 });
 
 test('the miner trade is gone: villagers and old saves become woodcutters', () => {
