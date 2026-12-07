@@ -70,3 +70,18 @@ test('rebirth starts the trade rank again', () => {
   assert.equal(n.masteryTotal, 500, 'the life total stays for the reports');
   assert.ok(n.rl.explore > 0);
 });
+
+test('rescuer keeps guaranteed bounty when village fund is empty; herbs/food balance values', () => {
+  assert.equal(S.MASTERY.points.herbs, 10);
+  assert.equal(S.MASTERY.points.food, 8);
+  assert.equal(S.NODES.find(n => n.id === 'forest_herbs').rate, 4);
+  const state = S.createGame(false);
+  state.bank.coins = 0;
+  const rescuer = state.npcs.find(n => n.skill === 'support');
+  const other = state.npcs.find(n => n.skill === 'water');
+  const rBefore = rescuer.coins, oBefore = other.coins;
+  assert.equal(S.rescueBounty(state, rescuer, false), S.RESCUE_BOUNTY.supportFloor);
+  assert.equal(rescuer.coins, rBefore + S.RESCUE_BOUNTY.supportFloor);
+  assert.equal(S.rescueBounty(state, other, false), 0, 'non-rescuer gets 0 when fund is empty');
+  assert.equal(other.coins, oBefore);
+});

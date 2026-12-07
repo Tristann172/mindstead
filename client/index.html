@@ -239,8 +239,8 @@
       <p class="auth-hint">Tên dài 3–20 ký tự, mật khẩu ít nhất 6 ký tự.</p>
     </form>
   </div>
-  <div id="entry-modal" class="auth-backdrop" hidden>
-    <div class="auth-card glass death-card" role="dialog" aria-labelledby="entry-title">
+  <div id="entry-modal" class="auth" hidden>
+    <div class="auth-card glass death-card" role="dialog" aria-modal="true" aria-labelledby="entry-title">
       <h2 id="entry-title">🧠 Chuẩn bị vào thế giới</h2>
       <p id="entry-sub" class="death-sub">Chọn nghề và quyết định có dùng bản sao lưu 15% trọng số tốt nhất của riêng bạn (nếu đã từng chơi thử nghề đó) hay tạo não mới hoàn toàn.</p>
       <div id="entry-continue-row" class="death-actions" hidden>
@@ -249,8 +249,8 @@
       <div id="entry-skills" class="skill-grid" role="radiogroup" aria-label="Chọn nghề trước khi vào"></div>
       <p class="skill-hint" id="entry-skill-hint"></p>
       <div id="entry-model-row" class="skill-hint">
-        <label style="display:block;margin:6px 0"><input id="entry-use-saved" type="radio" name="entry-model" value="saved"> <span id="entry-saved-label">Dùng bản sao lưu 15% cũ</span></label>
-        <label style="display:block;margin:6px 0"><input id="entry-use-fresh" type="radio" name="entry-model" value="fresh" checked> Tạo não mới hoàn toàn (không cần bản cũ)</label>
+        <label style="flex-direction:row;align-items:center;gap:8px;margin:6px 0"><input id="entry-use-saved" type="radio" name="entry-model" value="saved" style="min-height:auto;width:auto"> <span id="entry-saved-label">Dùng bản sao lưu 15% cũ</span></label>
+        <label style="flex-direction:row;align-items:center;gap:8px;margin:6px 0"><input id="entry-use-fresh" type="radio" name="entry-model" value="fresh" checked style="min-height:auto;width:auto"> <span>Tạo não mới hoàn toàn (không cần bản cũ)</span></label>
       </div>
       <p id="entry-error" class="auth-error" role="alert"></p>
       <div class="death-actions">
@@ -306,6 +306,7 @@
       <button id="unlock-cam" class="cam-unlock" type="button" title="Mở khóa camera (WASD / Esc)" hidden>×</button>
     </div>
     <button id="speed" aria-pressed="false">1×</button>
+    <button id="clinic-toggle" type="button" aria-expanded="false">🏥 Trạm xá</button>
     <button id="board-toggle" type="button" aria-expanded="false">📋 Ủy thác</button>
     <button id="rank-toggle" type="button" aria-expanded="false">🏆 Xếp hạng</button>
     <button id="drawer-toggle" type="button" aria-expanded="false">RL &amp; Cài đặt</button>
@@ -378,6 +379,17 @@
     <ul id="board-history" class="order-hist"></ul>
   </aside>
 
+  <aside class="rank-panel glass" id="clinic-panel" aria-label="Trạm xá và tình hình dịch bệnh" hidden>
+    <h3>🏥 Trạm Xá &amp; Dịch Bệnh</h3>
+    <p class="rank-rules" style="margin:0 0 6px;padding-left:0">Nhà của <strong>🌿 Thầy thuốc bậc Thợ cả+</strong> là Trạm xá. Người mắc dịch bệnh (thể lực tối đa 70, chậm 15%, 2 ngày không chữa mất 1 mạng) có thể tự chữa bằng 3 thảo dược (0,5 ngày) hoặc gửi yêu cầu tới Trạm xá: <strong>2 thảo dược + 7 xu</strong> (hoặc trả toàn bộ bằng xu), chữa 30 giây.</p>
+    <h4>🏥 Trạm xá đang mở (<span id="clinic-open-count">0</span>)</h4>
+    <div id="clinic-open-list" class="order-list"></div>
+    <h4>🤒 Người đang mắc bệnh (<span id="clinic-sick-count">0</span>)</h4>
+    <div id="clinic-sick-list" class="order-list"></div>
+    <h4>📋 Yêu cầu khám chữa (<span id="clinic-req-count">0</span>)</h4>
+    <div id="clinic-req-list" class="order-list"></div>
+  </aside>
+
   <aside class="rank-panel glass" id="rank-panel" aria-label="Bảng xếp hạng xu và chợ trung tâm" hidden>
     <h3>🏆 Bảng xếp hạng tài sản</h3>
     <p class="rebirth-top" id="rebirth-top"></p>
@@ -429,6 +441,17 @@
         </select>
       </label>
       <button id="trigger-incident" type="button">Kích hoạt biến cố</button>
+      <label>Thiên tai lớn
+        <select id="disaster-select">
+          <option value="plague">🤒 Dịch Bệnh</option>
+          <option value="winter">❄️ Mùa Đông Khắc Nghiệt</option>
+          <option value="blight">🥀 Mất Mùa</option>
+          <option value="wildfire">🔥 Cháy Rừng</option>
+          <option value="flood">🌊 Lũ Lụt</option>
+          <option value="clear">Xoá mọi thiên tai</option>
+        </select>
+      </label>
+      <button id="trigger-disaster" type="button">Kích hoạt thiên tai</button>
       <button id="beacon-btn" type="button">Cắm biển cảnh báo</button>
       <button id="restart" type="button" data-admin>Ván mới</button>
       <button id="reset-rl" type="button" data-admin>Reset RL</button>

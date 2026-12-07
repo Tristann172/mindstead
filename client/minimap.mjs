@@ -2,7 +2,7 @@
 // The ground (biomes, lakes, trees and rocks) is drawn once; everything that moves is drawn each update.
 import {
   BIOMES, WORLD_RADIUS, NODES, HOUSE_PLOTS, PLOT_SIZE, HAZARDS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, WOLF_DENS,
-  canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel, house2Level, isDisasterActive, isWildfireNode,
+  canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel, house2Level, isDisasterActive, isWildfireNode, canRunClinic,
 } from '../shared/sim.mjs';
 
 const SPAN = WORLD_RADIUS + 4; // world units from the centre to the map edge
@@ -102,6 +102,15 @@ export function drawMap(canvas, state, opts = {}) {
     const mine = own.n.id === opts.me;
     g.fillStyle = mine ? 'rgba(130,220,140,0.85)' : own.level ? 'rgba(232,168,90,0.85)' : 'rgba(232,168,90,0.35)';
     g.fillRect(px(p.x) - half, px(p.z) - half, half * 2, half * 2);
+    if (!own.second && canRunClinic(state, own.n)) {
+      const cx = px(p.x), cz = px(p.z), arm = Math.max(2.5, half * 0.85);
+      g.strokeStyle = '#5ef2bf';
+      g.lineWidth = Math.max(1.8, size / 130);
+      g.beginPath();
+      g.moveTo(cx - arm, cz); g.lineTo(cx + arm, cz);
+      g.moveTo(cx, cz - arm); g.lineTo(cx, cz + arm);
+      g.stroke();
+    }
   }
   // Flooded lowlands (Xóm Bến Nước).
   if (isDisasterActive(state, 'flood')) {

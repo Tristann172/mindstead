@@ -16,7 +16,7 @@ const DEFAULTS = {
   hidden: [96, 64],
   lr: 0.001,
   gamma: 0.92,
-  nStep: 3, // N-step returns: propagate delayed rewards (gather -> deliver -> build) faster
+  nStep: 1, // 1-step TD avoids off-policy bias from random exploration in long variable-duration actions
   batch: 32,
   replaySize: 6000,
   minReplay: 64, // start training once this many transitions are stored

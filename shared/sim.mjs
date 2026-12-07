@@ -76,7 +76,7 @@ export const NODES = [
   { id: 'wood_s', name: 'Bãi gỗ Đầm Lầy', x: 24, z: 38, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'reed_marsh' },
   { id: 'wood_w', name: 'Bãi gỗ Bãi Đá', x: -32, z: 17, kind: 'wood', maximum: 15, amount: 15, rate: 5.25, biomeId: 'rocky_gorge' },
   { id: 'camp_garden', name: 'Luống rau', x: -1.5, z: 11.2, kind: 'garden', maximum: 0, amount: 0, rate: 0, biomeId: 'lake_camp' },
-  { id: 'forest_herbs', name: 'Nấm & Thảo dược', x: 10.2, z: -57.5, kind: 'herbs', maximum: 16, amount: 16, rate: 4.8, biomeId: 'deep_forest' },
+  { id: 'forest_herbs', name: 'Nấm & Thảo dược', x: 10.2, z: -57.5, kind: 'herbs', maximum: 16, amount: 16, rate: 4, biomeId: 'deep_forest' },
   { id: 'gorge_coal', name: 'Đá & Vỉa than', x: -66.5, z: -1.2, kind: 'coal', maximum: 16, amount: 16, rate: 4, biomeId: 'rocky_gorge' },
   { id: 'marsh_catch', name: 'Đó cá & Lau sậy', x: 7.6, z: 58.6, kind: 'reeds', alsoFood: true, maximum: 14, amount: 14, rate: 4, biomeId: 'reed_marsh' },
   { id: 'lake_catch', name: 'Bến câu Bờ Hồ', x: 10.4, z: 9.6, kind: 'reeds', alsoFood: true, maximum: 5, amount: 5, rate: 1.5, biomeId: 'lake_camp' },
@@ -454,10 +454,10 @@ export const forecastIn = state => (state.forecast ? Math.max(0, state.incident?
 
 // ---------- Step 3: major disasters & healer clinic ----------
 export const DISASTER_DEFS = {
-  winter: { type: 'winter', name: 'Mùa Đông Khắc Nghiệt', icon: '❄️', interval: [9, 12], warnDays: 1.0, durationDays: 2.0, coldDelta: -8, outpostFireMult: 0.5 },
+  winter: { type: 'winter', name: 'Mùa Đông Khắc Nghiệt', icon: '❄️', interval: [11, 14], warnDays: 1.0, durationDays: 1.5, coldDelta: -5, outpostFireMult: 0.7 },
   blight: { type: 'blight', name: 'Mất Mùa', icon: '🥀', interval: [7, 10], warnDays: 0.5, durationDays: 2.0, foodMult: 0.5, masterGardenMult: 0.75 },
   plague: { type: 'plague', name: 'Dịch Bệnh', icon: '🤒', interval: [10, 14], warnDays: 0.5, durationDays: 2.0 },
-  wildfire: { type: 'wildfire', name: 'Cháy Rừng', icon: '🔥', interval: [8, 12], warnDays: 0.25, durationDays: 2.0, regrowthDays: 2.0, regrowthMult: 1.5, droughtPaceMult: 2 },
+  wildfire: { type: 'wildfire', name: 'Cháy Rừng', icon: '🔥', interval: [10, 14], warnDays: 0.25, durationDays: 1.5, regrowthDays: 2.0, regrowthMult: 1.5, droughtPaceMult: 2 },
   flood: { type: 'flood', name: 'Lũ Lụt', icon: '🌊', afterStormChance: 0.4, durationDays: 1.0, stockLossShare: 0.2, fishMult: 1.8, slowMult: 0.8 },
 };
 export const WILDFIRE_ZONES = [
@@ -474,8 +474,8 @@ export const PLAGUE_RULES = {
 export const CLINIC_RULES = {
   herbs: 2, coins: 7, treatSeconds: 30, masteryPoints: 20, doctorBaseReward: 18, patientCuredReward: 14,
 };
-/** Richer villages face disasters more often, up to maxPace (1.5x). */
-export const DISASTER_PACE = { lowWorth: 80, highWorth: 350, maxPace: 1.5 };
+/** Richer villages face disasters more often, up to maxPace (1.25x). */
+export const DISASTER_PACE = { lowWorth: 80, highWorth: 350, maxPace: 1.25 };
 export const ACTIVITY_METABOLISM = { rest: 0.65, walk: 1.0, work: 1.45 };
 /** Field rations taken from the character's store while away from home; crafting a bag triples the allowance and eases trip fatigue. */
 export const TRIP_RATIONS = { baseCap: 1, bagCap: 3, triggerBelow: 25, waterRestore: 24, foodRestore: 24, fishRestore: 20, bagFatigueMult: 0.85 };
@@ -670,7 +670,8 @@ function spoilReward(npc) {
 function spoilStock(state, npc) {
   const lost = {};
   for (const [k, base] of Object.entries(SPOIL_RATES)) {
-    const rate = k === 'reeds' && hasPerk(state, npc, 'reeds') ? base / 2 : base;
+    const halfSpoil = (k === 'reeds' && hasPerk(state, npc, 'reeds')) || (k === 'food' && skillsOn(state) && npc.skill === 'food');
+    const rate = halfSpoil ? base / 2 : base;
     const have = npc.stock[k] || 0;
     if (!rate || !have) continue;
     const exact = have * rate;
@@ -833,7 +834,8 @@ export const BUY_MARKUP = 1.2;
 export function buyPrice(state, k, npc = null) {
   const sell = sellPrice(state, k);
   const half = npc ? rankHalf(state, npc) : null;
-  const mult = half === 'top' ? RANK_RULES.topDiscount : half === 'bottom' ? RANK_RULES.bottomMarkup : 1;
+  let mult = half === 'top' ? RANK_RULES.topDiscount : half === 'bottom' ? RANK_RULES.bottomMarkup : 1;
+  if (npc && skillsOn(state) && npc.skill === 'support' && masteryRank(npc) >= GRANDMASTER_RANK) mult *= RESCUE_BOUNTY.grandmasterBuyDiscount;
   return Math.max(Math.floor(sell) + 1, Math.ceil(sell * BUY_MARKUP * mult));
 }
 /** Renting one of the centre seats for one rest (coins, destroyed). */
@@ -858,7 +860,7 @@ export const MARKET_DECAY = { water: 0.25, food: 0.08, wood: 0.05 };
  * A travelling merchant comes by every dawn: of each good (not water) whose shelf is more than half full, it buys 20% of
  * what is above half, paying 50% of the base value into the village fund. Shelves stop sitting full and the fund gets an income.
  */
-export const MERCHANT = { above: 0.5, share: 0.2, pay: 0.5 };
+export const MERCHANT = { above: 0.5, share: 0.2, pay: 0.75 };
 
 // ---------- plots: price by how good the routes from there are ----------
 const ROUTE_KINDS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relic'];
@@ -1952,7 +1954,7 @@ export const skillsOn = state => state.skillsOn !== false;
  * Death and rebirth start the count again (masteryTotal keeps a life's whole count for the reports).
  */
 export const MASTERY = {
-  points: { water: 3, food: 5, wood: 3, reeds: 8, coal: 8, herbs: 16, relic: 30 },
+  points: { water: 3, food: 8, wood: 3, reeds: 8, coal: 8, herbs: 10, relic: 30 },
   rescuePoints: 25,
   ranks: [
     { name: 'Tập sự', icon: '🔰', at: 0, extra: 0 },
@@ -1983,7 +1985,7 @@ export const PERKS = {
   reeds: 'Ăn được cá khi hết thức ăn; cá hỏng chậm một nửa',
   herbs: 'Trạm xá: chữa bệnh (2 thảo dược + 7 xu, hoặc trả toàn bộ bằng xu)',
   relic: 'Tìm cổ vật nhanh gấp đôi',
-  support: 'Chạy đi cứu người chỉ mệt một nửa',
+  support: 'Chạy đi cứu mệt một nửa; cứu thưởng 6 xu (quỹ cạn vẫn đảm bảo lương)',
 };
 const ownTrade = (state, npc, kind) => skillsOn(state) && npc.skill === kind;
 function addMastery(state, npc, points) {
@@ -2038,19 +2040,31 @@ const FISH_MEAL = 24;
  * The village pays whoever saves someone: 2 coins (rescuers 4), twice a day (rescuers three times); past that only
  * saving someone with no coins at all still pays, 1 (rescuers 2). RL reward: the same 0.6 per coin as gathering.
  */
-// Paid out of the village fund (state.bank) while it has coins.
-export const RESCUE_BOUNTY = { coins: 2, supportCoins: 4, perDay: 2, supportPerDay: 3, poorCoins: 1, supportPoorCoins: 2 };
-function rescueBounty(state, npc, poor) {
+// Paid out of the village fund (state.bank); rescuers keep a guaranteed floor even when the fund runs dry.
+export const RESCUE_BOUNTY = {
+  coins: 2, supportCoins: 4, supportMasterCoins: 6,
+  perDay: 2, supportPerDay: 3,
+  poorCoins: 1, supportPoorCoins: 2,
+  supportFloor: 3, supportPoorFloor: 2,
+  grandmasterDailyPay: 5, grandmasterDailyFloor: 3, grandmasterBuyDiscount: 0.9,
+};
+export function rescueBounty(state, npc, poor) {
   const support = skillsOn(state) && npc.skill === 'support';
   if (npc.bountyDay !== state.day) { npc.bountyDay = state.day; npc.bountyCount = 0; }
   const B = RESCUE_BOUNTY;
-  let coins = 0;
-  if (npc.bountyCount < (support ? B.supportPerDay : B.perDay)) { coins = support ? B.supportCoins : B.coins; npc.bountyCount++; }
-  else if (poor) coins = support ? B.supportPoorCoins : B.poorCoins;
-  // Paid out of the village fund, only as far as it goes.
+  let want = 0, floor = 0;
+  if (npc.bountyCount < (support ? B.supportPerDay : B.perDay)) {
+    want = support ? (hasPerk(state, npc, 'support') ? B.supportMasterCoins : B.supportCoins) : B.coins;
+    floor = support ? B.supportFloor : 0;
+    npc.bountyCount++;
+  } else if (poor) {
+    want = support ? B.supportPoorCoins : B.poorCoins;
+    floor = support ? B.supportPoorFloor : 0;
+  }
   const fund = ensureBank(state);
-  coins = Math.max(0, Math.min(coins, Math.floor(fund.coins)));
-  fund.coins -= coins;
+  const fromFund = Math.max(0, Math.min(want, Math.floor(fund.coins)));
+  fund.coins -= fromFund;
+  const coins = Math.max(fromFund, floor);
   npc.coins = (npc.coins || 0) + coins;
   state.bountyPaid = (state.bountyPaid || 0) + coins;
   return coins;
@@ -2726,7 +2740,7 @@ export function triggerDisaster(state, type, opts = {}) {
     d.forecast.winter = null;
     d.active.winter = { remaining: def.durationDays * DAY_SECONDS };
     d.timers.winter = randRange(def.interval);
-    log(state, `❄️ ${def.name} bắt đầu (${def.durationDays} ngày): lạnh thêm 8°C, lửa trạm ngoài yếu đi một nửa!`);
+    log(state, `❄️ ${def.name} bắt đầu (${def.durationDays} ngày): lạnh thêm ${Math.abs(def.coldDelta)}°C, lửa trạm ngoài còn ${Math.round(def.outpostFireMult * 100)}%!`);
     if (opts.warned) {
       for (const n of state.npcs) {
         if (n.dead) continue;
@@ -3233,7 +3247,7 @@ function performDelivery(state, npc) {
     else if (s.reeds < 10) reward += 3;
     if (s.food < 3) reward += 6;
   } else if (item === 'herbs') {
-    s.herbs += qty; s.food += 1;
+    s.herbs += qty;
     reward += before < 3 ? 10 : before < 8 ? 3 : 0;
   } else if (item === 'relic') {
     s.relics += qty;
@@ -3250,7 +3264,7 @@ function performDelivery(state, npc) {
   // Bringing home what you already have plenty of is wasted time; fixing what you lack pays extra.
   if (before >= capacity) reward += REWARDS.hoarding;
   else if (before >= capacity * 0.7) reward += REWARDS.surplus;
-  if (stockNeedBefore === key || (stockNeedBefore === 'food' && (item === 'reeds' || item === 'herbs'))) reward += REWARDS.fixesNeed;
+  if (stockNeedBefore === key || (stockNeedBefore === 'food' && item === 'reeds')) reward += REWARDS.fixesNeed;
   if (needWeight > 1.2 && before < 14) reward += 5;
   if (skillsOn(state) && npc.skill === item && before < 14) reward += SKILL_ITEM_BONUS;
   if (npc.activeOrderId != null) {
@@ -3540,7 +3554,8 @@ function stepNpc(state, npc, dt) {
     npc.moveSpeed = 0;
     npc.heading = turnToward(npc.heading, Math.atan2(ally.z - npc.z, ally.x - npc.x), 4.8 * dt);
     ally.energy = clampEnergy(ally, ally.energy + 30); ally.warmth = clamp(ally.warmth + 22);
-    if (npc.stock.herbs > 0) npc.stock.herbs--; else if (npc.stock.food > 0) npc.stock.food--;
+    // Rescuing no longer burns rare herbs; trained rescuers don't spend food either.
+    if (!(skillsOn(state) && npc.skill === 'support') && npc.stock.food > 0) npc.stock.food--;
     // The rescuer is paid with a share of the rescued character's coins (its goods stay its own), and by the village.
     const poor = !((ally.coins || 0) >= 1);
     const paid = [];
@@ -4052,6 +4067,14 @@ export function stepGame(state, dt) {
     if (n.stock.coal >= 1 && n.hasHearth) n.stock.coal--;
     else if (n.stock.wood >= nightFuel) n.stock.wood -= nightFuel;
     else { n.stock.wood = 0; n.energy = clamp(n.energy - 10); n.warmth = clamp(n.warmth - 20); cold = true; }
+    // Grandmaster rescuers get a daily village stipend (guaranteed floor even if the fund is empty).
+    if (skillsOn(state) && n.skill === 'support' && masteryRank(n) >= GRANDMASTER_RANK) {
+      const fund = ensureBank(state);
+      const fromFund = Math.min(RESCUE_BOUNTY.grandmasterDailyPay, Math.floor(fund.coins));
+      fund.coins -= fromFund;
+      const stipend = Math.max(fromFund, RESCUE_BOUNTY.grandmasterDailyFloor);
+      n.coins = (n.coins || 0) + stipend;
+    }
     if (n.id === 0 && state.controlled) continue;
     if (cold) { n.pendingReward += REWARDS.noFuelNight; n.pendingReason = 'Hết củi sưởi qua đêm'; }
     if (n.energy < 30 || n.hunger < 25 || n.thirst < 25) { n.pendingReward += REWARDS.weakAtDawn; n.pendingReason = 'Kiệt quệ khi trời sáng'; }

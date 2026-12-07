@@ -3,12 +3,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from '../shared/sim.mjs';
 
-test('winter drops ambient temp by 8C', () => {
+test('winter drops ambient temp by 5C', () => {
   const state = S.createGame(false);
   const before = S.ambientTemp(state, 'lake_camp');
   S.triggerDisaster(state, 'winter');
   assert.equal(S.isDisasterActive(state, 'winter'), true);
-  assert.equal(Math.round((S.ambientTemp(state, 'lake_camp') - before) * 10) / 10, -8);
+  assert.equal(Math.round((S.ambientTemp(state, 'lake_camp') - before) * 10) / 10, -5);
 });
 
 test('blight halves berry regrowth while master gatherer home orchard keeps 75%', () => {
@@ -145,10 +145,10 @@ test('travel bag triples road rations, relic baseline is 4, and herbs are not ea
   assert.equal(n.stock.herbs, hBefore, 'herbs untouched when resting');
 });
 
-test('disaster pace scales from 1.0x in poor villages up to 1.5x in rich villages', () => {
+test('disaster pace scales from 1.0x in poor villages up to 1.25x in rich villages', () => {
   const state = S.createGame(false);
   for (const n of state.npcs) { n.coins = 10; n.shelter = 0; n.plotId = null; }
   assert.equal(S.disasterPace(state), 1);
   for (const n of state.npcs) n.coins = 500;
-  assert.equal(S.disasterPace(state), 1.5);
+  assert.equal(S.disasterPace(state), 1.25);
 });

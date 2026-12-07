@@ -2,7 +2,7 @@
 // building plots and the houses on them (by level), the seats at the centre fire,
 // the extra fruit bushes / wood piles (they shrink as they are picked) and polluted lakes.
 import * as T from 'ben-three';
-import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, isPolluted, houseLevel, house2Level, plotPrice, centerOpen, lakeAt } from '../shared/sim.mjs';
+import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, isPolluted, houseLevel, house2Level, plotPrice, centerOpen, lakeAt, canRunClinic } from '../shared/sim.mjs';
 
 const mat = (color, extra = {}) => new T.MeshStandardMaterial({ color, roughness: 0.92, ...extra });
 const M = {
@@ -523,6 +523,20 @@ export function createHomesteads(scene, makeLabel) {
   const freeLine = new T.MeshBasicMaterial({ color: 0xf3e2b0, transparent: true, opacity: 0.55, depthWrite: false });
   const takenLine = new T.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.9, depthWrite: false });
   const fillMat = new T.MeshBasicMaterial({ color: 0x8a6a42, transparent: true, opacity: 0.22, depthWrite: false });
+  const clinicBoardMat = new T.MeshBasicMaterial({ color: 0xf4fbf8 });
+  const clinicCrossMat = new T.MeshBasicMaterial({ color: 0x22c58b });
+  function makeClinicSign() {
+    const s = new T.Group();
+    s.add(part(CYL, M.darkWood, 0, 0.9, 0, 0.06, 1.8, 0.06));
+    s.add(part(BOX, clinicBoardMat, 0, 1.75, 0, 0.85, 0.85, 0.1));
+    s.add(part(BOX, clinicCrossMat, 0, 1.75, 0.06, 0.52, 0.16, 0.04));
+    s.add(part(BOX, clinicCrossMat, 0, 1.75, 0.06, 0.16, 0.52, 0.04));
+    s.add(part(BOX, clinicCrossMat, 0, 1.75, -0.06, 0.52, 0.16, 0.04));
+    s.add(part(BOX, clinicCrossMat, 0, 1.75, -0.06, 0.16, 0.52, 0.04));
+    s.position.set(1.75, 0, 1.75);
+    s.visible = false;
+    return s;
+  }
   const plots = HOUSE_PLOTS.map(p => {
     const g = new T.Group();
     g.position.set(p.x, 0, p.z);
@@ -538,9 +552,10 @@ export function createHomesteads(scene, makeLabel) {
     house.group.position.z = -0.55;
     const hearth = makeHearth(); hearth.position.set(1.25, 0, 1.6);
     const garden = makeGarden(); garden.position.set(-1.25, 0, 1.5); garden.scale.set(0.95, 1, 0.6);
-    g.add(line, fill, house.group, hearth, garden);
+    const clinicSign = makeClinicSign();
+    g.add(line, fill, house.group, hearth, garden, clinicSign);
     root.add(g);
-    return { p, g, line, house, hearth, garden, tag: null, tagText: '' };
+    return { p, g, line, house, hearth, garden, clinicSign, tag: null, tagText: '' };
   });
 
   // ---- the market stall: goods sold for coins pile up here (the centre store) ----
@@ -735,13 +750,15 @@ export function createHomesteads(scene, makeLabel) {
       }
       pl.hearth.visible = Boolean(owner?.hasHearth) && !own.second && level >= 1;
       pl.garden.visible = Boolean(owner?.hasGarden) && !own.second && level >= 1;
-      // Owned: owner and level; free: its price (better routes cost more).
-      const text = owner ? (own.second ? `${owner.name} · nhà phụ cấp ${level}` : level ? `${owner.name} · nhà cấp ${level}` : `${owner.name} · đất đã mua`)
+      const isClinic = Boolean(owner) && !own.second && canRunClinic(state, owner);
+      pl.clinicSign.visible = isClinic;
+      // Owned: owner and level (plus clinic badge for master healers); free: its price.
+      const text = owner ? (own.second ? `${owner.name} · nhà phụ cấp ${level}` : isClinic ? `🏥 Trạm xá · ${owner.name} · cấp ${level}` : level ? `${owner.name} · nhà cấp ${level}` : `${owner.name} · đất đã mua`)
         : `Ô ${pl.p.id + 1} · 🪙 ${plotPrice(pl.p.id)}`;
       if (text !== pl.tagText) {
         if (pl.tag) { pl.g.remove(pl.tag); pl.tag.material.map.dispose(); pl.tag.material.dispose(); pl.tag = null; }
         if (text) {
-          pl.tag = makeLabel(text, owner ? '#ffb347' : '#cfd8c4');
+          pl.tag = makeLabel(text, isClinic ? '#6ef2c2' : owner ? '#ffb347' : '#cfd8c4');
           pl.tag.position.y = owner ? 4.4 : 1.6;
           pl.tag.scale.set(owner ? 6.4 : 4.2, owner ? 1.2 : 0.8, 1);
           pl.g.add(pl.tag);
