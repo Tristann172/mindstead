@@ -145,10 +145,20 @@ test('travel bag triples road rations, relic baseline is 4, and herbs are not ea
   assert.equal(n.stock.herbs, hBefore, 'herbs untouched when resting');
 });
 
-test('disaster pace scales from 1.0x in poor villages up to 1.25x in rich villages', () => {
+test('disaster pace scales from 1.0x in poor villages up to 1.15x in rich villages and enforces weather cooldown', () => {
   const state = S.createGame(false);
   for (const n of state.npcs) { n.coins = 10; n.shelter = 0; n.plotId = null; }
   assert.equal(S.disasterPace(state), 1);
   for (const n of state.npcs) n.coins = 500;
-  assert.equal(S.disasterPace(state), 1.25);
+  assert.equal(S.disasterPace(state), 1.15);
+
+  // Ending winter sets a weather cooldown that blocks immediate blight/wildfire chaining.
+  S.triggerDisaster(state, 'winter');
+  state.disasters.active.winter.remaining = 0.05;
+  state.disasters.timers.blight = 0.01;
+  S.stepGame(state, 0.1);
+  assert.equal(S.isDisasterActive(state, 'winter'), false);
+  assert.ok(state.disasters.weatherCooldown > S.DAY_SECONDS);
+  S.stepGame(state, 0.1);
+  assert.equal(S.isDisasterActive(state, 'blight'), false, 'cooldown blocks back-to-back weather disaster');
 });

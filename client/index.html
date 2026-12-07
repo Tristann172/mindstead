@@ -139,8 +139,11 @@
   .skill-field{border:1px solid rgba(124,152,130,0.45);border-radius:8px;padding:6px 8px 8px;margin:0}
   .skill-field legend{font-size:12.5px;color:#c9d7c9;padding:0 4px}
   .skill-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
-  .skill-grid button{display:flex;flex-direction:column;align-items:center;gap:1px;min-height:50px;padding:4px 2px;font-size:11.5px;line-height:1.15;text-align:center}
+  .skill-grid button{display:flex;flex-direction:column;align-items:center;gap:1px;min-height:54px;padding:4px 2px;font-size:11.5px;line-height:1.15;text-align:center}
   .skill-grid button span{font-size:18px;line-height:1}
+  .skill-grid button small.skill-count{font-size:10px;line-height:1.1;color:#9fb8a5}
+  .skill-grid button small.skill-count.scarce{color:#9fe0a8;font-weight:600}
+  .skill-grid button small.skill-count.crowded{color:#f2b54e}
   .skill-grid button[aria-checked="true"]{background:rgba(104,82,55,0.95);border-color:#e5bf7d;color:#fff2d6}
   .skill-hint{margin:5px 0 0;min-height:1.2em;font-size:11.5px;color:#c7d8cb}
   .death{position:absolute;inset:0;z-index:40;display:grid;place-items:center;background:rgba(10,8,10,0.6);padding:12px}
@@ -252,6 +255,7 @@
         <label style="flex-direction:row;align-items:center;gap:8px;margin:6px 0"><input id="entry-use-saved" type="radio" name="entry-model" value="saved" style="min-height:auto;width:auto"> <span id="entry-saved-label">Dùng bản sao lưu 15% cũ</span></label>
         <label style="flex-direction:row;align-items:center;gap:8px;margin:6px 0"><input id="entry-use-fresh" type="radio" name="entry-model" value="fresh" checked style="min-height:auto;width:auto"> <span>Tạo não mới hoàn toàn (không cần bản cũ)</span></label>
       </div>
+      <p id="entry-warn" class="auth-hint" style="color:#f0c27a" hidden></p>
       <p id="entry-error" class="auth-error" role="alert"></p>
       <div class="death-actions">
         <button id="entry-start" type="button" class="primary">Vào thế giới</button>
@@ -310,6 +314,7 @@
     <button id="board-toggle" type="button" aria-expanded="false">📋 Ủy thác</button>
     <button id="rank-toggle" type="button" aria-expanded="false">🏆 Xếp hạng</button>
     <button id="drawer-toggle" type="button" aria-expanded="false">RL &amp; Cài đặt</button>
+    <button id="char-menu" type="button" title="Mở menu chọn nghề hoặc làm lại nhân vật" hidden>🔄 Đổi nghề</button>
     <button id="logout" type="button" hidden>Đăng xuất</button>
   </div>
 
@@ -404,7 +409,7 @@
     <p class="rank-rules">Xếp theo 🏅 số lần chuyển sinh cao nhất từng đạt. 🔁 là chuỗi đang chạy (chỉ hiện khi có). Chết thì chuỗi chạy lại từ 0, kỷ lục vẫn được giữ.</p>
     <h4>🎖 Giỏi nhất từng nghề</h4>
     <div id="trade-best"></div>
-    <p class="rank-rules">Mang về đúng món nghề mình thì được điểm thành thạo (nước 3, gỗ / thức ăn 5, cá 6, thảo dược 8, cổ vật 15, cứu người 15). 🔰 Tập sự → 🥉 Thạo việc 30 → 🥈 Lành nghề 120 → 🥇 Thợ cả 400 (mở đặc quyền) → 👑 Bậc thầy 1000. Chết hay chuyển sinh thì tính lại từ đầu.</p>
+    <p class="rank-rules">Mang về đúng món nghề mình thì được điểm thành thạo (nước / gỗ 3, thức ăn 6, cá / than 8, thảo dược 13, cổ vật / cứu người 30). 🔰 Tập sự → 🥉 Thạo việc 30 → 🥈 Lành nghề 120 → 🥇 Thợ cả 400 (mở đặc quyền) → 👑 Bậc thầy 1000. Chết hay chuyển sinh thì tính lại từ đầu.</p>
     <h4>🪙 Chợ trung tâm · kho chung</h4>
     <table class="market-table">
       <thead><tr><th>Đồ</th><th>Trong kho</th><th>Chợ trả</th><th>Giá mua</th></tr></thead>

@@ -71,9 +71,11 @@ test('rebirth starts the trade rank again', () => {
   assert.ok(n.rl.explore > 0);
 });
 
-test('rescuer keeps guaranteed bounty when village fund is empty; herbs/food balance values', () => {
-  assert.equal(S.MASTERY.points.herbs, 10);
-  assert.equal(S.MASTERY.points.food, 8);
+test('rescuer keeps guaranteed bounty when village fund is empty; specialist scaling, bot rebalance, and reset cleanup', () => {
+  assert.equal(S.MASTERY.points.herbs, 13);
+  assert.equal(S.MASTERY.points.food, 6);
+  assert.equal(S.MASTERY.rescuePoints, 30);
+  assert.equal(S.POP_SCALE_MAX, 5);
   assert.equal(S.NODES.find(n => n.id === 'forest_herbs').rate, 4);
   const state = S.createGame(false);
   state.bank.coins = 0;
@@ -84,4 +86,22 @@ test('rescuer keeps guaranteed bounty when village fund is empty; herbs/food bal
   assert.equal(rescuer.coins, rBefore + S.RESCUE_BOUNTY.supportFloor);
   assert.equal(S.rescueBounty(state, other, false), 0, 'non-rescuer gets 0 when fund is empty');
   assert.equal(other.coins, oBefore);
+
+  // Specialist bonus scales up when multiple healers share forest_herbs (capped at +45%).
+  assert.equal(S.specialistBonus(state, 'herbs'), 1);
+  S.addPlayerAgent(state, 10, 'H2', 'herbs');
+  S.addPlayerAgent(state, 11, 'H3', 'herbs');
+  assert.ok(Math.abs(S.specialistBonus(state, 'herbs') - 1.3) < 1e-6);
+
+  // Crowded herbs (3) with scarce reeds (1) -> respawning bot shifts to scarce trade.
+  const picked = S.rebalancedBotSkill(state, 'herbs');
+  assert.equal(S.skillCounts(state)[picked], 1);
+
+  // Resetting a player character releases claimed notice-board orders and switches trade cleanly.
+  const p = S.addPlayerAgent(state, 12, 'Tester', 'herbs');
+  state.noticeBoard = { orders: [{ id: 1, claimedBy: p.id, claimedName: p.name, claimedAt: 10 }] };
+  p.dead = true;
+  const fresh = S.revivePlayerAgent(state, 12, 'reeds', { reason: 'reset' });
+  assert.equal(fresh.skill, 'reeds');
+  assert.equal(state.noticeBoard.orders[0].claimedBy, null);
 });

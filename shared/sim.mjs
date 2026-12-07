@@ -474,8 +474,10 @@ export const PLAGUE_RULES = {
 export const CLINIC_RULES = {
   herbs: 2, coins: 7, treatSeconds: 30, masteryPoints: 20, doctorBaseReward: 18, patientCuredReward: 14,
 };
-/** Richer villages face disasters more often, up to maxPace (1.25x). */
-export const DISASTER_PACE = { lowWorth: 80, highWorth: 350, maxPace: 1.25 };
+/** Richer villages face disasters more often, up to maxPace (1.15x). */
+export const DISASTER_PACE = { lowWorth: 80, highWorth: 350, maxPace: 1.15 };
+/** Minimum calm buffer after any major weather disaster ends so two weather crises never chain back-to-back. */
+export const DISASTER_WEATHER_COOLDOWN = DAY_SECONDS * 1.5;
 export const ACTIVITY_METABOLISM = { rest: 0.65, walk: 1.0, work: 1.45 };
 /** Field rations taken from the character's store while away from home; crafting a bag triples the allowance and eases trip fatigue. */
 export const TRIP_RATIONS = { baseCap: 1, bagCap: 3, triggerBelow: 25, waterRestore: 24, foodRestore: 24, fishRestore: 20, bagFatigueMult: 0.85 };
@@ -493,6 +495,7 @@ const newDisasters = () => ({
     wildfire: randRange(DISASTER_DEFS.wildfire.interval),
     plague: randRange(DISASTER_DEFS.plague.interval),
   },
+  weatherCooldown: 0,
 });
 const ensureDisasters = state => {
   if (!state.disasters || typeof state.disasters !== 'object') state.disasters = newDisasters();
@@ -500,6 +503,7 @@ const ensureDisasters = state => {
   state.disasters.active = { ...base.active, ...(state.disasters.active || {}) };
   state.disasters.forecast = { ...base.forecast, ...(state.disasters.forecast || {}) };
   state.disasters.timers = { ...base.timers, ...(state.disasters.timers || {}) };
+  if (typeof state.disasters.weatherCooldown !== 'number') state.disasters.weatherCooldown = 0;
   return state.disasters;
 };
 export const isDisasterActive = (state, type) => Boolean(state?.disasters?.active?.[type]?.remaining > 0);
@@ -627,10 +631,17 @@ const fuelUnits = s => (s.wood || 0) + (s.coal || 0) * ECONOMY.coalWood;
  */
 export const POP_BASELINE = 6;
 export const POP_BASELINE_BY_KIND = { coal: 4, herbs: 4, reeds: 4, relic: 4 };
-export const POP_SCALE_MAX = 4;
+export const POP_SCALE_MAX = 5;
+/** Extra spot regrowth when multiple specialists share a specialized trade node (gentle diminishing relief, not infinite). */
+export const SPECIALIST_SCALE = { kinds: new Set(['herbs', 'reeds', 'relic']), perExtra: 0.15, maxBonus: 0.45 };
 const aliveCount = state => state.npcs.filter(n => !n.dead).length;
 export const popScale = (state, kind = null, alive = aliveCount(state)) =>
   Math.min(POP_SCALE_MAX, Math.max(1, alive / (POP_BASELINE_BY_KIND[kind] ?? POP_BASELINE)));
+export function specialistBonus(state, kind) {
+  if (!kind || !SPECIALIST_SCALE.kinds.has(kind)) return 1;
+  const count = (state?.npcs || []).filter(n => !n.dead && n.skill === kind).length;
+  return count > 1 ? 1 + Math.min(SPECIALIST_SCALE.maxBonus, (count - 1) * SPECIALIST_SCALE.perExtra) : 1;
+}
 export const nodeMax = (state, node, scale = popScale(state, node.kind)) => (node.kind === 'water' ? node.maximum : node.maximum * scale);
 
 /**
@@ -1954,8 +1965,8 @@ export const skillsOn = state => state.skillsOn !== false;
  * Death and rebirth start the count again (masteryTotal keeps a life's whole count for the reports).
  */
 export const MASTERY = {
-  points: { water: 3, food: 8, wood: 3, reeds: 8, coal: 8, herbs: 10, relic: 30 },
-  rescuePoints: 25,
+  points: { water: 3, food: 6, wood: 3, reeds: 8, coal: 8, herbs: 13, relic: 30 },
+  rescuePoints: 30,
   ranks: [
     { name: 'Tập sự', icon: '🔰', at: 0, extra: 0 },
     { name: 'Thạo việc', icon: '🥉', at: 30, extra: 0.05 },
@@ -2196,21 +2207,44 @@ function welcomeNewcomer(state, npc) {
 
 const validSkill = skill => (typeof skill === 'string' && Object.hasOwn(SKILL_INFO, skill) ? skill : null);
 
+/** Counts total NPCs (alive or waiting to respawn) per trade key. */
+export function skillCounts(state) {
+  const counts = Object.fromEntries(SKILL_KEYS.map(k => [k, 0]));
+  for (const n of state?.npcs || []) if (n?.skill && Object.hasOwn(counts, n.skill)) counts[n.skill]++;
+  return counts;
+}
+/** When a village bot respawns out of an overcrowded trade (>= crowdedAt), it fills the scarcest trade (<= scarceAt). */
+export const BOT_REBALANCE = { crowdedAt: 3, scarceAt: 1 };
+export function rebalancedBotSkill(state, oldSkill) {
+  if (!validSkill(oldSkill)) return oldSkill;
+  const counts = skillCounts(state);
+  if ((counts[oldSkill] || 0) < BOT_REBALANCE.crowdedAt) return oldSkill;
+  let bestSkill = null, bestCount = Infinity;
+  for (const k of SKILL_KEYS) {
+    const c = counts[k] || 0;
+    if (c <= BOT_REBALANCE.scarceAt && c < bestCount) { bestCount = c; bestSkill = k; }
+  }
+  return bestSkill || oldSkill;
+}
+
 /**
- * A player whose character died chooses to come back: a brand-new character (fresh stock, coins and
- * memory) with the trade they picked, keeping the same id and look. Returns the new character or null.
+ * A player whose character died (or who chose to reset / switch trades) comes back: a brand-new
+ * character (fresh stock, coins and memory) with the trade they picked, keeping the same id and look.
  */
-export function revivePlayerAgent(state, ownerId, skill, { snapshot = null } = {}) {
+export function revivePlayerAgent(state, ownerId, skill, { snapshot = null, reason = null } = {}) {
   const i = state.npcs.findIndex(n => n.ownerId === ownerId);
   const old = state.npcs[i];
   if (!old || !old.dead) return null;
+  for (const o of state.noticeBoard?.orders || []) if (o.claimedBy === old.id) { o.claimedBy = null; o.claimedName = null; o.claimedAt = 0; }
+  clearClinicForNpc(state, old.id);
   const spot = playerSpawn(state, old.id);
   const npc = makeNpc({ id: old.id, name: old.name, skill: validSkill(skill) || old.skill, look: old.look, x: spot.x, z: spot.z, ownerId });
   npc.bestRebirths = bestRebirthsOf(old);
   const inherited = snapshot ? applySkillSnapshot(npc, snapshot) : false;
   state.npcs[i] = npc;
   welcomeNewcomer(state, npc);
-  log(state, `${npc.name} sống lại với nghề ${SKILL_INFO[npc.skill]?.name || npc.skill}${inherited ? ' (kế thừa 15% trọng số cũ)' : ', bắt đầu lại từ đầu'}.`);
+  const verb = reason === 'reset' ? 'bắt đầu lại với nghề' : 'sống lại với nghề';
+  log(state, `${npc.name} ${verb} ${SKILL_INFO[npc.skill]?.name || npc.skill}${inherited ? ' (kế thừa 15% trọng số cũ)' : ', bắt đầu lại từ đầu'}.`);
   return npc;
 }
 
@@ -2218,11 +2252,16 @@ export function revivePlayerAgent(state, ownerId, skill, { snapshot = null } = {
 export const VILLAGER_RESPAWN_AFTER = DAY_SECONDS * 0.1;
 function respawnVillager(state, old) {
   const i = state.npcs.indexOf(old);
-  const npc = makeNpc({ id: old.id, name: old.name, skill: old.skill, look: old.look, x: old.spawnX, z: old.spawnZ });
+  const nextSkill = rebalancedBotSkill(state, old.skill);
+  const npc = makeNpc({ id: old.id, name: old.name, skill: nextSkill, look: old.look, x: old.spawnX, z: old.spawnZ });
   npc.bestRebirths = bestRebirthsOf(old);
   state.npcs[i] = npc;
   welcomeNewcomer(state, npc);
-  log(state, `${npc.name} trở lại làng như một người mới (mất hết trí nhớ và đồ đạc).`);
+  if (nextSkill !== old.skill) {
+    log(state, `${npc.name} trở lại làng và đổi sang nghề ${SKILL_INFO[nextSkill]?.name || nextSkill} đang thiếu người.`);
+  } else {
+    log(state, `${npc.name} trở lại làng như một người mới (mất hết trí nhớ và đồ đạc).`);
+  }
 }
 
 /**
@@ -2818,6 +2857,7 @@ function stepDisasters(state, dt) {
     a.remaining -= dt;
     if (a.remaining <= 0) {
       d.active[type] = null;
+      if (type === 'winter' || type === 'blight') d.weatherCooldown = Math.max(d.weatherCooldown || 0, DISASTER_WEATHER_COOLDOWN);
       log(state, `${DISASTER_DEFS[type].icon} ${DISASTER_DEFS[type].name} đã kết thúc.`);
     }
   }
@@ -2827,6 +2867,7 @@ function stepDisasters(state, dt) {
       wf.remaining -= dt;
       if (wf.remaining <= 0) {
         wf.remaining = 0;
+        d.weatherCooldown = Math.max(d.weatherCooldown || 0, DISASTER_WEATHER_COOLDOWN);
         log(state, `🌱 ${wf.zoneName} tắt cháy, gỗ bắt đầu mọc lại nhanh gấp rưỡi!`);
       }
     } else if (wf.regrowth > 0) {
@@ -2836,13 +2877,15 @@ function stepDisasters(state, dt) {
       d.active.wildfire = null;
     }
   }
-  // Major weather disasters (winter, blight, wildfire) do not overlap each other; plague runs on its own schedule.
-  const weatherBusy = Boolean(d.active.winter || d.active.blight || (d.active.wildfire && d.active.wildfire.remaining > 0));
+  if (d.weatherCooldown > 0) d.weatherCooldown = Math.max(0, d.weatherCooldown - dt);
+  // Major weather disasters (winter, blight, wildfire) do not overlap or chain back-to-back; plague runs on its own schedule.
+  const weatherBusy = Boolean(d.active.winter || d.active.blight || (d.active.wildfire && d.active.wildfire.remaining > 0) || (d.weatherCooldown || 0) > 0);
   const drought = state.incident?.type === 'drought';
   for (const type of ['winter', 'blight', 'wildfire', 'plague']) {
     const isWeather = type !== 'plague';
     if (d.active[type] && (type !== 'wildfire' || d.active.wildfire.remaining > 0)) continue;
     if (isWeather && weatherBusy) continue;
+    if (type === 'winter' && d.active.wildfire && d.active.wildfire.regrowth > 0) continue;
     const speed = pace * (type === 'wildfire' && drought ? DISASTER_DEFS.wildfire.droughtPaceMult : 1);
     d.timers[type] = (d.timers[type] ?? randRange(DISASTER_DEFS[type].interval)) - dt * speed;
     const warnSec = DISASTER_DEFS[type].warnDays * DAY_SECONDS;
@@ -3960,7 +4003,7 @@ export function stepGame(state, dt) {
   const alive = aliveCount(state);
   for (const node of state.nodes) {
     const scale = popScale(state, node.kind, alive);
-    let rate = node.kind === 'water' ? (drought ? 3 : 0) : node.rate * scale;
+    let rate = node.kind === 'water' ? (drought ? 3 : 0) : node.rate * scale * specialistBonus(state, node.kind);
     if (blight && node.kind === 'food') rate *= DISASTER_DEFS.blight.foodMult;
     if (node.kind === 'wood' && isWildfireNode(state, node.id)) rate = 0;
     else if (node.kind === 'wood' && isRegrowthNode(state, node.id)) rate *= DISASTER_DEFS.wildfire.regrowthMult;

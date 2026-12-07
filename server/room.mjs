@@ -6,7 +6,7 @@
 //  - Normal players can only reward / punish their OWN agent.
 //  - The environment (incidents, beacons, resource priority, speed, new round, RL reset) is automatic
 //    or admin-only.
-import { createGame, stepGame, log, addPlayerAgent, revivePlayerAgent, findNpc, startNewRound, SKILL_INFO, RECIPES, craft, respondClinicRequest, exportSkillSnapshot, PLAYER_MODEL_MIN_UPDATES } from '../shared/sim.mjs';
+import { createGame, stepGame, log, addPlayerAgent, revivePlayerAgent, findNpc, startNewRound, SKILL_INFO, RECIPES, craft, respondClinicRequest, exportSkillSnapshot, PLAYER_MODEL_MIN_UPDATES, skillCounts } from '../shared/sim.mjs';
 import { ADMIN_COMMANDS, applyCommand, motionFrame, publicState, sanitizeCommand } from '../shared/commands.mjs';
 import { join, dirname } from 'node:path';
 import { loadWorld, saveWorld, saveBestModel, loadPlayerModels, savePlayerModels } from './storage.mjs';
@@ -142,6 +142,10 @@ export class Room {
     return out;
   }
 
+  skillCounts() {
+    return skillCounts(this.state);
+  }
+
   /** Sends updated per-player saved model summaries to all open sockets of that account. */
   sendSavedModels(accountId) {
     const msg = JSON.stringify({ t: 'savedModels', savedModels: this.playerModelSummaries(accountId) });
@@ -189,11 +193,15 @@ export class Room {
       return existing;
     }
     if (existing && replace) {
-      // Player explicitly chose to start fresh with a selected trade (with or without their 15% snapshot).
+      // Player explicitly chose to start fresh / switch trades (with or without their 15% snapshot).
+      if (this.playerModelsDirty) savePlayerModels(this.playerModelsFile, this.playerModels).catch(() => {});
       existing.dead = true;
       const snapshot = useSaved ? this.getPlayerSnapshot(user.id, skill) : null;
-      const fresh = revivePlayerAgent(this.state, user.id, skill, { snapshot });
-      if (fresh) this.broadcast(this.stateMessage());
+      const fresh = revivePlayerAgent(this.state, user.id, skill, { snapshot, reason: 'reset' });
+      if (fresh) {
+        this.broadcast(this.stateMessage());
+        this.sendSavedModels(user.id);
+      }
       return fresh;
     }
     const chosenSkill = skill || undefined;

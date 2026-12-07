@@ -5,12 +5,42 @@ import { SKILL_INFO } from '../shared/sim.mjs';
 /** Trades a player can pick (gathering trades first, rescue last). */
 export const PLAYER_SKILLS = ['water', 'food', 'wood', 'reeds', 'herbs', 'relic', 'support'];
 
+function skillDensityMeta(key, counts) {
+  if (!counts || typeof counts[key] !== 'number') return null;
+  const n = counts[key];
+  const min = Math.min(...PLAYER_SKILLS.map(k => (typeof counts[k] === 'number' ? counts[k] : Infinity)));
+  if (n <= 1 && n === min) return { count: n, cls: 'scarce', short: `${n} · thiếu`, long: `${n} người · đang thiếu` };
+  if (n >= 3) return { count: n, cls: 'crowded', short: `${n} · đông`, long: `${n} người · đang đông` };
+  return { count: n, cls: '', short: `${n} người`, long: `${n} người` };
+}
+
 /**
  * Fills `grid` with one radio button per trade and shows the chosen one's effect in `hintEl`.
- * Returns { value } (the chosen trade key) and select(key).
+ * Returns { value } (the chosen trade key), select(key), and refreshBadges(models, counts).
  */
-export function buildSkillPicker(grid, hintEl, initial = 'water', { onChange = null, savedModels = null } = {}) {
+export function buildSkillPicker(grid, hintEl, initial = 'water', { onChange = null, savedModels = null, skillCounts = null } = {}) {
   const picker = { value: PLAYER_SKILLS.includes(initial) ? initial : PLAYER_SKILLS[0] };
+  let currentCounts = skillCounts || null;
+  const renderBtn = (b, key, models, counts) => {
+    const info = SKILL_INFO[key];
+    const icon = document.createElement('span');
+    icon.textContent = info.icon;
+    const star = models?.[key] ? ' ★' : '';
+    const nodes = [icon, `${info.name}${star}`];
+    const meta = skillDensityMeta(key, counts);
+    if (meta) {
+      const tag = document.createElement('small');
+      tag.className = `skill-count${meta.cls ? ` ${meta.cls}` : ''}`;
+      tag.textContent = meta.short;
+      nodes.push(tag);
+    }
+    b.replaceChildren(...nodes);
+  };
+  const updateHint = key => {
+    const info = SKILL_INFO[key];
+    const meta = skillDensityMeta(key, currentCounts);
+    hintEl.textContent = `${info.icon} ${info.name}${meta ? ` (${meta.long})` : ''}: ${info.hint}`;
+  };
   const buttons = PLAYER_SKILLS.map(key => {
     const info = SKILL_INFO[key];
     const b = document.createElement('button');
@@ -18,22 +48,15 @@ export function buildSkillPicker(grid, hintEl, initial = 'water', { onChange = n
     b.setAttribute('role', 'radio');
     b.dataset.skill = key;
     b.title = info.hint;
-    const icon = document.createElement('span');
-    icon.textContent = info.icon;
-    const star = savedModels?.[key] ? ' ★' : '';
-    b.append(icon, `${info.name}${star}`);
+    renderBtn(b, key, savedModels, currentCounts);
     b.addEventListener('click', () => picker.select(key));
     return b;
   });
   grid.replaceChildren(...buttons);
-  picker.refreshBadges = models => {
-    for (const b of buttons) {
-      const key = b.dataset.skill;
-      const info = SKILL_INFO[key];
-      const icon = document.createElement('span');
-      icon.textContent = info.icon;
-      b.replaceChildren(icon, `${info.name}${models?.[key] ? ' ★' : ''}`);
-    }
+  picker.refreshBadges = (models, counts = currentCounts) => {
+    currentCounts = counts || null;
+    for (const b of buttons) renderBtn(b, b.dataset.skill, models, currentCounts);
+    updateHint(picker.value);
   };
   picker.select = key => {
     picker.value = key;
@@ -42,7 +65,7 @@ export function buildSkillPicker(grid, hintEl, initial = 'water', { onChange = n
       b.setAttribute('aria-checked', String(on));
       b.tabIndex = on ? 0 : -1;
     }
-    hintEl.textContent = `${SKILL_INFO[key].icon} ${SKILL_INFO[key].name}: ${SKILL_INFO[key].hint}`;
+    updateHint(key);
     onChange?.(key);
   };
   // Arrow keys move between trades, as in any radio group.
@@ -72,6 +95,16 @@ async function api(path, body) {
     /* empty or non-JSON body */
   }
   return { ok: res.ok, status: res.status, data };
+}
+
+/** Returns live village trade counts (public, used on register screen too). */
+export async function fetchSkillCounts() {
+  try {
+    const { ok, data } = await api('/api/skills');
+    return ok ? data.skillCounts : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Returns the logged-in user, or null. */
@@ -113,6 +146,7 @@ export async function ensureLoggedIn({ onShow } = {}) {
   const modeButtons = [...document.querySelectorAll('[data-auth-mode]')];
   const skillRow = document.querySelector('#auth-skill-row');
   const skills = buildSkillPicker(document.querySelector('#auth-skills'), document.querySelector('#auth-skill-hint'));
+  fetchSkillCounts().then(counts => { if (counts) skills.refreshBadges(null, counts); });
 
   let mode = 'login';
   const setMode = next => {
@@ -165,30 +199,42 @@ export async function ensureLoggedIn({ onShow } = {}) {
 }
 
 /**
- * Shown right before entering the world when the player has no living character yet or already has
- * personal 15% trade snapshots saved: lets them continue, or pick a trade + 15% snapshot vs fresh brain.
+ * Shown right before entering the world (or when the player opens the character menu in-game):
+ * lets them continue, or pick a trade + 15% snapshot vs fresh brain to switch trades / reset.
  */
-export async function chooseEntrySetup(user, { onShow } = {}) {
-  if (!user || user.admin) return user;
+export async function chooseEntrySetup(user, { onShow, forceShow = false } = {}) {
+  if (!user || user.admin) return { user, action: 'skip' };
   const savedModels = user.savedModels || {};
+  const skillCounts = user.skillCounts || null;
   const hasAnySaved = Object.keys(savedModels).length > 0;
   // Brand-new account that already picked its starting trade on sign-up and has no saved snapshots skips straight in.
-  if (user.hasAliveAgent && !hasAnySaved) return user;
+  if (!forceShow && user.hasAliveAgent && !hasAnySaved) return { user, action: 'skip' };
   onShow?.();
 
   const modal = document.querySelector('#entry-modal');
+  const titleEl = document.querySelector('#entry-title');
   const continueRow = document.querySelector('#entry-continue-row');
   const continueBtn = document.querySelector('#entry-continue');
   const startBtn = document.querySelector('#entry-start');
   const useSavedEl = document.querySelector('#entry-use-saved');
   const useFreshEl = document.querySelector('#entry-use-fresh');
   const savedLabelEl = document.querySelector('#entry-saved-label');
+  const warnEl = document.querySelector('#entry-warn');
   const errorEl = document.querySelector('#entry-error');
 
+  titleEl.textContent = forceShow ? '🔄 Menu nhân vật & Đổi nghề' : '🧠 Chuẩn bị vào thế giới';
   continueRow.hidden = !user.hasAliveAgent;
   if (user.hasAliveAgent) {
     const cur = SKILL_INFO[user.agentSkill];
-    continueBtn.textContent = `Tiếp tục nhân vật đang sống${cur ? ` (${cur.icon} ${cur.name})` : ''}`;
+    continueBtn.textContent = forceShow
+      ? `Quay lại nhân vật hiện tại${cur ? ` (${cur.icon} ${cur.name})` : ''}`
+      : `Tiếp tục nhân vật đang sống${cur ? ` (${cur.icon} ${cur.name})` : ''}`;
+    startBtn.textContent = 'Đổi nghề / Làm lại nhân vật';
+    warnEl.textContent = 'Lưu ý: Bấm "Đổi nghề / Làm lại nhân vật" sẽ đặt lại nhân vật từ đầu (bỏ nhà, đất, kho và xu). Bản sao lưu 15% nghề hiện tại (nếu đã học ≥ 10 bước) được tự động giữ lại.';
+    warnEl.hidden = false;
+  } else {
+    startBtn.textContent = 'Vào thế giới';
+    warnEl.hidden = true;
   }
 
   const updateModelChoice = skill => {
@@ -207,13 +253,30 @@ export async function chooseEntrySetup(user, { onShow } = {}) {
   const picker = buildSkillPicker(document.querySelector('#entry-skills'), document.querySelector('#entry-skill-hint'), initialSkill, {
     onChange: updateModelChoice,
     savedModels,
+    skillCounts,
   });
   updateModelChoice(picker.value);
   errorEl.textContent = '';
   modal.hidden = false;
 
   return new Promise(resolve => {
+    const onKey = event => {
+      if (forceShow && event.key === 'Escape') {
+        event.preventDefault();
+        finish({ mode: 'continue' });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    const closeAndResolve = val => {
+      window.removeEventListener('keydown', onKey);
+      modal.hidden = true;
+      resolve(val);
+    };
     const finish = async payload => {
+      if (forceShow && payload.mode === 'continue') {
+        closeAndResolve({ user, action: 'continue' });
+        return;
+      }
       continueBtn.disabled = true;
       startBtn.disabled = true;
       errorEl.textContent = '';
@@ -223,8 +286,7 @@ export async function chooseEntrySetup(user, { onShow } = {}) {
           errorEl.textContent = data.error || 'Không vào được thế giới, thử lại.';
           return;
         }
-        modal.hidden = true;
-        resolve(data.user || user);
+        closeAndResolve({ user: data.user || user, action: payload.mode, skill: payload.skill });
       } catch {
         errorEl.textContent = 'Không kết nối được máy chủ.';
       } finally {
@@ -233,6 +295,9 @@ export async function chooseEntrySetup(user, { onShow } = {}) {
       }
     };
     continueBtn.onclick = () => finish({ mode: 'continue' });
-    startBtn.onclick = () => finish({ mode: user.hasAliveAgent ? 'new' : 'create', skill: picker.value, useSaved: !useSavedEl.disabled && useSavedEl.checked });
+    startBtn.onclick = () => {
+      if (user.hasAliveAgent && !confirm(`Làm lại nhân vật với nghề ${SKILL_INFO[picker.value]?.name || picker.value}? Nhà, đất, kho và xu hiện tại sẽ được đặt lại từ đầu.`)) return;
+      finish({ mode: user.hasAliveAgent ? 'new' : 'create', skill: picker.value, useSaved: !useSavedEl.disabled && useSavedEl.checked });
+    };
   });
 }

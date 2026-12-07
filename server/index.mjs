@@ -206,6 +206,7 @@ async function readJsonBody(req, limit = 2048) {
 }
 
 const publicUser = user => {
+  if (!user.isAdmin) room.recordPlayerModels();
   const agent = user.isAdmin ? null : room.state.npcs.find(n => n.ownerId === user.id) || null;
   return {
     id: user.id,
@@ -214,10 +215,14 @@ const publicUser = user => {
     hasAliveAgent: Boolean(agent && !agent.dead),
     agentSkill: agent?.skill || null,
     savedModels: user.isAdmin ? {} : room.playerModelSummaries(user.id),
+    skillCounts: room.skillCounts(),
   };
 };
 
 async function handleApi(req, res, path) {
+  if (path === '/api/skills' && req.method === 'GET') {
+    return sendJson(res, 200, { skillCounts: room.skillCounts() });
+  }
   if (path === '/api/me' && req.method === 'GET') {
     const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
     return user ? sendJson(res, 200, { user: publicUser(user) }) : sendJson(res, 401, { error: 'Chưa đăng nhập.' });

@@ -13,7 +13,7 @@ import { drawMap, mapToWorld, MAP_LEGEND } from './minimap.mjs';
 import { SPEED_STEPS, FEEDBACK_DELTA } from '../shared/commands.mjs';
 import { createWorld } from './world.mjs';
 import { createSession, isOfflineMode } from './session.mjs';
-import { ensureLoggedIn, chooseEntrySetup, logout, buildSkillPicker, PLAYER_SKILLS } from './auth.mjs';
+import { ensureLoggedIn, chooseEntrySetup, currentUser, logout, buildSkillPicker, PLAYER_SKILLS } from './auth.mjs';
 
 const $ = selector => document.querySelector(selector);
 const keys = new Set();
@@ -180,6 +180,39 @@ if (!session.isAdmin) {
   speedEl.title = 'Tốc độ thế giới chung do quản trị viên điều khiển';
 }
 $('#env-note').hidden = session.isAdmin;
+function liveSkillCounts() {
+  const counts = Object.fromEntries(PLAYER_SKILLS.map(k => [k, 0]));
+  for (const n of state?.npcs || []) if (n?.skill && Object.hasOwn(counts, n.skill)) counts[n.skill]++;
+  return counts;
+}
+
+const charMenuEl = $('#char-menu');
+charMenuEl.hidden = session.mode !== 'remote' || session.isAdmin;
+charMenuEl.addEventListener('click', async () => {
+  charMenuEl.disabled = true;
+  try {
+    const fresh = (await currentUser()) || {
+      id: session.accountId,
+      name: session.myName,
+      admin: false,
+      hasAliveAgent: Boolean(findNpc(session.myAgentId) && !findNpc(session.myAgentId).dead),
+      agentSkill: findNpc(session.myAgentId)?.skill || null,
+      savedModels: session.savedModels || {},
+      skillCounts: liveSkillCounts(),
+    };
+    if (!fresh.skillCounts) fresh.skillCounts = liveSkillCounts();
+    const res = await chooseEntrySetup(fresh, { forceShow: true });
+    if (res?.user?.savedModels) session.savedModels = res.user.savedModels;
+    if (res?.action === 'new' || res?.action === 'create') {
+      const info = SKILL_INFO[res.skill];
+      toast(`🔄 Đã làm lại nhân vật với nghề ${info ? `${info.icon} ${info.name}` : res.skill}.`);
+      if (session.myAgentId != null) lockCameraOnNpc(session.myAgentId, { quiet: true });
+    }
+  } finally {
+    charMenuEl.disabled = false;
+  }
+});
+
 const logoutEl = $('#logout');
 logoutEl.hidden = session.mode !== 'remote';
 logoutEl.addEventListener('click', () => {
@@ -647,13 +680,15 @@ function setDeathOpen(open) {
     : `${own.name} đã mất sau 3 lần kiệt sức.`;
   deathErrorEl.textContent = '';
   const initSkill = PLAYER_SKILLS.includes(own.skill) ? own.skill : PLAYER_SKILLS[0];
+  const counts = liveSkillCounts();
   if (!deathSkills) {
     deathSkills = buildSkillPicker($('#death-skills'), $('#death-skill-hint'), initSkill, {
       onChange: updateDeathModelOption,
       savedModels: session.savedModels,
+      skillCounts: counts,
     });
   } else {
-    deathSkills.refreshBadges(session.savedModels);
+    deathSkills.refreshBadges(session.savedModels, counts);
     deathSkills.select(initSkill);
   }
   updateDeathModelOption(deathSkills.value);
