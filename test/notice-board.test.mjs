@@ -107,3 +107,26 @@ test('a house in a bad spot is given back, but not while the store holds more th
   n.stock.wood = S.ECONOMY.baseCapacity + 1;
   assert.equal(S.salePlan(state, n), null, 'one wood would be lost: keep the house');
 });
+
+test('claimed order is not abandoned overnight while the notice board is closed', () => {
+  const { state, poster, worker } = world();
+  state.time = at(11.98); // posted near noon, expires near noon the next day
+  poster.coins = 200;
+  S.performNoticeBoard(state, poster);
+  const order = state.noticeBoard.orders[0];
+  assert.ok(order);
+  // Worker claims at 14:00 (after morning closes) and holds until 09:00 next morning (2h of open board).
+  state.time = at(14);
+  S.performNoticeBoard(state, worker);
+  assert.equal(order.claimedBy, worker.id);
+  state.day += 1;
+  state.time = at(9);
+  S.stepNoticeBoard(state);
+  assert.equal(state.noticeBoard.orders.length, 1);
+  assert.equal(order.claimedBy, worker.id, 'still claimed after 19h overnight (only 2h open)');
+  // Past 4.8h of open board (next morning 11:54 = 4.9h open): released back to the board.
+  state.time = at(11.9);
+  S.stepNoticeBoard(state);
+  assert.equal(state.noticeBoard.orders.length, 1);
+  assert.equal(order.claimedBy, null, 'released after exceeding ORDER_ABANDON_AFTER of open board time');
+});

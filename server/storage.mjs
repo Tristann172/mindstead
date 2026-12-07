@@ -33,3 +33,18 @@ export async function saveWorld(file, state) {
 export async function saveBestModel(file, model) {
   await writeJson(file, { savedAt: new Date().toISOString(), ...model });
 }
+
+/** Per-account, per-trade 15% top-weight snapshots (player-models.json next to the world). */
+export async function loadPlayerModels(file) {
+  try {
+    const data = JSON.parse(await readFile(file, 'utf8'));
+    return data && typeof data.models === 'object' ? data.models : {};
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.warn(`[storage] Không đọc được ${file}:`, error.message);
+    return {};
+  }
+}
+
+export async function savePlayerModels(file, models) {
+  await writeJson(file, { version: 1, savedAt: new Date().toISOString(), models });
+}

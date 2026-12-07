@@ -239,6 +239,25 @@
       <p class="auth-hint">Tên dài 3–20 ký tự, mật khẩu ít nhất 6 ký tự.</p>
     </form>
   </div>
+  <div id="entry-modal" class="auth-backdrop" hidden>
+    <div class="auth-card glass death-card" role="dialog" aria-labelledby="entry-title">
+      <h2 id="entry-title">🧠 Chuẩn bị vào thế giới</h2>
+      <p id="entry-sub" class="death-sub">Chọn nghề và quyết định có dùng bản sao lưu 15% trọng số tốt nhất của riêng bạn (nếu đã từng chơi thử nghề đó) hay tạo não mới hoàn toàn.</p>
+      <div id="entry-continue-row" class="death-actions" hidden>
+        <button id="entry-continue" type="button" class="primary">Tiếp tục nhân vật đang sống</button>
+      </div>
+      <div id="entry-skills" class="skill-grid" role="radiogroup" aria-label="Chọn nghề trước khi vào"></div>
+      <p class="skill-hint" id="entry-skill-hint"></p>
+      <div id="entry-model-row" class="skill-hint">
+        <label style="display:block;margin:6px 0"><input id="entry-use-saved" type="radio" name="entry-model" value="saved"> <span id="entry-saved-label">Dùng bản sao lưu 15% cũ</span></label>
+        <label style="display:block;margin:6px 0"><input id="entry-use-fresh" type="radio" name="entry-model" value="fresh" checked> Tạo não mới hoàn toàn (không cần bản cũ)</label>
+      </div>
+      <p id="entry-error" class="auth-error" role="alert"></p>
+      <div class="death-actions">
+        <button id="entry-start" type="button" class="primary">Vào thế giới</button>
+      </div>
+    </div>
+  </div>
   <div id="loading" class="loading-msg">Đang tải mô hình 3D Bờ Hồ Trăng Sương…</div>
 
   <div class="hud-tl glass">
@@ -266,6 +285,10 @@
       <p class="death-sub">Nếu bạn không làm gì, nhân vật tự sống lại với nghề cũ sau khoảng 2,4 giờ trong game. Sống lại thì nhân vật bắt đầu lại từ đầu: đồ đạc, nhà và trí nhớ RL đều mất. Ngày đầu được hỗ trợ người mới 🌱: đủ xu mua ô đất rẻ nhất, không bị thuế xếp hạng, chợ mua đúng giá gốc. Chọn nghề cho đời mới:</p>
       <div id="death-skills" class="skill-grid" role="radiogroup" aria-label="Nghề cho nhân vật mới"></div>
       <p class="skill-hint" id="death-skill-hint"></p>
+      <div id="death-model-row" class="skill-hint">
+        <label style="display:block;margin:6px 0"><input id="death-use-saved" type="radio" name="death-model" value="saved"> <span id="death-saved-label">Dùng bản sao lưu 15% tốt nhất của bạn</span></label>
+        <label style="display:block;margin:6px 0"><input id="death-use-fresh" type="radio" name="death-model" value="fresh" checked> Tạo não mới hoàn toàn (không dùng bản cũ)</label>
+      </div>
       <p id="death-error" class="auth-error" role="alert"></p>
       <div class="death-actions">
         <button id="death-later" type="button">Để sau, xem tiếp</button>

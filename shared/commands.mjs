@@ -19,6 +19,8 @@ import {
   SKILL_INFO,
   setSkillsOn,
   RECIPES,
+  DISASTER_DEFS,
+  triggerDisaster,
 } from './sim.mjs';
 
 export const FEEDBACK_DELTA = 15;
@@ -30,7 +32,7 @@ export const PRIORITY_VALUES = ['balanced', 'water', 'food', 'shelter', 'coal'];
  * Commands that change the shared environment. In the online world only admins may use them;
  * normal players can only reward or punish their own agent ('feedback').
  */
-export const ADMIN_COMMANDS = new Set(['speed', 'restart', 'resetRL', 'priority', 'incident', 'beacon', 'skills']);
+export const ADMIN_COMMANDS = new Set(['speed', 'restart', 'resetRL', 'priority', 'incident', 'disaster', 'beacon', 'skills']);
 
 const finite = v => typeof v === 'number' && Number.isFinite(v);
 
@@ -45,6 +47,11 @@ export function sanitizeCommand(raw) {
       return PRIORITY_VALUES.includes(raw.value) ? { type: 'priority', value: raw.value } : null;
     case 'incident':
       return typeof raw.value === 'string' && Object.hasOwn(INCIDENT_DEFS, raw.value) ? { type: 'incident', value: raw.value } : null;
+    case 'disaster':
+      return typeof raw.value === 'string' && (raw.value === 'clear' || Object.hasOwn(DISASTER_DEFS, raw.value)) ? { type: 'disaster', value: raw.value } : null;
+    case 'clinic':
+      if (!Number.isInteger(raw.reqId) || raw.reqId < 1 || typeof raw.accept !== 'boolean') return null;
+      return { type: 'clinic', reqId: raw.reqId, accept: raw.accept };
     case 'beacon':
       if (!finite(raw.x) || !finite(raw.z)) return null;
       return {
@@ -65,7 +72,11 @@ export function sanitizeCommand(raw) {
     case 'skills':
       return typeof raw.value === 'boolean' ? { type: 'skills', value: raw.value } : null;
     case 'revive':
-      return typeof raw.skill === 'string' && Object.hasOwn(SKILL_INFO, raw.skill) ? { type: 'revive', skill: raw.skill } : null;
+      return typeof raw.skill === 'string' && Object.hasOwn(SKILL_INFO, raw.skill)
+        ? { type: 'revive', skill: raw.skill, useSaved: Boolean(raw.useSaved) }
+        : null;
+    case 'saveModel':
+      return { type: 'saveModel' };
     case 'craft':
       return typeof raw.recipe === 'string' && Object.hasOwn(RECIPES, raw.recipe) ? { type: 'craft', recipe: raw.recipe } : null;
     default:
@@ -85,6 +96,9 @@ export function applyCommand(state, cmd, actor = 'Người chơi') {
     case 'incident':
       triggerIncident(state, cmd.value);
       return { ok: true, message: `Đã kích hoạt: ${state.incident.name}`, state };
+    case 'disaster':
+      triggerDisaster(state, cmd.value);
+      return { ok: true, message: cmd.value === 'clear' ? 'Đã xoá thiên tai.' : `Đã kích hoạt thiên tai: ${DISASTER_DEFS[cmd.value]?.name || cmd.value}`, state };
     case 'beacon': {
       const added = toggleBeacon(state, cmd.x, cmd.z);
       return {
@@ -116,7 +130,9 @@ export function applyCommand(state, cmd, actor = 'Người chơi') {
       setSkillsOn(state, cmd.value);
       return { ok: true, message: cmd.value ? 'Đã bật nghề nghiệp.' : 'Đã tắt nghề nghiệp (không ai được thưởng thêm theo nghề).', state };
     case 'craft':
+    case 'clinic':
     case 'revive':
+    case 'saveModel':
       // Handled by the server room, which knows whose character it is.
       return { ok: false, message: 'Chỉ dùng được trong thế giới online.', state };
     default:

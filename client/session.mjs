@@ -23,6 +23,7 @@ class BaseSession {
     this.state = null;
     this.isAdmin = false;
     this.myAgentId = null; // the agent owned by this account (online only)
+    this.savedModels = {}; // per-trade 15% snapshots saved by this account
     this.feedbackCooldownMs = 0; // set by the server for normal players
     this.feedbackReadyAt = 0;
     this.listeners = new Set();
@@ -202,6 +203,7 @@ class RemoteSession extends BaseSession {
         this.isObserver = Boolean(msg.you?.observer); // the admin account: no character, watches everyone
         this.account = { id: msg.you?.accountId, name: msg.you?.name };
         this.myAgentId = msg.you?.agentId ?? null;
+        this.savedModels = msg.you?.savedModels || {};
         this.feedbackCooldownMs = Number(msg.you?.feedbackCooldownMs) || 0;
         this.state = msg.state;
         this.frames = [];
@@ -220,6 +222,9 @@ class RemoteSession extends BaseSession {
         break;
       case 'players':
         this.setStatus({ players: msg.count });
+        break;
+      case 'savedModels':
+        this.savedModels = msg.savedModels || {};
         break;
       case 'ack': {
         const p = this.pending.get(msg.id);

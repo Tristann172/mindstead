@@ -205,7 +205,17 @@ async function readJsonBody(req, limit = 2048) {
   }
 }
 
-const publicUser = user => ({ id: user.id, name: user.name, admin: Boolean(user.isAdmin) });
+const publicUser = user => {
+  const agent = user.isAdmin ? null : room.state.npcs.find(n => n.ownerId === user.id) || null;
+  return {
+    id: user.id,
+    name: user.name,
+    admin: Boolean(user.isAdmin),
+    hasAliveAgent: Boolean(agent && !agent.dead),
+    agentSkill: agent?.skill || null,
+    savedModels: user.isAdmin ? {} : room.playerModelSummaries(user.id),
+  };
+};
 
 async function handleApi(req, res, path) {
   if (path === '/api/me' && req.method === 'GET') {
@@ -220,6 +230,19 @@ async function handleApi(req, res, path) {
   if (path === '/api/logout') {
     await accounts.revoke(readCookie(req, SESSION_COOKIE));
     return sendJson(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, '', 0) });
+  }
+
+  if (path === '/api/enter') {
+    const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
+    if (!user) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+    const body = await readJsonBody(req);
+    if (!user.isAdmin && body?.mode !== 'continue') {
+      const skill = typeof body?.skill === 'string' ? body.skill : undefined;
+      const useSaved = Boolean(body?.useSaved);
+      const replace = body?.mode === 'new';
+      room.ensureAgent(user, skill, { useSaved, replace });
+    }
+    return sendJson(res, 200, { user: publicUser(user) });
   }
 
   if (path === '/api/register' || path === '/api/login') {
@@ -244,7 +267,7 @@ async function handleApi(req, res, path) {
         throw error;
       }
     }
-    room.ensureAgent(user, path === '/api/register' ? body?.skill : undefined);
+    if (path === '/api/register') room.ensureAgent(user, body?.skill);
     const { token, maxAge } = await accounts.createSession(user.id);
     console.log(`[accounts] ${path === '/api/register' ? 'Tạo tài khoản' : 'Đăng nhập'}: ${user.name} (#${user.id})`);
     return sendJson(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(req, token, maxAge) });

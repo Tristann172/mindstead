@@ -9,7 +9,9 @@ const rankAt = points => S.masteryRank({ mastery: points });
 test('ranks: 0 / 30 / 120 / 400 / 1000 points', () => {
   assert.deepEqual([0, 29, 30, 119, 120, 399, 400, 999, 1000].map(rankAt), [0, 0, 1, 1, 2, 2, 3, 3, 4]);
   assert.deepEqual(S.MASTERY.ranks.map(r => r.extra), [0, 0.05, 0.15, 0.35, 0.7]);
-  assert.equal(S.MASTERY.points.relic, 15);
+  assert.equal(S.MASTERY.points.relic, 30);
+  const lakeCatch = S.NODES.find(n => n.id === 'lake_catch');
+  assert.ok(lakeCatch && lakeCatch.kind === 'reeds' && S.canWalk(lakeCatch.x, lakeCatch.z), 'lake fishing spot is walkable');
 });
 
 test('the miner trade is gone: villagers and old saves become woodcutters', () => {

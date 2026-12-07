@@ -7,12 +7,13 @@ import {
   rockslideSite, forecastText, forecastIn, wolvesOut, CRAFT_COSTS, cheapestFreePlot, TORCH, DAY_SECONDS,
   SKILL_INFO, isNewcomer, SPOIL_RATES, ECONOMY, skillsOn, formatCoins, coinsOf,
   MASTERY, masteryRank, PERKS, RECIPES, canCraft, SKILL_KEYS,
+  DISASTER_DEFS, isDisasterActive, canRunClinic, tripRationsCap, TRIP_RATIONS,
 } from '../shared/sim.mjs';
 import { drawMap, mapToWorld, MAP_LEGEND } from './minimap.mjs';
 import { SPEED_STEPS, FEEDBACK_DELTA } from '../shared/commands.mjs';
 import { createWorld } from './world.mjs';
 import { createSession, isOfflineMode } from './session.mjs';
-import { ensureLoggedIn, logout, buildSkillPicker, PLAYER_SKILLS } from './auth.mjs';
+import { ensureLoggedIn, chooseEntrySetup, logout, buildSkillPicker, PLAYER_SKILLS } from './auth.mjs';
 
 const $ = selector => document.querySelector(selector);
 const keys = new Set();
@@ -50,7 +51,8 @@ const worldPromise = createWorld($('#scene'), {
 
 // Online: you must be logged in before joining the shared world.
 if (online) {
-  await ensureLoggedIn({ onShow: () => { loadingEl.hidden = true; } });
+  const user = await ensureLoggedIn({ onShow: () => { loadingEl.hidden = true; } });
+  await chooseEntrySetup(user, { onShow: () => { loadingEl.hidden = true; } });
   if (!worldReady) {
     loadingEl.hidden = false;
     loadingEl.textContent = 'Đang vào thế giới…';
@@ -541,8 +543,23 @@ const deathEl = $('#death');
 const deathInfoEl = $('#death-info');
 const deathErrorEl = $('#death-error');
 const deathReviveEl = $('#death-revive');
+const deathUseSavedEl = $('#death-use-saved');
+const deathUseFreshEl = $('#death-use-fresh');
+const deathSavedLabelEl = $('#death-saved-label');
 const revivePillEl = $('#revive-pill');
 let deathSkills = null;
+
+function updateDeathModelOption(skill) {
+  const snap = session.savedModels?.[skill];
+  deathUseSavedEl.disabled = !snap;
+  if (snap) {
+    deathSavedLabelEl.textContent = `🧠 Kế thừa 15% trọng số tốt nhất đã lưu của bạn (${snap.updates} bước học, ${snap.rebirths} chuyển sinh)`;
+    deathUseSavedEl.checked = true;
+  } else {
+    deathSavedLabelEl.textContent = 'Chưa có bản sao lưu 15% cho nghề này (chỉ lưu được nghề bạn đã chơi thử)';
+    deathUseFreshEl.checked = true;
+  }
+}
 
 function setDeathOpen(open) {
   const own = findNpc(session.myAgentId);
@@ -554,8 +571,17 @@ function setDeathOpen(open) {
     ? `${own.name} (${skillText(own) || 'không nghề'}) đã mất ngày ${d.day} tại ${d.place}. Nguyên nhân cuối: ${d.cause}.`
     : `${own.name} đã mất sau 3 lần kiệt sức.`;
   deathErrorEl.textContent = '';
-  if (!deathSkills) deathSkills = buildSkillPicker($('#death-skills'), $('#death-skill-hint'), own.skill);
-  else deathSkills.select(PLAYER_SKILLS.includes(own.skill) ? own.skill : PLAYER_SKILLS[0]);
+  const initSkill = PLAYER_SKILLS.includes(own.skill) ? own.skill : PLAYER_SKILLS[0];
+  if (!deathSkills) {
+    deathSkills = buildSkillPicker($('#death-skills'), $('#death-skill-hint'), initSkill, {
+      onChange: updateDeathModelOption,
+      savedModels: session.savedModels,
+    });
+  } else {
+    deathSkills.refreshBadges(session.savedModels);
+    deathSkills.select(initSkill);
+  }
+  updateDeathModelOption(deathSkills.value);
   deathReviveEl.focus();
 }
 $('#death-later').addEventListener('click', () => {
@@ -568,7 +594,8 @@ revivePillEl.addEventListener('click', () => setDeathOpen(true));
 deathReviveEl.addEventListener('click', async () => {
   deathReviveEl.disabled = true;
   try {
-    const result = await runCommand({ type: 'revive', skill: deathSkills.value });
+    const useSaved = !deathUseSavedEl.disabled && deathUseSavedEl.checked;
+    const result = await runCommand({ type: 'revive', skill: deathSkills.value, useSaved });
     if (!result.ok) deathErrorEl.textContent = result.message || 'Không sống lại được, thử lại.';
   } finally {
     deathReviveEl.disabled = false;
@@ -642,8 +669,16 @@ const gameHours = seconds => Math.max(1, Math.round(seconds / (DAY_SECONDS / 24)
 let seen = null; // what the last update saw, to announce changes only once
 function renderAlerts(hudNpc) {
   const f = state.forecast;
-  forecastPillEl.hidden = !f;
-  if (f) setTextIfChanged(forecastPillEl, 'forecast', `⚠ ${forecastText(f)} · còn ~${gameHours(forecastIn(state))} giờ`);
+  const dForecasts = Object.entries(state.disasters?.forecast || {}).filter(([, v]) => v);
+  const dActive = Object.entries(DISASTER_DEFS).filter(([k]) => isDisasterActive(state, k)).map(([, d]) => `${d.icon} ${d.name}`);
+  const alertParts = [];
+  if (f) alertParts.push(`⚠ ${forecastText(f)} · còn ~${gameHours(forecastIn(state))} giờ`);
+  for (const [k, v] of dForecasts) {
+    const def = DISASTER_DEFS[k];
+    if (def) alertParts.push(`⚠ Sắp ${def.icon} ${def.name}${v.zoneName ? ` (${v.zoneName})` : ''} · ~${gameHours(v.in)} giờ`);
+  }
+  forecastPillEl.hidden = !alertParts.length;
+  if (alertParts.length) setTextIfChanged(forecastPillEl, 'forecast', alertParts.join(' · '));
   const out = wolvesOut(state);
   wolfPillEl.hidden = !out;
   if (out) {
@@ -654,9 +689,11 @@ function renderAlerts(hudNpc) {
   const now = {
     forecast: f ? `${f.type}:${f.site?.name || ''}` : '',
     incident: state.incident?.type || 'none',
+    disasters: dActive.join('|'),
     dirty: NODES.filter(n => n.kind === 'water' && isPolluted(state, n.id)).map(n => n.id),
     wolves: out,
     bitten: own?.bittenAt || 0,
+    sick: Boolean(own?.sick),
   };
   if (seen) {
     if (now.forecast && now.forecast !== seen.forecast) toast(`⚠ Dấu hiệu: ${forecastText(f)} (khoảng ${gameHours(forecastIn(state))} giờ nữa).`);
@@ -664,9 +701,11 @@ function renderAlerts(hudNpc) {
       const rs = rockslideSite(state);
       toast(`Biến cố: ${state.incident.name}${rs ? ` tại ${rs.name}` : ''}!`, true);
     }
+    if (now.disasters && now.disasters !== seen.disasters) toast(`Thiên tai: ${dActive.join(' · ')}!`, true);
     for (const id of now.dirty) if (!seen.dirty.includes(id)) toast(`☣ ${NODES.find(n => n.id === id)?.name} bị ô nhiễm! Phải lấy nước ở hồ khác.`, true);
     if (now.wolves && !seen.wolves) toast('🐺 Sói bắt đầu đi săn ở các vùng hoang. Ai đi một mình, không có đuốc, dễ bị tấn công.');
     if (now.bitten && now.bitten !== seen.bitten && own) toast(`🐺 ${own.name} bị sói tấn công!`, true);
+    if (now.sick && !seen.sick && own) toast(`🤒 ${own.name} bị mắc dịch bệnh! Cần 3 thảo dược tự chữa hoặc Trạm xá Thầy thuốc.`, true);
   }
   seen = now;
 }
@@ -680,6 +719,15 @@ const mapPaneEl = $('#map-pane');
 const craftPaneEl = $('#craft-pane');
 const craftListEl = $('#craft-list');
 craftListEl.addEventListener('click', e => {
+  if (e.target.closest('[data-save-model]')) {
+    runCommand({ type: 'saveModel' });
+    return;
+  }
+  const clinicBtn = e.target.closest('[data-clinic-id]');
+  if (clinicBtn) {
+    runCommand({ type: 'clinic', reqId: Number(clinicBtn.dataset.clinicId), accept: clinicBtn.dataset.clinicAccept === '1' });
+    return;
+  }
   const key = e.target.closest('[data-recipe]')?.dataset.recipe;
   if (key) runCommand({ type: 'craft', recipe: key });
 });
@@ -741,10 +789,14 @@ function renderCrafting(npc) {
   const affordable = (cost = {}, coinCost = 0) => Object.entries(cost).every(([k, v]) => (s[k] || 0) >= v) && coins >= coinCost;
   const cheapest = cheapestFreePlot(state);
   const info = SKILL_INFO[npc.skill], rank = masteryRank(npc), r = MASTERY.ranks[rank], next = MASTERY.ranks[rank + 1];
+  const ownSaved = npc.id === session.myAgentId ? session.savedModels?.[npc.skill] : null;
+  const saveModelBtn = online && npc.id === session.myAgentId && !npc.dead
+    ? ` <button type="button" data-save-model="1">💾 Lưu 15% trọng số nghề này</button>`
+    : '';
   const tradeItems = info ? [
     {
       icon: r.icon, name: `Nghề ${info.name} · ${r.name}`, done: !next,
-      needs: `<span class="need">${Math.floor(npc.mastery || 0)}${next ? `/${next.at} điểm → ${next.icon} ${next.name}` : ' điểm'}</span>`,
+      needs: `<span class="need">${Math.floor(npc.mastery || 0)}${next ? `/${next.at} điểm → ${next.icon} ${next.name}` : ' điểm'}</span>${ownSaved ? `<span class="need ok">★ Đã lưu 15% (${ownSaved.updates} bước)</span>` : ''}${saveModelBtn}`,
       perk: `Thêm 1 món mỗi lần: ${Math.round(r.extra * 100)}% · làm nhanh hơn ${Math.round(MASTERY.speedPerRank * rank * 100)}%. Thợ cả: ${PERKS[npc.skill] || '—'}${npc.skill !== 'support' ? '. Bậc thầy: bán món nghề mình được giá hơn.' : '.'}`,
       ok: true, auto: true,
     },
@@ -777,6 +829,7 @@ function renderCrafting(npc) {
     })),
     { icon: '🔥', name: 'Bếp đá', done: npc.hasHearth, needs: needs(CRAFT_COSTS.hearth), perk: 'Lửa nhà ấm hơn 40%, đốt ít củi hơn; đêm chỉ đốt 1 than.', lock: level < 1 ? 'cần nhà cấp 1' : '', ok: affordable(CRAFT_COSTS.hearth) },
     { icon: '🌱', name: 'Vườn rau', done: npc.hasGarden, needs: needs(CRAFT_COSTS.garden), perk: 'Mỗi sáng tưới 1 nước, thu 4 thức ăn (thêm nhờ cổ vật), chỉ tới nửa sức chứa.', lock: level < 1 ? 'cần nhà cấp 1' : '', ok: affordable(CRAFT_COSTS.garden) },
+    { icon: '🎒', name: 'Túi hành trang', done: npc.hasBag, needs: needs(CRAFT_COSTS.bag), perk: `Mang tối đa ${TRIP_RATIONS.bagCap} phần nước + ${TRIP_RATIONS.bagCap} phần ăn đi đường (mặc định ${TRIP_RATIONS.baseCap}); giảm 15% mệt đường xa.`, lock: level < 1 ? 'cần nhà cấp 1' : '', ok: affordable(CRAFT_COSTS.bag) },
     {
       icon: '🔁', name: `Chuyển sinh${npc.rebirths ? ` (đã ${npc.rebirths} lần)` : ''}`, needs: '<span class="need">nhà 4 + nhà phụ 3 + bếp đá + vườn</span>',
       perk: `Xây xong tất cả thì bắt đầu lại từ đầu (mất nhà, đồ, xu; giữ trí nhớ), +${REBIRTH.reward} điểm, chuỗi chuyển sinh +1. Chết thì chuỗi về 0.`,
@@ -785,7 +838,16 @@ function renderCrafting(npc) {
     { icon: '🔦', name: 'Đuốc', needs: chip(s.wood || 0, TORCH.minWood, '🪵') + '<span class="need">dùng 1</span>', perk: 'Tự đốt khi ra khỏi trại lúc sói đi săn; sói không dám lại gần.', ok: (s.wood || 0) >= TORCH.minWood, auto: true },
     { icon: '🧪', name: POTION.name, needs: chip(coins, POTION.price, '🪙'), perk: 'Hồi 1 mạng. Mua ở chợ trung tâm (khi trung tâm mở cửa).', ok: coins >= POTION.price },
   ];
-  const html = items.map(it => {
+  const clinicHtml = canRunClinic(state, npc) && (state.clinicRequests || []).length
+    ? (state.clinicRequests || []).filter(r => r.patientId !== npc.id && !(r.declinedBy || []).includes(npc.id)).map(r => {
+      const pay = r.herbs > 0 ? `${r.herbs} 🌿 + ${r.coins} 🪙` : `${r.coins} 🪙 (dùng 2 🌿 của bạn)`;
+      const btns = npc.id === session.myAgentId && !r.accepted
+        ? `<div class="craft-needs"><button type="button" data-clinic-id="${r.id}" data-clinic-accept="1">Nhận chữa</button> <button type="button" data-clinic-id="${r.id}" data-clinic-accept="0">Từ chối</button></div>`
+        : '';
+      return `<div class="craft-item ready"><div class="craft-title"><span>🏥 Ca bệnh: ${escapeHtml(r.patientName)}</span><small>${r.accepted ? (r.doctorId === npc.id ? 'đang chữa' : 'đã có người nhận') : 'chờ nhận'}</small></div><div class="craft-needs"><span class="need ok">${pay}</span></div>${btns}</div>`;
+    }).join('')
+    : '';
+  const html = clinicHtml + items.map(it => {
     const status = it.done ? '✓ đã có' : it.lock ? `🔒 ${it.lock}` : it.ok ? (it.auto ? 'tự dùng' : 'đủ để làm') : 'còn thiếu';
     const cls = it.done ? 'done' : !it.lock && it.ok ? 'ready' : '';
     return `<div class="craft-item ${cls}"${it.recipe && !it.lock && it.ok ? ` data-recipe="${it.recipe}" role="button" tabindex="0" style="cursor:pointer"` : ''}><div class="craft-title"><span>${it.icon} ${escapeHtml(it.name)}</span><small>${status}</small></div><div class="craft-needs">${it.needs}</div><div class="craft-perk">${escapeHtml(it.perk)}</div></div>`;
@@ -801,9 +863,12 @@ function renderUi() {
   const s = hudNpc.stock || {};
   const temp = Math.round(ambientTemp(state, hudNpc.currentBiome || 'lake_camp'));
   const dirty = NODES.filter(n => n.kind === 'water' && isPolluted(state, n.id)).map(n => n.name);
-  setTextIfChanged(dayLabelEl, 'day', `Ngày ${state.day} · ${gameClock(state.time)} · 🌡${temp}°C${dirty.length ? ` · ☣ ${dirty.join(', ')}` : ''}`);
+  const disastersNow = Object.entries(DISASTER_DEFS).filter(([k]) => isDisasterActive(state, k)).map(([, d]) => `${d.icon} ${d.name}`);
+  const sickTag = hudNpc.sick ? ' · 🤒 Đang bệnh' : '';
+  setTextIfChanged(dayLabelEl, 'day', `Ngày ${state.day} · ${gameClock(state.time)} · 🌡${temp}°C${disastersNow.length ? ` · ${disastersNow.join(' · ')}` : ''}${dirty.length ? ` · ☣ ${dirty.join(', ')}` : ''}${sickTag}`);
   setTextIfChanged(stockOwnerEl, 'stockOwner', `Kho ${hudNpc.id === session.myAgentId ? 'của bạn' : hudNpc.name}:`);
-  setTextIfChanged(stockEl, 'stock', `🪙${formatCoins(Math.floor(coinsOf(hudNpc) * 10) / 10)} · 💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}`);
+  const bagTag = hudNpc.hasBag ? ` · 🎒${tripRationsCap(hudNpc)}` : '';
+  setTextIfChanged(stockEl, 'stock', `🪙${formatCoins(Math.floor(coinsOf(hudNpc) * 10) / 10)} · 💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}${bagTag}`);
   renderRanking();
   renderNoticeBoard();
   const level = houseLevel(hudNpc), next = HOUSE_LEVELS[level];

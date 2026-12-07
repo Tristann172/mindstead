@@ -9,7 +9,7 @@ export const PLAYER_SKILLS = ['water', 'food', 'wood', 'reeds', 'herbs', 'relic'
  * Fills `grid` with one radio button per trade and shows the chosen one's effect in `hintEl`.
  * Returns { value } (the chosen trade key) and select(key).
  */
-export function buildSkillPicker(grid, hintEl, initial = 'water') {
+export function buildSkillPicker(grid, hintEl, initial = 'water', { onChange = null, savedModels = null } = {}) {
   const picker = { value: PLAYER_SKILLS.includes(initial) ? initial : PLAYER_SKILLS[0] };
   const buttons = PLAYER_SKILLS.map(key => {
     const info = SKILL_INFO[key];
@@ -20,11 +20,21 @@ export function buildSkillPicker(grid, hintEl, initial = 'water') {
     b.title = info.hint;
     const icon = document.createElement('span');
     icon.textContent = info.icon;
-    b.append(icon, info.name);
+    const star = savedModels?.[key] ? ' ★' : '';
+    b.append(icon, `${info.name}${star}`);
     b.addEventListener('click', () => picker.select(key));
     return b;
   });
   grid.replaceChildren(...buttons);
+  picker.refreshBadges = models => {
+    for (const b of buttons) {
+      const key = b.dataset.skill;
+      const info = SKILL_INFO[key];
+      const icon = document.createElement('span');
+      icon.textContent = info.icon;
+      b.replaceChildren(icon, `${info.name}${models?.[key] ? ' ★' : ''}`);
+    }
+  };
   picker.select = key => {
     picker.value = key;
     for (const b of buttons) {
@@ -33,6 +43,7 @@ export function buildSkillPicker(grid, hintEl, initial = 'water') {
       b.tabIndex = on ? 0 : -1;
     }
     hintEl.textContent = `${SKILL_INFO[key].icon} ${SKILL_INFO[key].name}: ${SKILL_INFO[key].hint}`;
+    onChange?.(key);
   };
   // Arrow keys move between trades, as in any radio group.
   grid.addEventListener('keydown', event => {
@@ -150,5 +161,78 @@ export async function ensureLoggedIn({ onShow } = {}) {
         submitEl.disabled = false;
       }
     });
+  });
+}
+
+/**
+ * Shown right before entering the world when the player has no living character yet or already has
+ * personal 15% trade snapshots saved: lets them continue, or pick a trade + 15% snapshot vs fresh brain.
+ */
+export async function chooseEntrySetup(user, { onShow } = {}) {
+  if (!user || user.admin) return user;
+  const savedModels = user.savedModels || {};
+  const hasAnySaved = Object.keys(savedModels).length > 0;
+  // Brand-new account that already picked its starting trade on sign-up and has no saved snapshots skips straight in.
+  if (user.hasAliveAgent && !hasAnySaved) return user;
+  onShow?.();
+
+  const modal = document.querySelector('#entry-modal');
+  const continueRow = document.querySelector('#entry-continue-row');
+  const continueBtn = document.querySelector('#entry-continue');
+  const startBtn = document.querySelector('#entry-start');
+  const useSavedEl = document.querySelector('#entry-use-saved');
+  const useFreshEl = document.querySelector('#entry-use-fresh');
+  const savedLabelEl = document.querySelector('#entry-saved-label');
+  const errorEl = document.querySelector('#entry-error');
+
+  continueRow.hidden = !user.hasAliveAgent;
+  if (user.hasAliveAgent) {
+    const cur = SKILL_INFO[user.agentSkill];
+    continueBtn.textContent = `Tiếp tục nhân vật đang sống${cur ? ` (${cur.icon} ${cur.name})` : ''}`;
+  }
+
+  const updateModelChoice = skill => {
+    const snap = savedModels[skill];
+    useSavedEl.disabled = !snap;
+    if (snap) {
+      savedLabelEl.textContent = `🧠 Dùng bản sao lưu 15% tốt nhất của bạn (${snap.updates} bước học, ${snap.rebirths} lần chuyển sinh, điểm nghề ${snap.masteryTotal})`;
+      useSavedEl.checked = true;
+    } else {
+      savedLabelEl.textContent = 'Chưa có bản sao lưu 15% cho nghề này (cần chơi thử nghề này trước)';
+      useFreshEl.checked = true;
+    }
+  };
+
+  const initialSkill = PLAYER_SKILLS.includes(user.agentSkill) ? user.agentSkill : (Object.keys(savedModels)[0] || 'water');
+  const picker = buildSkillPicker(document.querySelector('#entry-skills'), document.querySelector('#entry-skill-hint'), initialSkill, {
+    onChange: updateModelChoice,
+    savedModels,
+  });
+  updateModelChoice(picker.value);
+  errorEl.textContent = '';
+  modal.hidden = false;
+
+  return new Promise(resolve => {
+    const finish = async payload => {
+      continueBtn.disabled = true;
+      startBtn.disabled = true;
+      errorEl.textContent = '';
+      try {
+        const { ok, data } = await api('/api/enter', payload);
+        if (!ok) {
+          errorEl.textContent = data.error || 'Không vào được thế giới, thử lại.';
+          return;
+        }
+        modal.hidden = true;
+        resolve(data.user || user);
+      } catch {
+        errorEl.textContent = 'Không kết nối được máy chủ.';
+      } finally {
+        continueBtn.disabled = false;
+        startBtn.disabled = false;
+      }
+    };
+    continueBtn.onclick = () => finish({ mode: 'continue' });
+    startBtn.onclick = () => finish({ mode: user.hasAliveAgent ? 'new' : 'create', skill: picker.value, useSaved: !useSavedEl.disabled && useSavedEl.checked });
   });
 }

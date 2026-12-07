@@ -2,7 +2,7 @@
 // The ground (biomes, lakes, trees and rocks) is drawn once; everything that moves is drawn each update.
 import {
   BIOMES, WORLD_RADIUS, NODES, HOUSE_PLOTS, PLOT_SIZE, HAZARDS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, WOLF_DENS,
-  canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel, house2Level,
+  canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel, house2Level, isDisasterActive, isWildfireNode,
 } from '../shared/sim.mjs';
 
 const SPAN = WORLD_RADIUS + 4; // world units from the centre to the map edge
@@ -103,14 +103,21 @@ export function drawMap(canvas, state, opts = {}) {
     g.fillStyle = mine ? 'rgba(130,220,140,0.85)' : own.level ? 'rgba(232,168,90,0.85)' : 'rgba(232,168,90,0.35)';
     g.fillRect(px(p.x) - half, px(p.z) - half, half * 2, half * 2);
   }
-  // Resources: filled when something is left, hollow when picked clean.
+  // Flooded lowlands (Xóm Bến Nước).
+  if (isDisasterActive(state, 'flood')) {
+    g.fillStyle = 'rgba(42, 130, 195, 0.36)';
+    g.fillRect(px(-18), px(20), 34 * unit, 20 * unit);
+  }
+  // Resources: filled when something is left, hollow when picked clean; wildfire spots glow orange.
   for (const node of state.nodes) {
     if (node.kind === 'garden') continue;
     const r = Math.max(2, unit * 1.3);
+    const burning = isWildfireNode(state, node.id);
     const empty = node.kind === 'water' ? isPolluted(state, node.id) : node.amount < 1;
-    g.fillStyle = KIND_COLORS[node.kind] || '#fff'; g.strokeStyle = KIND_COLORS[node.kind] || '#fff';
-    g.beginPath(); g.arc(px(node.x), px(node.z), r, 0, Math.PI * 2);
-    if (empty) { g.lineWidth = Math.max(1, size / 300); g.stroke(); } else g.fill();
+    g.fillStyle = burning ? '#ff5b2e' : (KIND_COLORS[node.kind] || '#fff');
+    g.strokeStyle = burning ? '#ff5b2e' : (KIND_COLORS[node.kind] || '#fff');
+    g.beginPath(); g.arc(px(node.x), px(node.z), burning ? r * 1.4 : r, 0, Math.PI * 2);
+    if (empty && !burning) { g.lineWidth = Math.max(1, size / 300); g.stroke(); } else g.fill();
   }
   // Centre market & notice board.
   g.fillStyle = '#ffd36b';

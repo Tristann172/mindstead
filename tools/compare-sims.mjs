@@ -86,6 +86,7 @@ if (skills.length) {
     ['Đúng nghề %', 'ownPct', 0],
     ['Điểm nghề / người-ngày', 'masteryPerPersonDay', 1],
     ['Thợ cả+', 'masters', 1],
+    ['Chuyển sinh / người', 'rebirthsPerPerson', 1],
     ['Xu TB', 'coins', 0],
     ['Cấp nhà TB', 'house', 1],
     ['Tài sản TB', 'worth', 0],

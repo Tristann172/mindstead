@@ -1,5 +1,5 @@
 // Flat-world 5-biome level data, waypoint navigation, incidents, and a per-NPC Deep Q-Network (shared/dqn.mjs).
-import { createBrain, predictQ, remember, nudge, serializeBrain, deserializeBrain, untrained } from './dqn.mjs';
+import { createBrain, predictQ, remember, nudge, serializeBrain, deserializeBrain, untrained, extractTopWeights, applyInheritedWeights } from './dqn.mjs';
 
 export const DAY_SECONDS = 24 * 60;
 const NEED_RATE = 75 / DAY_SECONDS;
@@ -79,6 +79,7 @@ export const NODES = [
   { id: 'forest_herbs', name: 'Nấm & Thảo dược', x: 10.2, z: -57.5, kind: 'herbs', maximum: 16, amount: 16, rate: 4.8, biomeId: 'deep_forest' },
   { id: 'gorge_coal', name: 'Đá & Vỉa than', x: -66.5, z: -1.2, kind: 'coal', maximum: 16, amount: 16, rate: 4, biomeId: 'rocky_gorge' },
   { id: 'marsh_catch', name: 'Đó cá & Lau sậy', x: 7.6, z: 58.6, kind: 'reeds', alsoFood: true, maximum: 14, amount: 14, rate: 4, biomeId: 'reed_marsh' },
+  { id: 'lake_catch', name: 'Bến câu Bờ Hồ', x: 10.4, z: 9.6, kind: 'reeds', alsoFood: true, maximum: 5, amount: 5, rate: 1.5, biomeId: 'lake_camp' },
   { id: 'ruins_relics', name: 'Hạt giống & Cổ vật', x: 62.0, z: -9.0, kind: 'relic', maximum: 8, amount: 8, rate: 2, biomeId: 'ancient_ruins' },
 ];
 export const WATER_NODE_IDS = NODES.filter(n => n.kind === 'water').map(n => n.id);
@@ -406,8 +407,9 @@ export const ACTION_LABELS = {
   gather_food: 'Hái quả / thức ăn',
   gather_wood: 'Lấy gỗ',
   gather_coal: 'Khai thác đá & than',
-  gather_marsh: 'Ra đầm lầy (cá & lau)',
-  explore_ruins: 'Tìm thảo dược / cổ vật',
+  gather_marsh: 'Ra đầm lầy / bến câu (cá & lau)',
+  gather_herbs: 'Hái thảo dược',
+  gather_relic: 'Tìm cổ vật',
   deliver: 'Mang đồ về kho',
   eat_drink_rest: 'Ăn uống & sưởi ấm',
   build_or_garden: 'Xây / nâng nhà, bếp đá, vườn',
@@ -449,6 +451,79 @@ export function forecastText(forecast) {
 }
 /** Game seconds left before the forecast incident starts (0 if there is no forecast). */
 export const forecastIn = state => (state.forecast ? Math.max(0, state.incident?.cooldown || 0) : 0);
+
+// ---------- Step 3: major disasters & healer clinic ----------
+export const DISASTER_DEFS = {
+  winter: { type: 'winter', name: 'Mùa Đông Khắc Nghiệt', icon: '❄️', interval: [9, 12], warnDays: 1.0, durationDays: 2.0, coldDelta: -8, outpostFireMult: 0.5 },
+  blight: { type: 'blight', name: 'Mất Mùa', icon: '🥀', interval: [7, 10], warnDays: 0.5, durationDays: 2.0, foodMult: 0.5, masterGardenMult: 0.75 },
+  plague: { type: 'plague', name: 'Dịch Bệnh', icon: '🤒', interval: [10, 14], warnDays: 0.5, durationDays: 2.0 },
+  wildfire: { type: 'wildfire', name: 'Cháy Rừng', icon: '🔥', interval: [8, 12], warnDays: 0.25, durationDays: 2.0, regrowthDays: 2.0, regrowthMult: 1.5, droughtPaceMult: 2 },
+  flood: { type: 'flood', name: 'Lũ Lụt', icon: '🌊', afterStormChance: 0.4, durationDays: 1.0, stockLossShare: 0.2, fishMult: 1.8, slowMult: 0.8 },
+};
+export const WILDFIRE_ZONES = [
+  { id: 'north', name: 'Rừng Bắc', nodes: ['deep_wood', 'wood_nw', 'wood_ne'] },
+  { id: 'south', name: 'Rừng Nam', nodes: ['wood_sw', 'wood_s', 'wood_se'] },
+  { id: 'west', name: 'Rừng Tây', nodes: ['camp_wood', 'wood_w'] },
+];
+export const FLOOD_HAMLET = 'Xóm Bến Nước';
+export const PLAGUE_RULES = {
+  minCases: 1, maxCases: 3, maxEnergy: 70, slowMult: 0.85,
+  fatalAfter: DAY_SECONDS * 2, selfCureHerbs: 3, selfCureTime: DAY_SECONDS * 0.5,
+  hungryColdWeight: 2.5, fatalPenalty: -55,
+};
+export const CLINIC_RULES = {
+  herbs: 2, coins: 7, treatSeconds: 30, masteryPoints: 20, doctorBaseReward: 18, patientCuredReward: 14,
+};
+/** Richer villages face disasters more often, up to maxPace (1.5x). */
+export const DISASTER_PACE = { lowWorth: 80, highWorth: 350, maxPace: 1.5 };
+export const ACTIVITY_METABOLISM = { rest: 0.65, walk: 1.0, work: 1.45 };
+/** Field rations taken from the character's store while away from home; crafting a bag triples the allowance and eases trip fatigue. */
+export const TRIP_RATIONS = { baseCap: 1, bagCap: 3, triggerBelow: 25, waterRestore: 24, foodRestore: 24, fishRestore: 20, bagFatigueMult: 0.85 };
+export const tripRationsCap = npc => (npc?.hasBag ? TRIP_RATIONS.bagCap : TRIP_RATIONS.baseCap);
+export const maxEnergyOf = npc => (npc?.sick ? PLAGUE_RULES.maxEnergy : 100);
+const clampEnergy = (npc, v) => Math.max(0, Math.min(maxEnergyOf(npc), v));
+
+const randRange = ([lo, hi]) => (lo + Math.random() * (hi - lo)) * DAY_SECONDS;
+const newDisasters = () => ({
+  active: { winter: null, blight: null, wildfire: null, flood: null, plague: null },
+  forecast: { winter: null, blight: null, wildfire: null, plague: null },
+  timers: {
+    winter: randRange(DISASTER_DEFS.winter.interval),
+    blight: randRange(DISASTER_DEFS.blight.interval),
+    wildfire: randRange(DISASTER_DEFS.wildfire.interval),
+    plague: randRange(DISASTER_DEFS.plague.interval),
+  },
+});
+const ensureDisasters = state => {
+  if (!state.disasters || typeof state.disasters !== 'object') state.disasters = newDisasters();
+  const base = newDisasters();
+  state.disasters.active = { ...base.active, ...(state.disasters.active || {}) };
+  state.disasters.forecast = { ...base.forecast, ...(state.disasters.forecast || {}) };
+  state.disasters.timers = { ...base.timers, ...(state.disasters.timers || {}) };
+  return state.disasters;
+};
+export const isDisasterActive = (state, type) => Boolean(state?.disasters?.active?.[type]?.remaining > 0);
+export const isWildfireNode = (state, nodeId) => {
+  const wf = state?.disasters?.active?.wildfire;
+  if (!wf || !(wf.remaining > 0)) return false;
+  const zone = WILDFIRE_ZONES.find(z => z.id === wf.zone);
+  return Boolean(zone?.nodes.includes(nodeId));
+};
+export const isRegrowthNode = (state, nodeId) => {
+  const wf = state?.disasters?.active?.wildfire;
+  if (!wf || (wf.remaining || 0) > 0 || !(wf.regrowth > 0)) return false;
+  const zone = WILDFIRE_ZONES.find(z => z.id === wf.zone);
+  return Boolean(zone?.nodes.includes(nodeId));
+};
+export const isFloodPlot = plotId => plotId != null && HOUSE_PLOTS[plotId]?.hamlet === FLOOD_HAMLET;
+export const inFloodZone = (x, z) => x >= -18 && x <= 16 && z >= 20 && z <= 40;
+export function disasterPace(state) {
+  const alive = (state?.npcs || []).filter(n => !n.dead);
+  if (!alive.length) return 1;
+  const avgWorth = alive.reduce((a, n) => a + (n.coins || 0) + houseWorth(n), 0) / alive.length;
+  const t = Math.max(0, Math.min(1, (avgWorth - DISASTER_PACE.lowWorth) / (DISASTER_PACE.highWorth - DISASTER_PACE.lowWorth)));
+  return 1 + (DISASTER_PACE.maxPace - 1) * t;
+}
 
 // ---------- wild wolves ----------
 /** One wolf per den in the wild biomes. Wolves come out at night and in fog, hunt characters walking
@@ -551,7 +626,7 @@ const fuelUnits = s => (s.wood || 0) + (s.coal || 0) * ECONOMY.coalWood;
  * (coal and herbs: alive / 4, so with 12 alive the mine and the herbs give x3, the rest x2).
  */
 export const POP_BASELINE = 6;
-export const POP_BASELINE_BY_KIND = { coal: 4, herbs: 4, reeds: 4 };
+export const POP_BASELINE_BY_KIND = { coal: 4, herbs: 4, reeds: 4, relic: 4 };
 export const POP_SCALE_MAX = 4;
 const aliveCount = state => state.npcs.filter(n => !n.dead).length;
 export const popScale = (state, kind = null, alive = aliveCount(state)) =>
@@ -661,8 +736,8 @@ export function recordBestModel(state, npc) {
   return true;
 }
 const fullyBuilt = npc => houseLevel(npc) >= HOUSE_LEVELS.length && house2Level(npc) >= SECOND_HOUSE_MAX && npc.hasHearth && npc.hasGarden;
-/** Other things a character can make at its house. */
-export const CRAFT_COSTS = { hearth: { coal: 4 }, garden: { wood: 2, food: 3 } };
+/** Other things a character can make at its house (bag expands field rations on long trips and eases trip fatigue). */
+export const CRAFT_COSTS = { hearth: { coal: 4 }, garden: { wood: 2, food: 3 }, bag: { reeds: 4, wood: 2 } };
 export const houseLevel = npc => Math.round((npc.shelter || 0) / 25);
 export const capacityOf = npc => ECONOMY.baseCapacity + ECONOMY.capacityPerLevel * houseLevel(npc) +
   (npc.plot2Id != null ? SECOND_HOUSE.capacity + SECOND_HOUSE_LEVELS.slice(0, house2Level(npc) - 1).reduce((a, l) => a + l.capacity, 0) : 0);
@@ -1156,6 +1231,22 @@ export const MAX_POSTS_PER_DAY = 2;
 export const BOARD_HOURS = { from: 7, to: 12 };
 const clockHour = state => (6 + state.time / (DAY_SECONDS / 24)) % 24;
 export const boardMorning = state => { const h = clockHour(state); return h >= BOARD_HOURS.from && h < BOARD_HOURS.to; };
+/** Game seconds the notice board was open (BOARD_HOURS) between two worldClock timestamps. */
+export function openBoardDuration(from, to) {
+  if (!(to > from)) return 0;
+  const hour = DAY_SECONDS / 24;
+  const openStart = (BOARD_HOURS.from - 6) * hour;
+  const openEnd = (BOARD_HOURS.to - 6) * hour;
+  let total = 0;
+  const firstDay = Math.floor(from / DAY_SECONDS);
+  const lastDay = Math.floor(to / DAY_SECONDS);
+  for (let d = firstDay; d <= lastDay; d++) {
+    const lo = Math.max(from, d * DAY_SECONDS + openStart);
+    const hi = Math.min(to, d * DAY_SECONDS + openEnd);
+    if (hi > lo) total += hi - lo;
+  }
+  return total;
+}
 const postsToday = (state, npc) => (npc.posts?.day === state.day ? npc.posts.count : 0);
 /** Delivering pays for speed (claim to delivery) plus a share of what the goods are worth. */
 export const ORDER_PAY = { speedMax: 8, speedWindow: DAY_SECONDS * 5 / 24, valueShare: 0.1, min: 2, max: 14 };
@@ -1261,6 +1352,11 @@ export function planPostOrder(state, npc) {
     }
     if (!npc.hasGarden) {
       for (const [k, v] of Object.entries(CRAFT_COSTS.garden)) {
+        if ((s[k] || 0) < v) needs.push([k, v - (s[k] || 0), 0.1]);
+      }
+    }
+    if (!npc.hasBag) {
+      for (const [k, v] of Object.entries(CRAFT_COSTS.bag)) {
         if ((s[k] || 0) < v) needs.push([k, v - (s[k] || 0), 0.1]);
       }
     }
@@ -1404,7 +1500,7 @@ function completeOrder(state, board, order, worker) {
   board.history.length = Math.min(board.history.length, 12);
   log(state, `📋 ${worker.name} giao ${wantStr} cho ${order.posterName}, nhận ${rewardStr}${workerFee || order.fee ? ` (mỗi bên nộp ngân hàng ${BANK_FEE} xu)` : ''}.`);
   worker.activity = `Hoàn thành ủy thác: +${rewardStr}`;
-  const took = Math.max(0, now - (order.claimedAt || now));
+  const took = openBoardDuration(order.claimedAt || now, now);
   const speed = ORDER_PAY.speedMax * Math.max(0, 1 - took / ORDER_PAY.speedWindow);
   const rlReward = Math.round(Math.min(ORDER_PAY.max, Math.max(ORDER_PAY.min, speed + bundleValue(order.want) * ORDER_PAY.valueShare)) * 10) / 10;
   return { reward: rlReward, reason: `Hoàn thành đơn ủy thác #${order.id} (${wantStr})` };
@@ -1560,7 +1656,7 @@ export function stepNoticeBoard(state) {
     }
     if (o.claimedBy != null) {
       const claimer = findNpc(state, o.claimedBy);
-      if (!claimer || claimer.dead || now - o.claimedAt > ORDER_ABANDON_AFTER) {
+      if (!claimer || claimer.dead || openBoardDuration(o.claimedAt || 0, now) > ORDER_ABANDON_AFTER) {
         if (claimer && claimer.activeOrderId === o.id) claimer.activeOrderId = null;
         o.claimedBy = null;
         o.claimedName = null;
@@ -1576,7 +1672,8 @@ const INCIDENT_TEMP = { storm: -6, fog: -3, drought: 3 };
 /** Air temperature (°C) at the character's place and time. */
 export function ambientTemp(state, biomeId = 'lake_camp') {
   const t = ECONOMY.tempMean + ECONOMY.tempSwing * Math.sin((2 * Math.PI * (state.time - 90)) / DAY_SECONDS);
-  return t + (BIOME_TEMP[biomeId] || 0) + (INCIDENT_TEMP[state.incident?.type] || 0);
+  const winter = isDisasterActive(state, 'winter') ? DISASTER_DEFS.winter.coldDelta : 0;
+  return t + (BIOME_TEMP[biomeId] || 0) + (INCIDENT_TEMP[state.incident?.type] || 0) + winter;
 }
 
 // ---------- lakes ----------
@@ -1584,12 +1681,15 @@ export const isPolluted = (state, nodeId) => (state.pollution?.[nodeId] || 0) > 
 
 /** Picks where to gather a kind of resource: a non-empty spot, nearest first with some randomness. */
 function chooseNode(state, npc, kinds) {
-  const spots = state.nodes.filter(n => kinds.includes(n.kind) && (n.kind === 'water' ? !isPolluted(state, n.id) : n.amount >= 1));
+  const masterWood = hasPerk(state, npc, 'wood');
+  const usable = n => (n.kind === 'water' ? !isPolluted(state, n.id) : n.amount >= 1 || (n.kind === 'wood' && masterWood && isWildfireNode(state, n.id)));
+  const spots = state.nodes.filter(n => kinds.includes(n.kind) && usable(n));
   const own = homeSource(state, npc);
   if (own && kinds.includes(own.kind) && own.amount >= 1) spots.push(own);
-  const pool = spots.length ? spots : state.nodes.filter(n => kinds.includes(n.kind));
+  const pool = spots.length ? spots : state.nodes.filter(n => kinds.includes(n.kind) && !(n.kind === 'wood' && isWildfireNode(state, n.id) && !masterWood));
+  const list = pool.length ? pool : state.nodes.filter(n => kinds.includes(n.kind));
   let best = null, bestScore = Infinity;
-  for (const n of pool) {
+  for (const n of list) {
     const score = dist(npc, n) + Math.random() * 18;
     if (score < bestScore) { bestScore = score; best = n; }
   }
@@ -1644,7 +1744,7 @@ const FEATURE_KINDS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relic
 const PRIORITY_IDS = ['balanced', 'water', 'food', 'shelter', 'coal'];
 const STOCK_ORDER = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relics'];
 export const N_FEATURES = 4 + 1 + 3 + INCIDENT_ONEHOT.length + 1 + STOCK_ORDER.length + 4 + 1 + BIOME_IDS.length + 3 +
-  FEATURE_KINDS.length + WATER_NODE_IDS.length + 4 + 3 + 1 + FORECAST_TYPES.length + 1 + 3 + PRIORITY_IDS.length + 5;
+  FEATURE_KINDS.length + WATER_NODE_IDS.length + 4 + 3 + 1 + FORECAST_TYPES.length + 1 + 3 + PRIORITY_IDS.length + 5 + 13;
 
 /** The character's situation as numbers (the DQN input). */
 export function featuresOf(state, npc) {
@@ -1700,6 +1800,25 @@ export function featuresOf(state, npc) {
   const postPlan = planPostOrder(state, npc);
   const postReadiness = postPlan ? (postPlan.urgent ? 1 : 0.6) : 0;
   f.push(Math.min(1, knownEligible / 3), activeOrder ? 1 : 0, claimedReady, boardStaleness, postReadiness);
+  // Step 3 disasters, sickness/clinic, trade rank & field rations (13 features).
+  const dSig = type => {
+    if (isDisasterActive(state, type)) return 1;
+    const fc = state.disasters?.forecast?.[type];
+    const lead = (DISASTER_DEFS[type]?.warnDays || 0.5) * DAY_SECONDS;
+    return fc ? 0.5 * (1 - Math.min(1, Math.max(0, fc.in) / Math.max(1, lead))) : 0;
+  };
+  const floodRisk = isDisasterActive(state, 'flood') && (inFloodZone(npc.x, npc.z) || isFloodPlot(npc.plotId) || isFloodPlot(npc.plot2Id)) ? 1 : 0;
+  const sickUrgency = npc.sick ? Math.max(0, Math.min(1, 1 - npc.sick.remaining / PLAGUE_RULES.fatalAfter)) : 0;
+  const clinicWait = canRunClinic(state, npc) && Boolean(findClinicWorkForDoctor(state, npc)) ? 1 : 0;
+  const needClinic = npc.sick && !npc.sick.selfCureLeft && Boolean(activeClinicRequestForPatient(state, npc.id)) ? 1 : 0;
+  const rCap = tripRationsCap(npc);
+  const wLeft = Math.max(0, Math.min(rCap - (npc.tripWaterUsed || 0), npc.stock?.water || 0)) / rCap;
+  const fLeft = Math.max(0, Math.min(rCap - (npc.tripFoodUsed || 0), (npc.stock?.food || 0) + (hasPerk(state, npc, 'reeds') ? (npc.stock?.reeds || 0) : 0))) / rCap;
+  f.push(
+    dSig('winter'), dSig('blight'), dSig('wildfire'), isDisasterActive(state, 'flood') ? 1 : 0, dSig('plague'), floodRisk,
+    sickUrgency, clinicWait, needClinic,
+    masteryRank(npc) / GRANDMASTER_RANK, npc.hasBag ? 1 : 0, wLeft, fLeft,
+  );
   return f;
 }
 
@@ -1737,13 +1856,15 @@ function getValidActions(state, npc) {
   const capacity = capacityOf(npc);
   const room = key => (s[key] ?? 0) < capacity;
   const own = homeSource(state, npc);
-  const any = kind => (own?.kind === kind && own.amount >= 1) || state.nodes.some(n => n.kind === kind && n.amount >= 1 && !(kind === 'water' && isPolluted(state, n.id)));
+  const masterWood = hasPerk(state, npc, 'wood');
+  const any = kind => (own?.kind === kind && own.amount >= 1) || state.nodes.some(n => n.kind === kind && (kind === 'water' ? !isPolluted(state, n.id) : n.amount >= 1 || (kind === 'wood' && masterWood && isWildfireNode(state, n.id))));
   if (any('water') && room('water')) actions.push('gather_water');
   if (any('food') && room('food')) actions.push('gather_food');
   if (any('wood') && room('wood')) actions.push('gather_wood');
   if (any('coal') && room('coal')) actions.push('gather_coal');
   if (any('reeds') && (room('reeds') || room('food'))) actions.push('gather_marsh');
-  if ((any('herbs') && room('herbs')) || (any('relic') && room('relics'))) actions.push('explore_ruins');
+  if (any('herbs') && room('herbs')) actions.push('gather_herbs');
+  if (any('relic') && room('relics')) actions.push('gather_relic');
   if (buildPlan(state, npc)) actions.push('build_or_garden');
   if (state.market && tradePlan(state, npc).worthIt) actions.push('trade');
   const activeOrder = npc.activeOrderId != null ? state.noticeBoard?.orders?.find(o => o.id === npc.activeOrderId && o.claimedBy === npc.id) : null;
@@ -1753,13 +1874,13 @@ function getValidActions(state, npc) {
   // Morning (7-12h): post, deliver, claim, read. Other hours: only to claim an order (or read when due, with nothing in hand).
   const morning = boardMorning(state);
   if ((morning && (claimedReady || planPostOrder(state, npc))) || boardDue && !activeOrder || knownOpen) actions.push('notice_board');
-  if (state.npcs.some(o => canBeRescued(state, npc, o, 35))) actions.push('assist_ally');
+  if (state.npcs.some(o => canBeRescued(state, npc, o, 35)) || (canRunClinic(state, npc) && findClinicWorkForDoctor(state, npc))) actions.push('assist_ally');
   return actions;
 }
 
 function selectAction(agent, x, validActions) {
   agent.epsilon = Math.max(EPSILON_MIN, EPSILON_START * Math.pow(EPSILON_DECAY, agent.updates), agent.explore || 0);
-  if (agent.explore) agent.explore = agent.explore > 0.06 ? agent.explore * 0.99 : 0;
+  if (agent.explore) agent.explore = agent.explore > 0.06 ? agent.explore * MASTERY.rebirthExploreDecay : 0;
   const q = predictQ(agent.brain, x);
   const scored = validActions.map(action => ({ action, label: ACTION_LABELS[action] || action, q: q[ACTION_KEYS.indexOf(action)] }));
   scored.sort((a, b) => b.q - a.q);
@@ -1831,8 +1952,8 @@ export const skillsOn = state => state.skillsOn !== false;
  * Death and rebirth start the count again (masteryTotal keeps a life's whole count for the reports).
  */
 export const MASTERY = {
-  points: { water: 3, food: 5, wood: 3, reeds: 6, coal: 8, herbs: 8, relic: 15 },
-  rescuePoints: 15,
+  points: { water: 3, food: 5, wood: 3, reeds: 8, coal: 8, herbs: 16, relic: 30 },
+  rescuePoints: 25,
   ranks: [
     { name: 'Tập sự', icon: '🔰', at: 0, extra: 0 },
     { name: 'Thạo việc', icon: '🥉', at: 30, extra: 0.05 },
@@ -1842,7 +1963,8 @@ export const MASTERY = {
   ],
   speedPerRank: 0.1,
   masterSellBonus: 1.2,
-  rebirthExplore: 0.2, // exploration right after a rebirth, so the kept brain relearns what the lower rank pays
+  rebirthExplore: 0.12, // brief exploration right after a rebirth, so the kept brain relearns what the lower rank pays
+  rebirthExploreDecay: 0.97,
 };
 export const MASTER_RANK = 3, GRANDMASTER_RANK = 4;
 export function masteryRank(npc) {
@@ -1859,7 +1981,7 @@ export const PERKS = {
   food: 'Vườn cây nhà: 20 thức ăn, hồi 6 mỗi ngày',
   wood: 'Chế tạo: đốt 2 gỗ thành 1 than',
   reeds: 'Ăn được cá khi hết thức ăn; cá hỏng chậm một nửa',
-  herbs: 'Chữa bệnh cho người khác (sắp có)',
+  herbs: 'Trạm xá: chữa bệnh (2 thảo dược + 7 xu, hoặc trả toàn bộ bằng xu)',
   relic: 'Tìm cổ vật nhanh gấp đôi',
   support: 'Chạy đi cứu người chỉ mệt một nửa',
 };
@@ -1964,7 +2086,8 @@ function makeNpc({ id, name, skill, look, x, z, ownerId = null }) {
     activity: 'Ở trại', currentBiome: 'lake_camp', rl: createAgentMemory(name),
     pendingReward: 0, pendingReason: '', lastStateKey: null, lastAction: null, topChoices: [],
     // Personal belongings: every character lives from its own stock and builds its own camp.
-    stock: newStock(), shelter: 0, hasGarden: false, hasHearth: false, toolBonus: 1,
+    stock: newStock(), shelter: 0, hasGarden: false, hasHearth: false, hasBag: false, toolBonus: 1,
+    tripWaterUsed: 0, tripFoodUsed: 0, sick: null,
     // House: a plot claimed at the first build, level = shelter / 25. Seat: one of the 7 places by the centre fire.
     plotId: null, plot2Id: null, plotPaid: 0, plot2Paid: 0, plotTarget: null, gatherCounts: {}, seat: null, rest: null,
     // P2P Notice Board personal knowledge & claimed order (no global knowledge).
@@ -1997,11 +2120,41 @@ function playerSpawn(state, id) {
   return { x: 0.8, z: 5.8 };
 }
 
+export const PLAYER_MODEL_SHARE = 0.15;
+/** Minimum RL updates before a player's agent counts as "played" and can save a 15% skill snapshot. */
+export const PLAYER_MODEL_MIN_UPDATES = 10;
+
+export function exportSkillSnapshot(npc, ratio = PLAYER_MODEL_SHARE) {
+  if (!npc?.rl?.brain || (npc.rl.updates || 0) < PLAYER_MODEL_MIN_UPDATES) return null;
+  const weights = extractTopWeights(npc.rl.brain, ratio);
+  if (!weights) return null;
+  return {
+    skill: npc.skill,
+    updates: npc.rl.updates || 0,
+    rebirths: Math.max(npc.bestRebirths || 0, npc.rebirths || 0),
+    masteryTotal: Math.round(npc.masteryTotal || 0),
+    avgReward: Number(rollingAverageReward(npc.rl).toFixed(2)),
+    savedAt: new Date().toISOString(),
+    weights,
+  };
+}
+
+export function applySkillSnapshot(npc, snapshot) {
+  if (!npc?.rl?.brain || !snapshot?.weights) return false;
+  if (snapshot.skill && snapshot.skill !== npc.skill) return false;
+  const ok = applyInheritedWeights(npc.rl.brain, snapshot.weights);
+  if (ok) {
+    npc.rl.explore = 0.22;
+    npc.inheritedFrom = { skill: npc.skill, ratio: snapshot.weights.ratio || PLAYER_MODEL_SHARE, savedAt: snapshot.savedAt || null };
+  }
+  return ok;
+}
+
 /**
  * Adds the agent that belongs to a player account (or returns the existing one).
  * Each account owns exactly one agent; it stays in the world while the player is offline.
  */
-export function addPlayerAgent(state, ownerId, name, skill) {
+export function addPlayerAgent(state, ownerId, name, skill, { snapshot = null } = {}) {
   const existing = state.npcs.find(n => n.ownerId === ownerId);
   if (existing) return existing;
   const id = Math.max(FIRST_PLAYER_NPC_ID, state.nextNpcId || FIRST_PLAYER_NPC_ID);
@@ -2009,9 +2162,10 @@ export function addPlayerAgent(state, ownerId, name, skill) {
   const look = id % LOOK_COUNT;
   const spot = playerSpawn(state, id);
   const npc = makeNpc({ id, name, skill: validSkill(skill) || SKILLS[look], look, x: spot.x, z: spot.z, ownerId });
+  const inherited = snapshot ? applySkillSnapshot(npc, snapshot) : false;
   state.npcs.push(npc);
   welcomeNewcomer(state, npc);
-  log(state, `${name} gia nhập trại${SKILL_INFO[npc.skill] ? ` với nghề ${SKILL_INFO[npc.skill].name}` : ''}.`);
+  log(state, `${name} gia nhập trại${SKILL_INFO[npc.skill] ? ` với nghề ${SKILL_INFO[npc.skill].name}` : ''}${inherited ? ' (kế thừa 15% trọng số cũ)' : ''}.`);
   return npc;
 }
 
@@ -2032,16 +2186,17 @@ const validSkill = skill => (typeof skill === 'string' && Object.hasOwn(SKILL_IN
  * A player whose character died chooses to come back: a brand-new character (fresh stock, coins and
  * memory) with the trade they picked, keeping the same id and look. Returns the new character or null.
  */
-export function revivePlayerAgent(state, ownerId, skill) {
+export function revivePlayerAgent(state, ownerId, skill, { snapshot = null } = {}) {
   const i = state.npcs.findIndex(n => n.ownerId === ownerId);
   const old = state.npcs[i];
   if (!old || !old.dead) return null;
   const spot = playerSpawn(state, old.id);
   const npc = makeNpc({ id: old.id, name: old.name, skill: validSkill(skill) || old.skill, look: old.look, x: spot.x, z: spot.z, ownerId });
   npc.bestRebirths = bestRebirthsOf(old);
+  const inherited = snapshot ? applySkillSnapshot(npc, snapshot) : false;
   state.npcs[i] = npc;
   welcomeNewcomer(state, npc);
-  log(state, `${npc.name} sống lại với nghề ${SKILL_INFO[npc.skill]?.name || npc.skill}, bắt đầu lại từ đầu.`);
+  log(state, `${npc.name} sống lại với nghề ${SKILL_INFO[npc.skill]?.name || npc.skill}${inherited ? ' (kế thừa 15% trọng số cũ)' : ', bắt đầu lại từ đầu'}.`);
   return npc;
 }
 
@@ -2063,6 +2218,7 @@ function respawnVillager(state, old) {
 export function rebirthNpc(state, npc) {
   // An order it had claimed on the notice board goes back to the board for someone else.
   for (const o of state.noticeBoard?.orders || []) if (o.claimedBy === npc.id) { o.claimedBy = null; o.claimedName = null; o.claimedAt = 0; }
+  clearClinicForNpc(state, npc.id);
   const fresh = makeNpc({ id: npc.id, name: npc.name, skill: npc.skill, look: npc.look, x: npc.x, z: npc.z, ownerId: npc.ownerId });
   const keep = new Set(['id', 'name', 'skill', 'look', 'ownerId', 'spawnX', 'spawnZ', 'x', 'z', 'heading', 'rl', 'lastStateKey', 'lastAction', 'lastFeatures', 'topChoices', 'pendingReward', 'pendingReason', 'rebirths', 'bestRebirths', 'rebirthWorth', 'masteryTotal']);
   // What it gives up is recorded (for the reports), not counted on the ranking.
@@ -2118,6 +2274,9 @@ export function createGame(controlled = false) {
     lastIncident: 'none',
     incident: { type: 'none', name: 'Trời yên', remaining: 0, cooldown: INCIDENT_FIRST_DELAY },
     forecast: null,
+    disasters: newDisasters(),
+    clinicRequests: [],
+    nextClinicId: 1,
     wolves: makeWolves(),
     beacons: [],
     nodes: NODES.map(n => ({ ...n })),
@@ -2164,6 +2323,13 @@ export function hydrateGame(saved, defaultControlled = false) {
       rebirthWorth: !(old?.rebirths > 0) ? 0 : Number.isFinite(old.rebirthWorth) && old.rebirthWorth > 0 ? old.rebirthWorth : old.rebirths * estateWorth(),
       hasGarden: old?.hasGarden === true,
       hasHearth: old?.hasHearth === true,
+      hasBag: old?.hasBag === true,
+      tripWaterUsed: Number.isFinite(old?.tripWaterUsed) ? Math.max(0, Math.floor(old.tripWaterUsed)) : 0,
+      tripFoodUsed: Number.isFinite(old?.tripFoodUsed) ? Math.max(0, Math.floor(old.tripFoodUsed)) : 0,
+      sick: old?.sick && Number.isFinite(old.sick.remaining) ? {
+        remaining: Math.max(0, old.sick.remaining),
+        selfCureLeft: Number.isFinite(old.sick.selfCureLeft) ? Math.max(0, old.sick.selfCureLeft) : 0,
+      } : null,
       toolBonus: Number.isFinite(old?.toolBonus) ? old.toolBonus : 1,
       coins: Number.isFinite(old?.coins) ? Math.max(0, old.coins) : 0,
     };
@@ -2204,6 +2370,11 @@ export function hydrateGame(saved, defaultControlled = false) {
   hydrated.pollution = saved.pollution && typeof saved.pollution === 'object' ? { ...saved.pollution } : {};
   hydrated.forecast = FORECAST_TYPES.includes(saved.forecast?.type) ? saved.forecast : null;
   if (hydrated.forecast?.type === 'rockslide' && !hydrated.forecast.site) hydrated.forecast.site = pickRockslideSite();
+  hydrated.disasters = ensureDisasters({ disasters: saved.disasters });
+  hydrated.clinicRequests = Array.isArray(saved.clinicRequests) ? saved.clinicRequests.filter(r => r && Number.isInteger(r.id) && Number.isInteger(r.patientId)).map(r => ({ ...r, declinedBy: Array.isArray(r.declinedBy) ? r.declinedBy : [] })) : [];
+  hydrated.nextClinicId = Number.isInteger(saved.nextClinicId) && saved.nextClinicId > 0
+    ? Math.max(saved.nextClinicId, hydrated.clinicRequests.reduce((m, r) => Math.max(m, r.id + 1), 1))
+    : hydrated.clinicRequests.reduce((m, r) => Math.max(m, r.id + 1), 1);
   // Wolves keep where they were (a bad or old save puts them back at their dens).
   const okWolf = w => w && Number.isFinite(w.x) && Number.isFinite(w.z) && Number.isInteger(w.den) && WOLF_DENS[w.den];
   hydrated.wolves = Array.isArray(saved.wolves) && saved.wolves.length === WOLF_DENS.length && saved.wolves.every(okWolf)
@@ -2422,14 +2593,345 @@ function homeSpot(state, npc) {
  * nearest outer fire when close by; otherwise its spot on the edge. In a storm only the house and the
  * seats are a shelter (fires in the open go out).
  */
+// ---------- healer clinic & disasters runtime ----------
+export const canRunClinic = (state, npc) => Boolean(npc && !npc.dead && hasPerk(state, npc, 'herbs') && houseLevel(npc) >= 1 && plotOf(state, npc));
+export function clinicPriceFor(state, patient) {
+  const s = patient?.stock || {};
+  const coins = patient?.coins || 0;
+  if ((s.herbs || 0) >= CLINIC_RULES.herbs && coins >= CLINIC_RULES.coins) {
+    return { mode: 'herbs_coins', herbs: CLINIC_RULES.herbs, coins: CLINIC_RULES.coins };
+  }
+  const fullCoins = CLINIC_RULES.coins + CLINIC_RULES.herbs * buyPrice(state, 'herbs', patient);
+  if (coins >= fullCoins) return { mode: 'coins_only', herbs: 0, coins: fullCoins };
+  return null;
+}
+export function activeClinicRequestForPatient(state, patientId) {
+  return (state.clinicRequests || []).find(r => r.patientId === patientId) || null;
+}
+function doctorCanTreatRequest(state, doctor, req) {
+  if (!canRunClinic(state, doctor) || !req) return false;
+  if (req.patientId === doctor.id) return false;
+  if (req.accepted) return req.doctorId === doctor.id;
+  if ((req.declinedBy || []).includes(doctor.id)) return false;
+  const patient = findNpc(state, req.patientId);
+  if (!patient || patient.dead || !patient.sick) return false;
+  if (req.mode === 'coins_only' && (doctor.stock?.herbs || 0) < CLINIC_RULES.herbs) return false;
+  return true;
+}
+export function findClinicWorkForDoctor(state, doctor) {
+  if (!canRunClinic(state, doctor)) return null;
+  const list = state.clinicRequests || [];
+  const own = list.find(r => r.accepted && r.doctorId === doctor.id);
+  if (own) return own;
+  return list.find(r => !r.accepted && doctorCanTreatRequest(state, doctor, r)) || null;
+}
+export function ensureClinicRequest(state, patient) {
+  if (!patient || patient.dead || !patient.sick || patient.sick.selfCureLeft > 0) return null;
+  if (!Array.isArray(state.clinicRequests)) state.clinicRequests = [];
+  const existing = activeClinicRequestForPatient(state, patient.id);
+  if (existing) return existing;
+  // Only post if at least one healer runs a clinic and the patient can afford one of the two payment modes.
+  if (!state.npcs.some(n => canRunClinic(state, n) && n.id !== patient.id)) return null;
+  const price = clinicPriceFor(state, patient);
+  if (!price) return null;
+  const req = {
+    id: state.nextClinicId = (state.nextClinicId || 1) + 1,
+    patientId: patient.id,
+    patientName: patient.name,
+    mode: price.mode,
+    herbs: price.herbs,
+    coins: price.coins,
+    doctorId: null,
+    doctorName: null,
+    accepted: false,
+    progress: 0,
+    declinedBy: [],
+  };
+  state.clinicRequests.push(req);
+  const payDesc = req.herbs > 0 ? `${req.herbs} thảo dược + ${req.coins} xu` : `${req.coins} xu`;
+  log(state, `🏥 ${patient.name} gửi yêu cầu chữa bệnh ở Trạm xá (${payDesc}).`);
+  return req;
+}
+export function respondClinicRequest(state, doctor, reqId, accept) {
+  if (!canRunClinic(state, doctor)) return { ok: false, message: 'Cần Thầy thuốc bậc Thợ cả trở lên và có nhà để mở Trạm xá.' };
+  const req = (state.clinicRequests || []).find(r => r.id === reqId);
+  if (!req) return { ok: false, message: 'Không tìm thấy yêu cầu chữa bệnh.' };
+  if (req.accepted && req.doctorId !== doctor.id) return { ok: false, message: 'Ca bệnh này đã có Thầy thuốc khác nhận.' };
+  if (!accept) {
+    if (req.doctorId === doctor.id) { req.accepted = false; req.doctorId = null; req.doctorName = null; req.progress = 0; }
+    if (!req.declinedBy.includes(doctor.id)) req.declinedBy.push(doctor.id);
+    log(state, `🏥 ${doctor.name} từ chối ca bệnh của ${req.patientName}.`);
+    return { ok: true, message: `Đã từ chối ca bệnh của ${req.patientName}.` };
+  }
+  if (!doctorCanTreatRequest(state, doctor, req)) {
+    return { ok: false, message: req.mode === 'coins_only' ? `Cần ít nhất ${CLINIC_RULES.herbs} thảo dược để chữa ca trả bằng xu.` : 'Không thể nhận ca bệnh này.' };
+  }
+  req.accepted = true;
+  req.doctorId = doctor.id;
+  req.doctorName = doctor.name;
+  log(state, `🏥 ${doctor.name} nhận chữa bệnh cho ${req.patientName} tại Trạm xá.`);
+  return { ok: true, message: `Đã nhận chữa cho ${req.patientName}.` };
+}
+function clearClinicForNpc(state, npcId) {
+  if (!Array.isArray(state.clinicRequests)) return;
+  for (let i = state.clinicRequests.length - 1; i >= 0; i--) {
+    const r = state.clinicRequests[i];
+    if (r.patientId === npcId) state.clinicRequests.splice(i, 1);
+    else if (r.doctorId === npcId) { r.accepted = false; r.doctorId = null; r.doctorName = null; r.progress = 0; }
+  }
+}
+function completeClinicTreatment(state, req, doctor, patient) {
+  if (req.herbs > 0) {
+    if ((patient.stock.herbs || 0) < req.herbs || (patient.coins || 0) < req.coins) {
+      clearClinicForNpc(state, patient.id);
+      return false;
+    }
+    patient.stock.herbs -= req.herbs;
+    patient.coins -= req.coins;
+    doctor.coins = (doctor.coins || 0) + req.coins;
+    // The herbs are consumed to brew the medicine; doctor keeps the coin fee.
+  } else {
+    if ((patient.coins || 0) < req.coins || (doctor.stock.herbs || 0) < CLINIC_RULES.herbs) {
+      clearClinicForNpc(state, patient.id);
+      return false;
+    }
+    patient.coins -= req.coins;
+    doctor.stock.herbs -= CLINIC_RULES.herbs;
+    doctor.coins = (doctor.coins || 0) + req.coins;
+  }
+  patient.sick = null;
+  patient.pendingReward += CLINIC_RULES.patientCuredReward;
+  patient.pendingReason = `Được ${doctor.name} chữa khỏi bệnh tại Trạm xá`;
+  addMastery(state, doctor, CLINIC_RULES.masteryPoints);
+  const idx = state.clinicRequests.indexOf(req);
+  if (idx >= 0) state.clinicRequests.splice(idx, 1);
+  const payDesc = req.herbs > 0 ? `${req.herbs} thảo dược + ${req.coins} xu` : `${req.coins} xu`;
+  log(state, `🏥 ${doctor.name} chữa khỏi bệnh cho ${patient.name} tại Trạm xá (${payDesc}).`);
+  return true;
+}
+
+export function triggerDisaster(state, type, opts = {}) {
+  const d = ensureDisasters(state);
+  if (type === 'clear' || type === 'none') {
+    for (const k of Object.keys(d.active)) d.active[k] = null;
+    for (const k of Object.keys(d.forecast)) d.forecast[k] = null;
+    for (const n of state.npcs) n.sick = null;
+    state.clinicRequests = [];
+    log(state, 'Đã xoá mọi thiên tai đang diễn ra.');
+    return true;
+  }
+  const def = DISASTER_DEFS[type];
+  if (!def) return false;
+  if (type === 'winter') {
+    d.forecast.winter = null;
+    d.active.winter = { remaining: def.durationDays * DAY_SECONDS };
+    d.timers.winter = randRange(def.interval);
+    log(state, `❄️ ${def.name} bắt đầu (${def.durationDays} ngày): lạnh thêm 8°C, lửa trạm ngoài yếu đi một nửa!`);
+    if (opts.warned) {
+      for (const n of state.npcs) {
+        if (n.dead) continue;
+        const ready = (houseLevel(n) >= 1 && fuelUnits(n.stock) >= 6) || ((n.coins || 0) >= SEAT_RENT.night * 2 && centerOpen(state));
+        n.pendingReward += ready ? REWARDS.prepared : REWARDS.unprepared;
+        n.pendingReason = ready ? 'Đã trữ củi trước Mùa Đông' : 'Thiếu củi khi Mùa Đông tới';
+      }
+    }
+    return true;
+  }
+  if (type === 'blight') {
+    d.forecast.blight = null;
+    d.active.blight = { remaining: def.durationDays * DAY_SECONDS };
+    d.timers.blight = randRange(def.interval);
+    log(state, `🥀 ${def.name} bắt đầu (${def.durationDays} ngày): bụi quả và vườn giảm 50% sản lượng!`);
+    return true;
+  }
+  if (type === 'wildfire') {
+    const zoneId = opts.zone || d.forecast.wildfire?.zone || WILDFIRE_ZONES[Math.floor(Math.random() * WILDFIRE_ZONES.length)].id;
+    const zone = WILDFIRE_ZONES.find(z => z.id === zoneId) || WILDFIRE_ZONES[0];
+    d.forecast.wildfire = null;
+    d.active.wildfire = { zone: zone.id, zoneName: zone.name, remaining: def.durationDays * DAY_SECONDS, regrowth: def.regrowthDays * DAY_SECONDS };
+    d.timers.wildfire = randRange(def.interval);
+    for (const sp of state.nodes) if (zone.nodes.includes(sp.id)) sp.amount = 0;
+    log(state, `🔥 ${def.name} tại ${zone.name} (${def.durationDays} ngày): bãi gỗ cháy rụi, chỉ Tiều phu Thợ cả chặt được!`);
+    return true;
+  }
+  if (type === 'flood') {
+    d.active.flood = { remaining: def.durationDays * DAY_SECONDS };
+    const victims = [];
+    for (const n of state.npcs) {
+      if (n.dead || (!isFloodPlot(n.plotId) && !isFloodPlot(n.plot2Id))) continue;
+      let lostAny = false;
+      for (const k of ['water', 'food', 'wood']) {
+        const have = n.stock?.[k] || 0;
+        const loss = have >= 3 ? Math.max(1, Math.floor(have * def.stockLossShare)) : Math.floor(have * def.stockLossShare);
+        if (loss > 0) { n.stock[k] = have - loss; lostAny = true; }
+      }
+      if (lostAny) victims.push(n.name);
+    }
+    log(state, `🌊 ${def.name} sau bão (${def.durationDays} ngày): ${FLOOD_HAMLET} ngập lụt${victims.length ? ` (${victims.join(', ')} mất 20% kho)` : ''}; đầm nhiều cá hơn!`);
+    return true;
+  }
+  if (type === 'plague') {
+    d.forecast.plague = null;
+    d.active.plague = { remaining: def.durationDays * DAY_SECONDS };
+    d.timers.plague = randRange(def.interval);
+    const pool = state.npcs.filter(n => !n.dead && !n.sick);
+    const targetCount = Math.min(pool.length, PLAGUE_RULES.minCases + Math.floor(Math.random() * (PLAGUE_RULES.maxCases - PLAGUE_RULES.minCases + 1)));
+    const infected = [];
+    for (let k = 0; k < targetCount && pool.length; k++) {
+      const weights = pool.map(n => (n.hunger < 40 ? PLAGUE_RULES.hungryColdWeight : 1) * (n.warmth < 35 ? PLAGUE_RULES.hungryColdWeight : 1));
+      const sum = weights.reduce((a, b) => a + b, 0);
+      let r = Math.random() * sum, pick = 0;
+      for (let i = 0; i < pool.length; i++) { r -= weights[i]; if (r <= 0) { pick = i; break; } }
+      const victim = pool.splice(pick, 1)[0];
+      victim.sick = { remaining: PLAGUE_RULES.fatalAfter, selfCureLeft: 0 };
+      victim.energy = Math.min(victim.energy, PLAGUE_RULES.maxEnergy);
+      infected.push(victim.name);
+      ensureClinicRequest(state, victim);
+    }
+    if (infected.length) log(state, `🤒 ${def.name} bùng phát: ${infected.join(', ')} mắc bệnh (tối đa 70 sức, chậm 15%)!`);
+    return true;
+  }
+  return false;
+}
+
+function stepDisasters(state, dt) {
+  const d = ensureDisasters(state);
+  const pace = disasterPace(state);
+  // Active timers tick down in real game time.
+  for (const type of ['winter', 'blight', 'flood', 'plague']) {
+    const a = d.active[type];
+    if (!a) continue;
+    a.remaining -= dt;
+    if (a.remaining <= 0) {
+      d.active[type] = null;
+      log(state, `${DISASTER_DEFS[type].icon} ${DISASTER_DEFS[type].name} đã kết thúc.`);
+    }
+  }
+  if (d.active.wildfire) {
+    const wf = d.active.wildfire;
+    if (wf.remaining > 0) {
+      wf.remaining -= dt;
+      if (wf.remaining <= 0) {
+        wf.remaining = 0;
+        log(state, `🌱 ${wf.zoneName} tắt cháy, gỗ bắt đầu mọc lại nhanh gấp rưỡi!`);
+      }
+    } else if (wf.regrowth > 0) {
+      wf.regrowth -= dt;
+      if (wf.regrowth <= 0) d.active.wildfire = null;
+    } else {
+      d.active.wildfire = null;
+    }
+  }
+  // Major weather disasters (winter, blight, wildfire) do not overlap each other; plague runs on its own schedule.
+  const weatherBusy = Boolean(d.active.winter || d.active.blight || (d.active.wildfire && d.active.wildfire.remaining > 0));
+  const drought = state.incident?.type === 'drought';
+  for (const type of ['winter', 'blight', 'wildfire', 'plague']) {
+    const isWeather = type !== 'plague';
+    if (d.active[type] && (type !== 'wildfire' || d.active.wildfire.remaining > 0)) continue;
+    if (isWeather && weatherBusy) continue;
+    const speed = pace * (type === 'wildfire' && drought ? DISASTER_DEFS.wildfire.droughtPaceMult : 1);
+    d.timers[type] = (d.timers[type] ?? randRange(DISASTER_DEFS[type].interval)) - dt * speed;
+    const warnSec = DISASTER_DEFS[type].warnDays * DAY_SECONDS;
+    if (!d.forecast[type] && d.timers[type] <= warnSec) {
+      if (type === 'wildfire') {
+        const zone = WILDFIRE_ZONES[Math.floor(Math.random() * WILDFIRE_ZONES.length)];
+        d.forecast.wildfire = { in: Math.max(0, d.timers[type]), zone: zone.id, zoneName: zone.name };
+        log(state, `⚠ Khói bốc lên ở ${zone.name}: sắp có Cháy Rừng!`);
+      } else {
+        d.forecast[type] = { in: Math.max(0, d.timers[type]) };
+        const signs = {
+          winter: '⚠ Gió bắc lạnh buốt tràn về: sắp có Mùa Đông Khắc Nghiệt (1 ngày nữa)!',
+          blight: '⚠ Lá cây héo úa bất thường: sắp có Mất Mùa (nửa ngày nữa)!',
+          plague: '⚠ Vài người ho sốt nhẹ trong làng: nguy cơ Dịch Bệnh (nửa ngày nữa)!',
+        };
+        log(state, signs[type]);
+      }
+    } else if (d.forecast[type]) {
+      d.forecast[type].in = Math.max(0, d.timers[type]);
+    }
+    if (d.timers[type] <= 0) {
+      triggerDisaster(state, type, { warned: true });
+    }
+  }
+}
+
+function stepSickness(state, npc, dt) {
+  if (!npc.sick || npc.dead) return;
+  npc.energy = Math.min(npc.energy, PLAGUE_RULES.maxEnergy);
+  if (npc.sick.selfCureLeft > 0) {
+    npc.sick.selfCureLeft -= dt;
+    if (npc.sick.selfCureLeft <= 0) {
+      npc.sick = null;
+      clearClinicForNpc(state, npc.id);
+      npc.pendingReward += 10;
+      npc.pendingReason = 'Tự chữa khỏi bệnh bằng thảo dược';
+      log(state, `🌿 ${npc.name} đã tự khỏi bệnh sau khi dùng thảo dược.`);
+    }
+    return;
+  }
+  // Self-cure when holding 3 herbs and not currently accepted at a clinic.
+  const req = activeClinicRequestForPatient(state, npc.id);
+  if (!req?.accepted && (npc.stock?.herbs || 0) >= PLAGUE_RULES.selfCureHerbs) {
+    npc.stock.herbs -= PLAGUE_RULES.selfCureHerbs;
+    npc.sick.selfCureLeft = PLAGUE_RULES.selfCureTime;
+    clearClinicForNpc(state, npc.id);
+    log(state, `🌿 ${npc.name} tự sắc ${PLAGUE_RULES.selfCureHerbs} thảo dược chữa bệnh, sẽ khỏi sau nửa ngày.`);
+    return;
+  }
+  if (!req) ensureClinicRequest(state, npc);
+  npc.sick.remaining -= dt;
+  if (npc.sick.remaining <= 0) {
+    npc.sick = null;
+    clearClinicForNpc(state, npc.id);
+    state.exhaustions++;
+    npc.lives = Math.max(0, (npc.lives ?? MAX_LIVES) - 1);
+    npc.lifeRegenDays = 0;
+    const terrain = getTerrainAt(npc.x, npc.z, state);
+    if (npc.lives === 0) {
+      npc.pendingReason = 'Mắc dịch bệnh không được chữa';
+      finishRLStep(state, npc, REWARDS.death, 'Mất mạng vì dịch bệnh không được chữa', true);
+      killNpc(state, npc, terrain);
+      return;
+    }
+    npc.pendingReward += PLAGUE_RULES.fatalPenalty;
+    npc.pendingReason = 'Bệnh nặng không chữa kịp, mất 1 mạng';
+    log(state, `🤒 ${npc.name} bệnh quá 2 ngày không chữa kịp, mất 1 mạng (còn ${npc.lives} mạng)!`);
+  }
+}
+
+function stepClinic(state) {
+  if (!Array.isArray(state.clinicRequests)) { state.clinicRequests = []; return; }
+  for (let i = state.clinicRequests.length - 1; i >= 0; i--) {
+    const r = state.clinicRequests[i];
+    const patient = findNpc(state, r.patientId);
+    if (!patient || patient.dead || !patient.sick || patient.sick.selfCureLeft > 0) {
+      state.clinicRequests.splice(i, 1);
+      continue;
+    }
+    if (r.accepted) {
+      const doctor = findNpc(state, r.doctorId);
+      if (!doctor || !canRunClinic(state, doctor)) {
+        r.accepted = false; r.doctorId = null; r.doctorName = null; r.progress = 0;
+      }
+    }
+  }
+}
+
 function chooseRest(state, npc) {
+  // If accepted at a healer's clinic, head there to receive treatment.
+  const clinicReq = npc.sick ? activeClinicRequestForPatient(state, npc.id) : null;
+  if (clinicReq?.accepted) {
+    const doc = findNpc(state, clinicReq.doctorId);
+    const docPlot = doc ? plotOf(state, doc) : null;
+    if (docPlot) return { at: 'clinic', reqId: clinicReq.id, doctorId: doc.id, ...housePos(docPlot) };
+  }
   const fire = nearestOuterFire(npc);
   const house = nearestOwnHouse(npc, true);
   if (house) return { at: 'house', plotId: house.plot.id, ...housePos(house.plot) };
   // A seat at the centre costs rent (only on open days); without the coins, a small fire on the edge.
   // Rent is only worth it with coins to spare beyond what it saves for, or when chilled / in a storm.
   const seat = freeSeat(state, npc);
-  const urgent = npc.warmth < 35 || state.incident.type === 'storm';
+  const urgent = npc.warmth < 35 || state.incident.type === 'storm' || isDisasterActive(state, 'winter');
   const spareCoins = (npc.coins || 0) - seatRent(state) - (urgent ? 0 : savingsGoal(state, npc));
   if (seat >= 0 && (npc.coins || 0) >= seatRent(state) && spareCoins >= 0) { npc.seat = seat; return { at: 'seat', paid: false, ...CENTER_SEATS[seat] }; }
   if (dist(npc, fire) < 26) return { at: 'fire', fireId: fire.id, ...personalTarget(state, npc, fire, 2.3) };
@@ -2454,6 +2956,7 @@ function buildPlan(state, npc) {
   if (up2 && canAfford(npc.stock, up2.cost) && coins >= up2.coins) return 'second_up';
   if (houseLevel(npc) >= 1 && !npc.hasHearth && canAfford(npc.stock, CRAFT_COSTS.hearth)) return 'hearth';
   if (houseLevel(npc) >= 1 && !npc.hasGarden && canAfford(npc.stock, CRAFT_COSTS.garden)) return 'garden';
+  if (houseLevel(npc) >= 1 && !npc.hasBag && canAfford(npc.stock, CRAFT_COSTS.bag)) return 'bag';
   if (fullyBuilt(npc)) return 'rebirth';
   return null;
 }
@@ -2465,16 +2968,15 @@ function resolveActionTarget(state, npc, action) {
     case 'gather_wood': return { kind: 'node', node: chooseNode(state, npc, ['wood']) };
     case 'gather_coal': return { kind: 'node', node: chooseNode(state, npc, ['coal']) };
     case 'gather_marsh': return { kind: 'node', node: chooseNode(state, npc, ['reeds']) };
-    case 'explore_ruins': {
-      const s = npc.stock, cap = capacityOf(npc);
-      const kinds = s.relics >= cap ? ['herbs'] : s.herbs >= cap ? ['relic'] : ['herbs', 'relic'];
-      return { kind: 'node', node: chooseNode(state, npc, kinds) };
-    }
+    case 'gather_herbs': return { kind: 'node', node: chooseNode(state, npc, ['herbs']) };
+    case 'gather_relic': return { kind: 'node', node: chooseNode(state, npc, ['relic']) };
     case 'deliver': return { kind: 'camp', task: 'deliver' };
     case 'build_or_garden': return { kind: 'camp', task: 'build_or_garden' };
     case 'trade': return { kind: 'camp', task: 'trade' };
     case 'notice_board': return { kind: 'camp', task: 'notice_board' };
     case 'assist_ally': {
+      const clinicWork = findClinicWorkForDoctor(state, npc);
+      if (clinicWork) return { kind: 'clinic', reqId: clinicWork.id };
       const needy = state.npcs.filter(o => canBeRescued(state, npc, o, 40)).sort((a, b) => a.energy - b.energy)[0];
       return needy ? { kind: 'ally', ally: needy } : { kind: 'camp', task: 'eat_drink_rest' };
     }
@@ -2517,6 +3019,7 @@ function selectNextRLAction(state, npc) {
   npc.topChoices = choice.topChoices; npc.actionElapsed = 0; npc.path = [];
   const res = resolveActionTarget(state, npc, choice.action);
   if (res.kind === 'node' && res.node) npc.task = res.node.id;
+  else if (res.kind === 'clinic') npc.task = `clinic:${res.reqId}`;
   else if (res.kind === 'ally') npc.task = `assist:${res.ally.id}`;
   else npc.task = res.task || 'eat_drink_rest';
   if (npc.task === 'eat_drink_rest') npc.rest = chooseRest(state, npc);
@@ -2608,7 +3111,9 @@ function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
   }
   const desiredHeading = Math.atan2(steerZ, steerX);
   const prevX = npc.x, prevZ = npc.z;
-  const baseSpeed = 3.6 * terrain.speedMult * (state.incident.type === 'fog' ? 0.88 : 1) * (npc.energy < 20 ? 0.72 : 1) * forwardYield;
+  const sickMult = npc.sick ? PLAGUE_RULES.slowMult : 1;
+  const floodMult = isDisasterActive(state, 'flood') && inFloodZone(npc.x, npc.z) && !(skillsOn(state) && npc.skill === 'reeds') ? DISASTER_DEFS.flood.slowMult : 1;
+  const baseSpeed = 3.6 * terrain.speedMult * sickMult * floodMult * (state.incident.type === 'fog' ? 0.88 : 1) * (npc.energy < 20 ? 0.72 : 1) * forwardYield;
 
   let targetHeading = desiredHeading;
   const lookStride = Math.max(0.18, Math.min(wGap, baseSpeed * dt));
@@ -2682,8 +3187,9 @@ function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
   // The longer the trip away from home / a rest, the more each step costs.
   npc.tripDist = (npc.tripDist || 0) + walked;
   const easy = String(npc.task).startsWith('assist:') && hasPerk(state, npc, 'support') ? 0.5 : 1;
-  const tripCost = easy * walked * ECONOMY.tripFatigue * Math.min(ECONOMY.tripFatigueMax, npc.tripDist / ECONOMY.tripFatigueRange);
-  npc.energy = clamp(npc.energy - (dt * 0.085 + tripCost) * terrain.energyMult);
+  const bagMult = npc.hasBag ? TRIP_RATIONS.bagFatigueMult : 1;
+  const tripCost = easy * bagMult * walked * ECONOMY.tripFatigue * Math.min(ECONOMY.tripFatigueMax, npc.tripDist / ECONOMY.tripFatigueRange);
+  npc.energy = clampEnergy(npc, npc.energy - (dt * 0.085 + tripCost) * terrain.energyMult);
   return Math.hypot(target.x - npc.x, target.z - npc.z) < arriveDist;
 }
 
@@ -2756,6 +3262,7 @@ function performDelivery(state, npc) {
   npc.activity = `Đã cất ${labels[item] || item}`;
   npc.carry = null; npc.carryAmount = 0; npc.recover = 0.5;
   npc.tripDist = 0; // back home
+  npc.tripWaterUsed = 0; npc.tripFoodUsed = 0;
   return { reward, reason: `Cất ${labels[item] || item} vào ${houseLevel(npc) >= 1 ? 'kho nhà' : 'kho riêng'}` };
 }
 
@@ -2766,8 +3273,9 @@ function killNpc(state, npc, terrain) {
   npc.bestRebirths = bestRebirthsOf(npc); npc.rebirths = 0; npc.rebirthWorth = 0;
   npc.energy = 0; npc.carry = null; npc.carryAmount = 0;
   npc.task = null; npc.action = null; npc.path = []; npc.phase = 'idle'; npc.moveSpeed = 0;
-  npc.seat = null; npc.rest = null;
+  npc.seat = null; npc.rest = null; npc.sick = null;
   cancelOrdersOf(state, npc);
+  clearClinicForNpc(state, npc.id);
   for (const id of [npc.plotId, npc.plot2Id]) if (id != null) log(state, `Ô đất số ${id + 1} được bỏ trống.`);
   npc.plotId = null; npc.plot2Id = null;
   npc.activity = 'Đã mất';
@@ -2776,8 +3284,8 @@ function killNpc(state, npc, terrain) {
   if (gone.length) log(state, `Kho chung bỏ ${gone.map(([k, q]) => `${q} ${STOCK_NAMES[k]}`).join(', ')} mà ${npc.name} từng bán vào.`);
 }
 
-const REST_LABELS = { house: 'Nghỉ trong nhà', seat: 'Ngồi sưởi ở trung tâm', fire: 'Sưởi ở lửa trạm', outside: 'Nhóm lửa nhỏ ở rìa trại' };
-const REST_WALK_LABELS = { house: 'Về nhà nghỉ', seat: 'Về ghế ở trung tâm', fire: 'Đến lửa trạm gần nhất', outside: 'Về rìa trại nghỉ' };
+const REST_LABELS = { house: 'Nghỉ trong nhà', seat: 'Ngồi sưởi ở trung tâm', fire: 'Sưởi ở lửa trạm', outside: 'Nhóm lửa nhỏ ở rìa trại', clinic: 'Đang chờ chữa bệnh ở Trạm xá' };
+const REST_WALK_LABELS = { house: 'Về nhà nghỉ', seat: 'Về ghế ở trung tâm', fire: 'Đến lửa trạm gần nhất', outside: 'Về rìa trại nghỉ', clinic: 'Đến Trạm xá chữa bệnh' };
 
 /**
  * In a storm only a roof counts: the character's own built house or one of the centre seats (under the tent).
@@ -2829,17 +3337,18 @@ function sittingFire(state, npc) {
   }
   if (rest.at === 'fire') {
     const f = OUTER_FIRES.find(o => o.id === rest.fireId);
-    if (f && dist(npc, f) <= f.radius + 2.5) return { rate: f.warmthRate * ECONOMY.outpostFireMult, own: false };
+    const winterFire = isDisasterActive(state, 'winter') ? DISASTER_DEFS.winter.outpostFireMult : 1;
+    if (f && dist(npc, f) <= f.radius + 2.5) return { rate: f.warmthRate * ECONOMY.outpostFireMult * winterFire, own: false };
   }
   return null;
 }
 
-/** Fishers know the marsh: no slower and no more tiring than home ground there (its mud patch still slows them). */
-const FISHER_HOME = 'reed_marsh';
+/** Fishers know the marsh and relic hunters know the ruins: no slower and no more tiring than home ground there (hazards still apply). */
+const TRADE_HOME_BIOME = { reeds: 'reed_marsh', relic: 'ancient_ruins' };
 function stepNpc(state, npc, dt) {
   const ground = getTerrainAt(npc.x, npc.z, state);
-  const fisherAtHome = ground.biome.id === FISHER_HOME && skillsOn(state) && npc.skill === 'reeds';
-  const terrain = fisherAtHome ? { ...ground, speedMult: ground.hazard ? ground.speedMult : 1, energyMult: 1 } : ground;
+  const tradeAtHome = skillsOn(state) && TRADE_HOME_BIOME[npc.skill] === ground.biome.id;
+  const terrain = tradeAtHome ? { ...ground, speedMult: ground.hazard ? ground.speedMult : 1, energyMult: 1 } : ground;
   npc.currentBiome = terrain.biome.id;
   const isNight = daylightAt(state.time) < 0.18;
   const storm = state.incident.type === 'storm';
@@ -2852,10 +3361,40 @@ function stepNpc(state, npc, dt) {
     npc.stock.wood--; npc.torch = TORCH.seconds;
   }
 
-  npc.hunger = clamp(npc.hunger - dt * ECONOMY.hungerPerDay / DAY_SECONDS);
-  npc.thirst = clamp(npc.thirst - dt * ECONOMY.thirstPerDay / DAY_SECONDS * (state.incident.type === 'drought' ? 1.25 : 1));
+  stepSickness(state, npc, dt);
+  if (npc.dead) return;
+
+  // Hunger & thirst scale with activity: resting saves rations, working / hauling burns faster.
+  const metab = (npc.phase === 'work' && npc.task === 'eat_drink_rest') || npc.recover > 0
+    ? ACTIVITY_METABOLISM.rest
+    : (npc.carry || (npc.phase === 'work' && npc.work > 0))
+      ? ACTIVITY_METABOLISM.work
+      : ACTIVITY_METABOLISM.walk;
+  npc.hunger = clamp(npc.hunger - dt * (ECONOMY.hungerPerDay / DAY_SECONDS) * metab);
+  npc.thirst = clamp(npc.thirst - dt * (ECONOMY.thirstPerDay / DAY_SECONDS) * metab * (state.incident.type === 'drought' ? 1.25 : 1));
+
+  // Emergency field rations on the road (up to 1 water + 1 food per trip, or 3 + 3 with a crafted bag).
+  if (npc.task !== 'eat_drink_rest') {
+    const rCap = tripRationsCap(npc);
+    if (npc.thirst < TRIP_RATIONS.triggerBelow && (npc.tripWaterUsed || 0) < rCap && (npc.stock?.water || 0) > 0) {
+      npc.stock.water--;
+      npc.thirst = clamp(npc.thirst + TRIP_RATIONS.waterRestore);
+      npc.tripWaterUsed = (npc.tripWaterUsed || 0) + 1;
+    }
+    if (npc.hunger < TRIP_RATIONS.triggerBelow && (npc.tripFoodUsed || 0) < rCap) {
+      if ((npc.stock?.food || 0) > 0) {
+        npc.stock.food--;
+        npc.hunger = clamp(npc.hunger + TRIP_RATIONS.foodRestore);
+        npc.tripFoodUsed = (npc.tripFoodUsed || 0) + 1;
+      } else if ((npc.stock?.reeds || 0) > 0 && hasPerk(state, npc, 'reeds')) {
+        npc.stock.reeds--;
+        npc.hunger = clamp(npc.hunger + TRIP_RATIONS.fishRestore);
+        npc.tripFoodUsed = (npc.tripFoodUsed || 0) + 1;
+      }
+    }
+  }
   if (npc.hunger === 0 || npc.thirst === 0) {
-    npc.energy = clamp(npc.energy - dt * STARVING.drainPerSec);
+    npc.energy = clampEnergy(npc, npc.energy - dt * STARVING.drainPerSec);
     npc.pendingReward -= dt * REWARDS.starvingPerSec;
     npc.pendingReason = npc.hunger === 0 ? 'Để bụng đói lả' : 'Để khát khô họng';
   }
@@ -2934,9 +3473,64 @@ function stepNpc(state, npc, dt) {
   }
 
   if (npc.recover > 0) { npc.recover = Math.max(0, npc.recover - dt); npc.phase = 'work'; return; }
+  // Stay put while a healer is actively treating this character at the clinic.
+  if (npc.sick) {
+    const activeReq = activeClinicRequestForPatient(state, npc.id);
+    if (activeReq?.accepted) {
+      const doc = findNpc(state, activeReq.doctorId);
+      if (doc && !doc.dead && doc.task === `clinic:${activeReq.id}` && dist(npc, doc) <= 3.6) {
+        npc.phase = 'work'; npc.moveSpeed = 0;
+        npc.activity = `Đang được ${doc.name} chữa bệnh (${Math.min(100, Math.round((100 * (activeReq.progress || 0)) / CLINIC_RULES.treatSeconds))}%)`;
+        return;
+      }
+    }
+  }
   if (!npc.action) selectNextRLAction(state, npc);
   npc.actionElapsed += dt;
-  if (npc.actionElapsed > 48 && !npc.carry) { finishRLStep(state, npc, REWARDS.timeout, 'Hết giờ hoàn thành mục tiêu'); return; }
+  const inClinic = String(npc.task || '').startsWith('clinic:') || npc.rest?.at === 'clinic';
+  if (npc.actionElapsed > (inClinic ? 90 : 48) && !npc.carry) { finishRLStep(state, npc, REWARDS.timeout, 'Hết giờ hoàn thành mục tiêu'); return; }
+
+  if (npc.task?.startsWith('clinic:')) {
+    const reqId = Number(npc.task.split(':')[1]);
+    const req = (state.clinicRequests || []).find(r => r.id === reqId);
+    const patient = req ? findNpc(state, req.patientId) : null;
+    if (!req || !patient || patient.dead || !patient.sick || !canRunClinic(state, npc)) {
+      finishRLStep(state, npc, 0, 'Ca bệnh không còn cần chữa');
+      return;
+    }
+    if (!req.accepted) {
+      const res = respondClinicRequest(state, npc, req.id, true);
+      if (!res.ok) { finishRLStep(state, npc, 0, 'Không thể nhận ca bệnh'); return; }
+    } else if (req.doctorId !== npc.id) {
+      finishRLStep(state, npc, 0, 'Ca bệnh đã có Thầy thuốc khác nhận');
+      return;
+    }
+    // Wait at the clinic (own house), or walk over to the patient if they haven't arrived yet.
+    const clinicPos = housePos(plotOf(state, npc));
+    const meetTarget = dist(patient, clinicPos) <= 4.5 || npc.actionElapsed < 10 ? clinicPos : patient;
+    if (dist(npc, patient) > 3.5) {
+      if (!move(state, npc, meetTarget, dt, terrain, 2.2)) {
+        npc.phase = 'walk';
+        npc.activity = `Đến Trạm xá chữa cho ${patient.name}`;
+        return;
+      }
+      if (dist(npc, patient) > 3.5) {
+        npc.phase = 'work'; npc.moveSpeed = 0;
+        npc.activity = `Chờ ${patient.name} tới Trạm xá`;
+        return;
+      }
+    }
+    npc.phase = 'work'; npc.moveSpeed = 0;
+    npc.heading = turnToward(npc.heading, Math.atan2(patient.z - npc.z, patient.x - npc.x), 4.8 * dt);
+    req.progress = (req.progress || 0) + dt;
+    npc.activity = `Chữa bệnh cho ${patient.name} (${Math.min(100, Math.round((100 * req.progress) / CLINIC_RULES.treatSeconds))}%)`;
+    if (req.progress >= CLINIC_RULES.treatSeconds) {
+      const earned = req.coins || 0;
+      const ok = completeClinicTreatment(state, req, npc, patient);
+      finishRLStep(state, npc, ok ? CLINIC_RULES.doctorBaseReward + earned * GATHER.rewardPerCoin : 0, ok ? `Chữa khỏi bệnh cho ${patient.name}` : 'Không hoàn tất ca chữa bệnh');
+    }
+    return;
+  }
 
   if (npc.task?.startsWith('assist:')) {
     const ally = findNpc(state, Number(npc.task.split(':')[1]));
@@ -2945,7 +3539,7 @@ function stepNpc(state, npc, dt) {
     npc.phase = 'work';
     npc.moveSpeed = 0;
     npc.heading = turnToward(npc.heading, Math.atan2(ally.z - npc.z, ally.x - npc.x), 4.8 * dt);
-    ally.energy = clamp(ally.energy + 30); ally.warmth = clamp(ally.warmth + 22);
+    ally.energy = clampEnergy(ally, ally.energy + 30); ally.warmth = clamp(ally.warmth + 22);
     if (npc.stock.herbs > 0) npc.stock.herbs--; else if (npc.stock.food > 0) npc.stock.food--;
     // The rescuer is paid with a share of the rescued character's coins (its goods stay its own), and by the village.
     const poor = !((ally.coins || 0) >= 1);
@@ -3078,17 +3672,21 @@ function stepNpc(state, npc, dt) {
         if (npc.work >= 3.5) { npc.work = 0; spend(npc.stock, CRAFT_COSTS.garden); npc.hasGarden = true; log(state, `${npc.name} trồng xong vườn rau.`); finishRLStep(state, npc, 15, 'Trồng vườn'); }
         return;
       }
+      if (plan === 'bag') {
+        npc.work += dt; npc.activity = 'Đan túi hành trang';
+        if (npc.work >= 3) { npc.work = 0; spend(npc.stock, CRAFT_COSTS.bag); npc.hasBag = true; log(state, `🎒 ${npc.name} làm xong Túi hành trang (mang được 3 phần nước & 3 phần ăn đi đường).`); finishRLStep(state, npc, 12, 'Làm túi hành trang'); }
+        return;
+      }
       finishRLStep(state, npc, REWARDS.buildNothing, plot ? 'Không đủ vật liệu / xu để xây' : 'Không đủ xu mua đất'); return;
     }
 
-    const tired = npc.energy < 52 || npc.warmth < 50;
+    const tired = npc.energy < Math.min(52, maxEnergyOf(npc) - 18) || npc.warmth < 50;
     const hungry = npc.hunger < 52 || npc.thirst < 52;
     if (npc.task === 'eat_drink_rest') {
       if (npc.thirst < 65 && npc.stock.water > 0) { npc.stock.water--; npc.thirst = clamp(npc.thirst + ECONOMY.mealWater); }
       if (npc.hunger < 65 && npc.stock.food > 0) { npc.stock.food--; npc.hunger = clamp(npc.hunger + ECONOMY.mealFood); }
       if (npc.hunger < 65 && npc.stock.food === 0 && npc.stock.reeds > 0 && hasPerk(state, npc, 'reeds')) { npc.stock.reeds--; npc.hunger = clamp(npc.hunger + FISH_MEAL); }
-      if (npc.energy < 38 && npc.stock.herbs > 0) { npc.stock.herbs--; npc.energy = clamp(npc.energy + 32); }
-      // Warmth comes from fuel only (herbs are worth more as building material and medicine).
+      // Herbs are reserved for house level 3, rescues, and curing plague (no longer burnt for stamina or tea).
       // Woodcutters turn spare wood into coal (up to two batches a rest).
       for (let i = 0; i < 2 && npc.stock.wood >= keepAmount(npc, 'wood') + 2 && npc.stock.coal < keepAmount(npc, 'coal'); i++) craft(state, npc, 'coal');
     }
@@ -3097,6 +3695,17 @@ function stepNpc(state, npc, dt) {
     const wasLow = tired || (hungry && !stillHungry);
     const restAt = npc.rest?.at || 'outside';
     npc.tripDist = 0;
+    npc.tripWaterUsed = 0; npc.tripFoodUsed = 0;
+    if (restAt === 'clinic') {
+      const req = activeClinicRequestForPatient(state, npc.id);
+      if (!npc.sick || !req?.accepted) {
+        finishRLStep(state, npc, npc.sick ? 0 : 6, npc.sick ? 'Rời Trạm xá' : 'Đã khỏi bệnh tại Trạm xá');
+        return;
+      }
+      npc.energy = clampEnergy(npc, npc.energy + dt * 8);
+      npc.activity = `Chữa bệnh tại Trạm xá (${Math.min(100, Math.round((100 * (req.progress || 0)) / CLINIC_RULES.treatSeconds))}%)`;
+      return;
+    }
     // Rent for a centre seat, paid on sitting down (centre closed or no coins: move to the edge).
     if (restAt === 'seat' && !npc.rest.paid) {
       const rent = seatRent(state);
@@ -3104,7 +3713,7 @@ function stepNpc(state, npc, dt) {
       else { npc.seat = null; npc.rest = { at: 'outside', ...rimSpot(state, npc) }; return; }
     }
     const starving = npc.hunger === 0 || npc.thirst === 0;
-    npc.energy = clamp(npc.energy + dt * (starving ? STARVING.restRegen : 1) * (restAt === 'house' ? 12 + (houseLevel(npc) >= 2 ? 5 : 0) : restAt === 'outside' ? 8 : 10));
+    npc.energy = clampEnergy(npc, npc.energy + dt * (starving ? STARVING.restRegen : 1) * (restAt === 'house' ? 12 + (houseLevel(npc) >= 2 ? 5 : 0) : restAt === 'outside' ? 8 : 10));
     // Staying in at night / in fog is a sensible choice: one long stay, no penalty.
     // Also when its store already has enough of everything: nothing useful is left to fetch.
     const stockedUp = encodeState(state, npc).split('|')[2] === 'balanced';
@@ -3112,7 +3721,7 @@ function stepNpc(state, npc, dt) {
     const roofed = storm && stormShelter(state, npc);
     npc.activity = storm ? (roofed ? 'Trú bão & sưởi ấm' : 'Chịu bão ngoài trời, lửa bị dập') : shelterTime ? (isNight ? (restAt === 'house' ? 'Ngủ đêm trong nhà' : 'Trú đêm') : stockedUp ? 'Nghỉ ngơi · kho đã đủ' : 'Tránh sương mù') : REST_LABELS[restAt];
     const minStay = storm ? 5.0 : wasLow ? 1.2 : shelterTime ? 18 : 4.5;
-    const ready = npc.energy >= 80 && npc.warmth >= 75 && npc.actionElapsed >= minStay;
+    const ready = npc.energy >= Math.min(80, maxEnergyOf(npc) - 2) && npc.warmth >= 75 && npc.actionElapsed >= minStay;
     if (!ready && npc.actionElapsed < 14) return;
     if (shelterTime) {
       if (npc.actionElapsed < minStay) return;
@@ -3127,17 +3736,18 @@ function stepNpc(state, npc, dt) {
   }
 
   if (node.kind === 'water' && isPolluted(state, node.id)) { finishRLStep(state, npc, REWARDS.pollutedWater, `${node.name} đang bị ô nhiễm`); return; }
-  if (node.amount < 1) { finishRLStep(state, npc, REWARDS.nodeEmpty, `${node.name} đã bị hái hết`); return; }
+  const burntWoodSalvage = node.kind === 'wood' && isWildfireNode(state, node.id) && hasPerk(state, npc, 'wood');
+  if (node.amount < 1 && !burntWoodSalvage) { finishRLStep(state, npc, REWARDS.nodeEmpty, `${node.name} đã bị hái hết`); return; }
   npc.work += dt * (npc.toolBonus || 1);
-  npc.activity = ACTION_LABELS[npc.action] || 'Thu thập';
+  npc.activity = burntWoodSalvage ? 'Chặt gỗ cháy xém trong rừng cháy' : (ACTION_LABELS[npc.action] || 'Thu thập');
   if (npc.work < gatherTime(state, npc, node.kind)) return;
   npc.work = 0;
-  if (node.private || node.kind !== 'water' || state.incident.type === 'drought') node.amount = Math.max(0, node.amount - 1);
+  if (!burntWoodSalvage && (node.private || node.kind !== 'water' || state.incident.type === 'drought')) node.amount = Math.max(0, node.amount - 1);
   npc.carry = node.kind; npc.carryAmount = (node.yield || 1) + (houseLevel(npc) >= 3 ? 1 : 0);
   // Fishers bring two fish per catch (the trap loses one, as for anyone).
   if (node.kind === 'reeds' && ownTrade(state, npc, 'reeds')) npc.carryAmount++;
   if (ownTrade(state, npc, node.kind) && Math.random() < masteryInfo(npc).extra) npc.carryAmount++;
-  npc.energy = clamp(npc.energy - 2);
+  npc.energy = clampEnergy(npc, npc.energy - 2);
   npc.gatherCounts = npc.gatherCounts || {};
   npc.gatherCounts[node.kind] = (npc.gatherCounts[node.kind] || 0) + 1;
   const stockKey = node.kind === 'relic' ? 'relics' : node.kind;
@@ -3302,6 +3912,9 @@ export function stepGame(state, dt) {
     if (state.incident.remaining <= 0) {
       const survived = state.incident.type;
       triggerIncident(state, 'none');
+      if (survived === 'storm' && !isDisasterActive(state, 'flood') && Math.random() < DISASTER_DEFS.flood.afterStormChance) {
+        triggerDisaster(state, 'flood');
+      }
       for (const npc of state.npcs) {
         if (npc.dead) continue;
         npc.pendingReward += npc.energy > 30 ? REWARDS.incidentSurvived : REWARDS.incidentSurvivedWeak;
@@ -3323,18 +3936,27 @@ export function stepGame(state, dt) {
     }
   }
 
+  stepDisasters(state, dt);
+
   // Spots grow back slowly all the time (lakes only refill during a drought).
   const drought = state.incident.type === 'drought';
+  const blight = isDisasterActive(state, 'blight');
+  const flood = isDisasterActive(state, 'flood');
   const alive = aliveCount(state);
   for (const node of state.nodes) {
     const scale = popScale(state, node.kind, alive);
-    const rate = node.kind === 'water' ? (drought ? 3 : 0) : node.rate * scale;
+    let rate = node.kind === 'water' ? (drought ? 3 : 0) : node.rate * scale;
+    if (blight && node.kind === 'food') rate *= DISASTER_DEFS.blight.foodMult;
+    if (node.kind === 'wood' && isWildfireNode(state, node.id)) rate = 0;
+    else if (node.kind === 'wood' && isRegrowthNode(state, node.id)) rate *= DISASTER_DEFS.wildfire.regrowthMult;
+    if (flood && node.id === 'marsh_catch') rate *= DISASTER_DEFS.flood.fishMult;
     const max = nodeMax(state, node, scale);
     if (rate > 0 && node.amount < max) node.amount = Math.min(max, node.amount + (rate * dt) / DAY_SECONDS);
   }
   for (const n of state.npcs) {
     const src = n.dead ? null : homeSource(state, n);
-    if (src && src.amount < src.maximum) src.amount = Math.min(src.maximum, src.amount + (src.perDay * dt) / DAY_SECONDS);
+    const mult = src && blight && src.kind === 'food' ? DISASTER_DEFS.blight.masterGardenMult : 1;
+    if (src && src.amount < src.maximum) src.amount = Math.min(src.maximum, src.amount + (src.perDay * mult * dt) / DAY_SECONDS);
   }
   if (!state.pollution) state.pollution = {};
   for (const id of Object.keys(state.pollution)) {
@@ -3364,6 +3986,7 @@ export function stepGame(state, dt) {
   separateNpcs(state, dt);
   stepWolves(state, dt);
   stepNoticeBoard(state);
+  stepClinic(state);
 
   if (state.controlled) {
     const player = state.npcs[0];
@@ -3403,7 +4026,14 @@ export function stepGame(state, dt) {
     const capacity = capacityOf(n);
     // It only picks what the character keeps for itself (half its store); the rest is left on the plants.
     const gardenKeep = Math.min(capacity, keepAmount(n, 'food'));
-    if (n.hasGarden && n.stock.water > 0 && n.stock.food < gardenKeep) { n.stock.water--; n.stock.food = Math.min(gardenKeep, n.stock.food + 4 + Math.min(3, n.stock.relics)); }
+    if (n.hasGarden && n.stock.water > 0 && n.stock.food < gardenKeep) {
+      n.stock.water--;
+      const rawHarvest = 4 + Math.min(3, n.stock.relics);
+      const harvestMult = isDisasterActive(state, 'blight')
+        ? (hasPerk(state, n, 'food') ? DISASTER_DEFS.blight.masterGardenMult : DISASTER_DEFS.blight.foodMult)
+        : 1;
+      n.stock.food = Math.min(gardenKeep, n.stock.food + Math.max(1, Math.round(rawHarvest * harvestMult)));
+    }
     // Every dawn part of what is kept goes bad (water goes stale, food rots, wood gets damp).
     const keepReward = spoilReward(n);
     if (keepReward) {

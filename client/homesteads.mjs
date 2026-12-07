@@ -625,9 +625,9 @@ export function createHomesteads(scene, makeLabel) {
   root.add(centreTag);
   let centreText = '';
 
-  // ---- fruit bushes & wood piles that were not in the baked model ----
+  // ---- fruit bushes, wood piles & lake fishing spot that were not in the baked model ----
   const baked = new Set(['camp_water', 'camp_food', 'camp_wood', 'deep_wood', 'camp_garden', 'forest_herbs', 'gorge_coal', 'marsh_catch', 'ruins_relics', 'marsh_water']);
-  const spots = NODES.filter(n => !baked.has(n.id) && (n.kind === 'food' || n.kind === 'wood')).map(n => {
+  const spots = NODES.filter(n => !baked.has(n.id) && (n.kind === 'food' || n.kind === 'wood' || n.kind === 'reeds')).map(n => {
     const g = new T.Group();
     g.position.set(n.x, 0, n.z);
     const items = [];
@@ -637,6 +637,20 @@ export function createHomesteads(scene, makeLabel) {
         const a = i * 2.39996, r = 0.6 + (i % 3) * 0.35;
         const b = part(BALL, M.berry, Math.cos(a) * r, 0.75 + (i % 2) * 0.35, Math.sin(a) * r, 0.16, 0.16, 0.16);
         g.add(b); items.push(b);
+      }
+    } else if (n.kind === 'reeds') {
+      // A small wooden jetty & fish trap at the lake edge, with reed tufts that shrink as fish/reeds are taken.
+      g.add(part(BOX, M.wood, 0.85, 0.24, 0, 2.0, 0.12, 1.05));
+      for (const [px, pz] of [[0.1, -0.42], [0.1, 0.42], [1.65, -0.42], [1.65, 0.42]]) g.add(part(CYL, M.darkWood, px, 0.22, pz, 0.08, 0.56, 0.08));
+      g.add(part(CYL, M.thatch, 1.55, 0.18, 0.72, 0.28, 0.65, 0.28, 0, 0.25, Math.PI / 2)); // woven fish trap
+      for (let i = 0; i < n.maximum; i++) {
+        const a = -1.1 + (i / Math.max(1, n.maximum - 1)) * 2.2;
+        const clump = new T.Group();
+        clump.position.set(0.35 + Math.cos(a) * 0.9, 0, Math.sin(a) * 1.35);
+        clump.add(part(CYL, M.crop, 0, 0.55, 0, 0.05, 1.1, 0.05, 0, 0.12, -0.08));
+        clump.add(part(CYL, M.leaf, 0.11, 0.46, 0.08, 0.045, 0.92, 0.045, 0, -0.1, 0.12));
+        clump.add(part(CYL, M.thatch, 0, 1.08, 0, 0.07, 0.24, 0.07));
+        g.add(clump); items.push(clump);
       }
     } else {
       g.add(part(CYL, M.cut, 1.4, 0.3, -0.9, 0.45, 0.6, 0.45)); // a chopping stump
