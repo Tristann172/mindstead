@@ -471,6 +471,8 @@ export const PLAGUE_RULES = {
   fatalAfter: DAY_SECONDS * 2, selfCureHerbs: 3, selfCureTime: DAY_SECONDS * 0.5,
   hungryColdWeight: 2.5, fatalPenalty: -55,
 };
+/** Everyday sporadic sickness outside a plague (lower rate; cold/hungry/wet villagers catch it more easily). */
+export const SPORADIC_SICK = { dailyChancePerNpc: 0.04, coldHungryMult: 2.2, maxActiveRatio: 0.15 };
 export const CLINIC_RULES = {
   herbs: 2, coins: 7, treatSeconds: 30, masteryPoints: 20, doctorBaseReward: 18, patientCuredReward: 14,
 };
@@ -479,8 +481,13 @@ export const DISASTER_PACE = { lowWorth: 80, highWorth: 350, maxPace: 1.15 };
 /** Minimum calm buffer after any major weather disaster ends so two weather crises never chain back-to-back. */
 export const DISASTER_WEATHER_COOLDOWN = DAY_SECONDS * 1.5;
 export const ACTIVITY_METABOLISM = { rest: 0.65, walk: 1.0, work: 1.45 };
-/** Field rations taken from the character's store while away from home; crafting a bag triples the allowance and eases trip fatigue. */
-export const TRIP_RATIONS = { baseCap: 1, bagCap: 3, triggerBelow: 25, waterRestore: 24, foodRestore: 24, fishRestore: 20, bagFatigueMult: 0.85 };
+/** Field rations taken from the character's store while away from home (water, food, and warming herbs); crafting a bag triples the allowance and eases trip fatigue. */
+export const TRIP_RATIONS = {
+  baseCap: 1, bagCap: 3, triggerBelow: 25,
+  waterRestore: 24, foodRestore: 24, fishRestore: 20,
+  herbWarmBelow: 20, herbWarmRestore: 45, herbEnergyRestore: 15,
+  bagFatigueMult: 0.85,
+};
 export const tripRationsCap = npc => (npc?.hasBag ? TRIP_RATIONS.bagCap : TRIP_RATIONS.baseCap);
 export const maxEnergyOf = npc => (npc?.sick ? PLAGUE_RULES.maxEnergy : 100);
 const clampEnergy = (npc, v) => Math.max(0, Math.min(maxEnergyOf(npc), v));
@@ -682,7 +689,8 @@ function spoilStock(state, npc) {
   const lost = {};
   for (const [k, base] of Object.entries(SPOIL_RATES)) {
     const halfSpoil = (k === 'reeds' && hasPerk(state, npc, 'reeds')) || (k === 'food' && skillsOn(state) && npc.skill === 'food');
-    const rate = halfSpoil ? base / 2 : base;
+    let rate = halfSpoil ? base / 2 : base;
+    if (npc.hasVault) rate *= 0.5;
     const have = npc.stock[k] || 0;
     if (!rate || !have) continue;
     const exact = have * rate;
@@ -748,8 +756,14 @@ export function recordBestModel(state, npc) {
   return true;
 }
 const fullyBuilt = npc => houseLevel(npc) >= HOUSE_LEVELS.length && house2Level(npc) >= SECOND_HOUSE_MAX && npc.hasHearth && npc.hasGarden;
-/** Other things a character can make at its house (bag expands field rations on long trips and eases trip fatigue). */
-export const CRAFT_COSTS = { hearth: { coal: 4 }, garden: { wood: 2, food: 3 }, bag: { reeds: 4, wood: 2 } };
+/** Other things a character can make at its house (bag expands field rations; amulet saves from death once; vault halves spoilage, blocks flood loss, and boosts work speed). */
+export const CRAFT_COSTS = {
+  hearth: { coal: 4 },
+  garden: { wood: 2, food: 3 },
+  bag: { reeds: 4, wood: 2 },
+  amulet: { relics: 3, herbs: 2 },
+  vault: { relics: 3, wood: 4, coal: 4 },
+};
 export const houseLevel = npc => Math.round((npc.shelter || 0) / 25);
 export const capacityOf = npc => ECONOMY.baseCapacity + ECONOMY.capacityPerLevel * houseLevel(npc) +
   (npc.plot2Id != null ? SECOND_HOUSE.capacity + SECOND_HOUSE_LEVELS.slice(0, house2Level(npc) - 1).reduce((a, l) => a + l.capacity, 0) : 0);
@@ -808,7 +822,7 @@ function claimPlot(state, npc) {
  */
 export const COIN_VALUE = { water: 3, food: 5, wood: 5, reeds: 6, coal: 8, herbs: 8, relics: 20 };
 /** How many of each kind the centre store holds (water has its own price steps, WATER_PRICE_STEPS). */
-export const MARKET_CAP = { water: 90, food: 60, wood: 60, reeds: 35, coal: 35, herbs: 18, relics: 10 };
+export const MARKET_CAP = { water: 90, food: 60, wood: 60, reeds: 35, coal: 35, herbs: 28, relics: 20 };
 /** Price curve: the market pays value x (high - slope x fill), never under floor x value (a full shelf). */
 export const MARKET_PRICE = { high: 1.3, slope: 0.8, floor: 0.5 };
 /**
@@ -866,12 +880,12 @@ export const coinsOf = npc => (npc?.coins || 0) + (npc?.coinFrac || 0);
 export const centerOpen = state => state.day % 3 !== 0;
 export const nextOpenDay = state => (centerOpen(state) ? state.day : state.day + 1);
 /** Each dawn the centre store loses this share of its everyday goods (evaporates, rots). */
-export const MARKET_DECAY = { water: 0.25, food: 0.08, wood: 0.05 };
+export const MARKET_DECAY = { water: 0.25, food: 0.08, wood: 0.05, herbs: 0.05 };
 /**
  * A travelling merchant comes by every dawn: of each good (not water) whose shelf is more than half full, it buys 20% of
  * what is above half, paying 50% of the base value into the village fund. Shelves stop sitting full and the fund gets an income.
  */
-export const MERCHANT = { above: 0.5, share: 0.2, pay: 0.75 };
+export const MERCHANT = { above: 0.5, share: 0.2, pay: 0.75, relicKeep: 2, relicShare: 0.5 };
 
 // ---------- plots: price by how good the routes from there are ----------
 const ROUTE_KINDS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relic'];
@@ -952,6 +966,7 @@ export function mainHouseValue(npc) {
   for (let i = 0; i < houseLevel(npc); i++) v += HOUSE_LEVELS[i].coins + goodsWorth(HOUSE_LEVELS[i].cost);
   if (npc.hasHearth) v += goodsWorth(CRAFT_COSTS.hearth);
   if (npc.hasGarden) v += goodsWorth(CRAFT_COSTS.garden);
+  if (npc.hasVault) v += goodsWorth(CRAFT_COSTS.vault);
   return v;
 }
 /** Second house: plot and its levels. */
@@ -1005,7 +1020,7 @@ export function sellHouse(state, npc, main) {
   const what = main ? (houseLevel(npc) ? `nhà cấp ${houseLevel(npc)} và ô đất số ${id + 1}` : `ô đất số ${id + 1}`) : `nhà phụ cấp ${house2Level(npc)} (ô đất số ${id + 1})`;
   npc.coins = (npc.coins || 0) + coins;
   npc.soldAt = worldClock(state);
-  if (main) { npc.plotId = null; npc.plotPaid = 0; npc.shelter = 0; npc.hasHearth = false; npc.hasGarden = false; }
+  if (main) { npc.plotId = null; npc.plotPaid = 0; npc.shelter = 0; npc.hasHearth = false; npc.hasGarden = false; npc.hasVault = false; }
   else { npc.plot2Id = null; npc.plot2Paid = 0; npc.house2Level = 0; }
   if (npc.rest?.at === 'house') npc.rest = null;
   refreshTools(npc);
@@ -1129,7 +1144,7 @@ function keepAmount(npc, k) {
     case 'coal': return Math.max(3, forHouse + 2);
     case 'reeds': return Math.max(2, forHouse);
     case 'herbs': return Math.max(3, forHouse);
-    case 'relics': return Math.max(2, forHouse);
+    case 'relics': return Math.max(houseLevel(npc) >= 1 && (!npc.hasAmulet || (houseLevel(npc) >= 2 && !npc.hasVault)) ? 3 : 2, forHouse);
     default: return half;
   }
 }
@@ -1142,6 +1157,10 @@ function tradePlan(state, npc) {
   if (s.water < 3) wants.push(['water', 3 - s.water, 'need']);
   if (s.food < 3) wants.push(['food', 3 - s.food, 'need']);
   if (fuelUnits(s) < 3) wants.push(['wood', 3 - fuelUnits(s), 'need']);
+  const herbUrgent = Boolean(npc.sick || isDisasterActive(state, 'plague') || state.disasters?.forecast?.plague || isDisasterActive(state, 'winter') || state.disasters?.forecast?.winter);
+  const herbGoal = npc.sick ? PLAGUE_RULES.selfCureHerbs : herbUrgent ? 2 : ((npc.coins || 0) >= buyPrice(state, 'herbs', npc) + 6 ? 1 : 0);
+  if (herbGoal > 0 && (s.herbs || 0) < herbGoal) wants.push(['herbs', herbGoal - (s.herbs || 0), 'need']);
+  if ((s.relics || 0) < 1 && (npc.coins || 0) >= buyPrice(state, 'relics', npc) + 10) wants.push(['relics', 1, 'travel']);
   const next = nextHouse(npc);
   if (next) {
     const short = Object.entries(next.cost).map(([k, v]) => [k, v - (s[k] || 0), 'house']).filter(w => w[1] > 0);
@@ -1371,6 +1390,16 @@ export function planPostOrder(state, npc) {
     if (!npc.hasBag) {
       for (const [k, v] of Object.entries(CRAFT_COSTS.bag)) {
         if ((s[k] || 0) < v) needs.push([k, v - (s[k] || 0), 0.1]);
+      }
+    }
+    if (!npc.hasAmulet) {
+      for (const [k, v] of Object.entries(CRAFT_COSTS.amulet)) {
+        if ((s[k] || 0) < v) needs.push([k, v - (s[k] || 0), 0.18]);
+      }
+    }
+    if (houseLevel(npc) >= 2 && !npc.hasVault) {
+      for (const [k, v] of Object.entries(CRAFT_COSTS.vault)) {
+        if ((s[k] || 0) < v) needs.push([k, v - (s[k] || 0), 0.15]);
       }
     }
   }
@@ -2113,8 +2142,8 @@ function makeNpc({ id, name, skill, look, x, z, ownerId = null }) {
     activity: 'Ở trại', currentBiome: 'lake_camp', rl: createAgentMemory(name),
     pendingReward: 0, pendingReason: '', lastStateKey: null, lastAction: null, topChoices: [],
     // Personal belongings: every character lives from its own stock and builds its own camp.
-    stock: newStock(), shelter: 0, hasGarden: false, hasHearth: false, hasBag: false, toolBonus: 1,
-    tripWaterUsed: 0, tripFoodUsed: 0, sick: null,
+    stock: newStock(), shelter: 0, hasGarden: false, hasHearth: false, hasBag: false, hasAmulet: false, hasVault: false, toolBonus: 1,
+    tripWaterUsed: 0, tripFoodUsed: 0, tripHerbsUsed: 0, sick: null,
     // House: a plot claimed at the first build, level = shelter / 25. Seat: one of the 7 places by the centre fire.
     plotId: null, plot2Id: null, plotPaid: 0, plot2Paid: 0, plotTarget: null, gatherCounts: {}, seat: null, rest: null,
     // P2P Notice Board personal knowledge & claimed order (no global knowledge).
@@ -2379,8 +2408,11 @@ export function hydrateGame(saved, defaultControlled = false) {
       hasGarden: old?.hasGarden === true,
       hasHearth: old?.hasHearth === true,
       hasBag: old?.hasBag === true,
+      hasAmulet: old?.hasAmulet === true,
+      hasVault: old?.hasVault === true,
       tripWaterUsed: Number.isFinite(old?.tripWaterUsed) ? Math.max(0, Math.floor(old.tripWaterUsed)) : 0,
       tripFoodUsed: Number.isFinite(old?.tripFoodUsed) ? Math.max(0, Math.floor(old.tripFoodUsed)) : 0,
+      tripHerbsUsed: Number.isFinite(old?.tripHerbsUsed) ? Math.max(0, Math.floor(old.tripHerbsUsed)) : 0,
       sick: old?.sick && Number.isFinite(old.sick.remaining) ? {
         remaining: Math.max(0, old.sick.remaining),
         selfCureLeft: Number.isFinite(old.sick.selfCureLeft) ? Math.max(0, old.sick.selfCureLeft) : 0,
@@ -2813,7 +2845,7 @@ export function triggerDisaster(state, type, opts = {}) {
     d.active.flood = { remaining: def.durationDays * DAY_SECONDS };
     const victims = [];
     for (const n of state.npcs) {
-      if (n.dead || (!isFloodPlot(n.plotId) && !isFloodPlot(n.plot2Id))) continue;
+      if (n.dead || n.hasVault || (!isFloodPlot(n.plotId) && !isFloodPlot(n.plot2Id))) continue;
       let lostAny = false;
       for (const k of ['water', 'food', 'wood']) {
         const have = n.stock?.[k] || 0;
@@ -2947,6 +2979,7 @@ function stepSickness(state, npc, dt) {
     npc.lifeRegenDays = 0;
     const terrain = getTerrainAt(npc.x, npc.z, state);
     if (npc.lives === 0) {
+      if (trySaveWithAmulet(state, npc, 'dịch bệnh nguy kịch')) return;
       npc.pendingReason = 'Mắc dịch bệnh không được chữa';
       finishRLStep(state, npc, REWARDS.death, 'Mất mạng vì dịch bệnh không được chữa', true);
       killNpc(state, npc, terrain);
@@ -3016,6 +3049,8 @@ function buildPlan(state, npc) {
   if (houseLevel(npc) >= 1 && !npc.hasHearth && canAfford(npc.stock, CRAFT_COSTS.hearth)) return 'hearth';
   if (houseLevel(npc) >= 1 && !npc.hasGarden && canAfford(npc.stock, CRAFT_COSTS.garden)) return 'garden';
   if (houseLevel(npc) >= 1 && !npc.hasBag && canAfford(npc.stock, CRAFT_COSTS.bag)) return 'bag';
+  if (houseLevel(npc) >= 1 && !npc.hasAmulet && canAfford(npc.stock, CRAFT_COSTS.amulet)) return 'amulet';
+  if (houseLevel(npc) >= 2 && !npc.hasVault && canAfford(npc.stock, CRAFT_COSTS.vault)) return 'vault';
   if (fullyBuilt(npc)) return 'rebirth';
   return null;
 }
@@ -3044,7 +3079,7 @@ function resolveActionTarget(state, npc, action) {
 }
 
 function refreshTools(npc) {
-  npc.toolBonus = Number((Math.min(2.0, 1 + (npc.stock?.relics || 0) * 0.15) + (houseLevel(npc) >= 3 ? 0.25 : 0)).toFixed(2));
+  npc.toolBonus = Number((Math.min(2.0, 1 + (npc.stock?.relics || 0) * 0.15) + (houseLevel(npc) >= 3 ? 0.25 : 0) + (npc.hasVault ? 0.2 : 0)).toFixed(2));
 }
 
 function canBeRescued(state, helper, other, below) {
@@ -3321,8 +3356,27 @@ function performDelivery(state, npc) {
   npc.activity = `Đã cất ${labels[item] || item}`;
   npc.carry = null; npc.carryAmount = 0; npc.recover = 0.5;
   npc.tripDist = 0; // back home
-  npc.tripWaterUsed = 0; npc.tripFoodUsed = 0;
+  npc.tripWaterUsed = 0; npc.tripFoodUsed = 0; npc.tripHerbsUsed = 0;
   return { reward, reason: `Cất ${labels[item] || item} vào ${houseLevel(npc) >= 1 ? 'kho nhà' : 'kho riêng'}` };
+}
+
+function trySaveWithAmulet(state, npc, cause) {
+  if (!npc?.hasAmulet) return false;
+  npc.hasAmulet = false;
+  npc.lives = Math.max(1, npc.lives || 0);
+  npc.sick = null;
+  clearClinicForNpc(state, npc.id);
+  npc.energy = Math.max(60, npc.energy || 0);
+  npc.warmth = Math.max(55, npc.warmth || 0);
+  npc.rescuedUntil = worldClock(state) + RESCUE_COOLDOWN;
+  const back = houseLevel(npc) >= 1 && plotOf(state, npc) ? housePos(plotOf(state, npc)) : { x: npc.spawnX, z: npc.spawnZ };
+  npc.x = back.x; npc.z = back.z; npc.tripDist = 0;
+  npc.tripWaterUsed = 0; npc.tripFoodUsed = 0; npc.tripHerbsUsed = 0;
+  npc.recover = 2;
+  npc.phase = 'work'; npc.activity = 'Bùa Hộ Mệnh cứu sống tại nhà';
+  log(state, `🛡 Bùa Hộ Mệnh của ${npc.name} vỡ tan, cứu sống khỏi ${cause} (+60 sức)!`);
+  finishRLStep(state, npc, -15, `Bùa Hộ Mệnh cứu khỏi ${cause}`);
+  return true;
 }
 
 function killNpc(state, npc, terrain) {
@@ -3451,6 +3505,12 @@ function stepNpc(state, npc, dt) {
         npc.tripFoodUsed = (npc.tripFoodUsed || 0) + 1;
       }
     }
+    if (npc.warmth < TRIP_RATIONS.herbWarmBelow && (npc.tripHerbsUsed || 0) < rCap && (npc.stock?.herbs || 0) > 0) {
+      npc.stock.herbs--;
+      npc.warmth = clamp(npc.warmth + TRIP_RATIONS.herbWarmRestore);
+      npc.energy = clampEnergy(npc, npc.energy + TRIP_RATIONS.herbEnergyRestore);
+      npc.tripHerbsUsed = (npc.tripHerbsUsed || 0) + 1;
+    }
   }
   if (npc.hunger === 0 || npc.thirst === 0) {
     npc.energy = clampEnergy(npc, npc.energy - dt * STARVING.drainPerSec);
@@ -3517,6 +3577,7 @@ function stepNpc(state, npc, dt) {
     npc.lives = Math.max(0, (npc.lives ?? MAX_LIVES) - 1);
     npc.lifeRegenDays = 0;
     if (npc.lives === 0) {
+      if (trySaveWithAmulet(state, npc, `kiệt sức tại ${terrain.biome.name}`)) return;
       finishRLStep(state, npc, REWARDS.death, 'Mất mạng sau nhiều lần kiệt sức', true);
       killNpc(state, npc, terrain);
       return;
@@ -3734,7 +3795,17 @@ function stepNpc(state, npc, dt) {
       }
       if (plan === 'bag') {
         npc.work += dt; npc.activity = 'Đan túi hành trang';
-        if (npc.work >= 3) { npc.work = 0; spend(npc.stock, CRAFT_COSTS.bag); npc.hasBag = true; log(state, `🎒 ${npc.name} làm xong Túi hành trang (mang được 3 phần nước & 3 phần ăn đi đường).`); finishRLStep(state, npc, 12, 'Làm túi hành trang'); }
+        if (npc.work >= 3) { npc.work = 0; spend(npc.stock, CRAFT_COSTS.bag); npc.hasBag = true; log(state, `🎒 ${npc.name} làm xong Túi hành trang (mang được 3 phần nước, thức ăn & thảo dược đi đường).`); finishRLStep(state, npc, 12, 'Làm túi hành trang'); }
+        return;
+      }
+      if (plan === 'amulet') {
+        npc.work += dt; npc.activity = 'Chế tạo Bùa Hộ Mệnh';
+        if (npc.work >= 3.5) { npc.work = 0; spend(npc.stock, CRAFT_COSTS.amulet); npc.hasAmulet = true; refreshTools(npc); log(state, `🛡 ${npc.name} chế tạo xong Bùa Hộ Mệnh (tự vỡ để cứu 1 lần mất mạng cuối)!`); finishRLStep(state, npc, 18, 'Chế tạo Bùa Hộ Mệnh'); }
+        return;
+      }
+      if (plan === 'vault') {
+        npc.work += dt; npc.activity = 'Dựng Bảo Tháp Giữ Kho';
+        if (npc.work >= 4.5) { npc.work = 0; spend(npc.stock, CRAFT_COSTS.vault); npc.hasVault = true; refreshTools(npc); log(state, `🗿 ${npc.name} dựng xong Bảo Tháp Giữ Kho (giảm 50% hỏng đồ, chống Lũ Lụt, +20% tốc độ làm việc)!`); finishRLStep(state, npc, 22, 'Dựng Bảo Tháp Giữ Kho'); }
         return;
       }
       finishRLStep(state, npc, REWARDS.buildNothing, plot ? 'Không đủ vật liệu / xu để xây' : 'Không đủ xu mua đất'); return;
@@ -3755,7 +3826,7 @@ function stepNpc(state, npc, dt) {
     const wasLow = tired || (hungry && !stillHungry);
     const restAt = npc.rest?.at || 'outside';
     npc.tripDist = 0;
-    npc.tripWaterUsed = 0; npc.tripFoodUsed = 0;
+    npc.tripWaterUsed = 0; npc.tripFoodUsed = 0; npc.tripHerbsUsed = 0;
     if (restAt === 'clinic') {
       const req = activeClinicRequestForPatient(state, npc.id);
       if (!npc.sick || !req?.accepted) {
@@ -4126,6 +4197,25 @@ export function stepGame(state, dt) {
     if (n.energy < 30 || n.hunger < 25 || n.thirst < 25) { n.pendingReward += REWARDS.weakAtDawn; n.pendingReason = 'Kiệt quệ khi trời sáng'; }
     else n.pendingReward += REWARDS.healthyAtDawn;
   }
+  // Everyday sporadic sickness outside a plague (lower rate; cold/hungry/wet villagers catch it more easily).
+  if (!isDisasterActive(state, 'plague')) {
+    const living = state.npcs.filter(n => !n.dead);
+    const maxSporadic = Math.max(1, Math.ceil(living.length * SPORADIC_SICK.maxActiveRatio));
+    let activeSick = living.filter(n => n.sick).length;
+    for (const n of living) {
+      if (activeSick >= maxSporadic) break;
+      if (n.sick) continue;
+      const stressed = n.warmth < 35 || n.hunger < 40 || state.incident?.type === 'storm' || isDisasterActive(state, 'winter') || isDisasterActive(state, 'flood');
+      const p = SPORADIC_SICK.dailyChancePerNpc * (stressed ? SPORADIC_SICK.coldHungryMult : 1);
+      if (Math.random() < p) {
+        n.sick = { remaining: PLAGUE_RULES.fatalAfter, selfCureLeft: 0 };
+        n.energy = Math.min(n.energy, PLAGUE_RULES.maxEnergy);
+        ensureClinicRequest(state, n);
+        activeSick++;
+        log(state, `🤒 ${n.name} bị cảm bệnh (có thể tự uống 3 thảo dược hoặc tới 🏥 Trạm xá).`);
+      }
+    }
+  }
   if (state.market) {
     // The centre store slowly loses everyday goods (water evaporates, food and wood rot).
     for (const [k, rate] of Object.entries(MARKET_DECAY)) takeFromStore(state.market, k, Math.floor((state.market.stock[k] || 0) * rate));
@@ -4133,8 +4223,12 @@ export function stepGame(state, dt) {
     let merchantPaid = 0;
     for (const k of STOCK_KEYS) {
       if (k === 'water') continue;
-      const extra = (state.market.stock[k] || 0) - MARKET_CAP[k] * MERCHANT.above;
-      const qty = extra > 0 ? Math.ceil(extra * MERCHANT.share) : 0;
+      const qty = k === 'relics'
+        ? ((state.market.stock[k] || 0) > MERCHANT.relicKeep ? Math.ceil(((state.market.stock[k] || 0) - MERCHANT.relicKeep) * MERCHANT.relicShare) : 0)
+        : (() => {
+            const extra = (state.market.stock[k] || 0) - MARKET_CAP[k] * MERCHANT.above;
+            return extra > 0 ? Math.ceil(extra * MERCHANT.share) : 0;
+          })();
       if (!qty) continue;
       takeFromStore(state.market, k, qty);
       merchantPaid += qty * COIN_VALUE[k] * MERCHANT.pay;

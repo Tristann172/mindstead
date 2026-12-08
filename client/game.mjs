@@ -754,7 +754,7 @@ function renderHoverTip() {
     const extra = session.isAdmin || isMine(npc) ? `<br><small>${escapeHtml(npc.activity || '')}</small>` : '';
     const skill = skillText(npc);
     const fresh = (isNewcomer(state, npc) ? ' · 🌱 người mới (được hỗ trợ 1 ngày)' : '') + (npc.rebirths ? ` · 🔁 chuyển sinh ${npc.rebirths} lần` : '');
-    html = `<strong>${escapeHtml(npc.name)}</strong>${npc.sick ? ' 🤒' : ''} · ${npcRole(npc)}${skill || fresh ? `<br><small>${skill ? `Nghề: ${skill}` : ''}${fresh}</small>` : ''}<br><small>${livesText(npc)} · ${where}${npc.torch > 0 ? ' · 🔦 cầm đuốc' : ''}${npc.hasBag ? ' · 🎒 có túi' : ''}${npc.sick ? ' · 🤒 Đang mắc bệnh' : ''}</small>${extra}`;
+    html = `<strong>${escapeHtml(npc.name)}</strong>${npc.sick ? ' 🤒' : ''} · ${npcRole(npc)}${skill || fresh ? `<br><small>${skill ? `Nghề: ${skill}` : ''}${fresh}</small>` : ''}<br><small>${livesText(npc)} · ${where}${npc.torch > 0 ? ' · 🔦 cầm đuốc' : ''}${npc.hasBag ? ' · 🎒 có túi' : ''}${npc.hasAmulet ? ' · 🛡 Bùa Hộ Mệnh' : ''}${npc.hasVault ? ' · 🗿 Bảo Tháp' : ''}${npc.sick ? ' · 🤒 Đang mắc bệnh' : ''}</small>${extra}`;
   }
   if (hoverTipEl.innerHTML !== html) hoverTipEl.innerHTML = html;
   hoverTipEl.hidden = false;
@@ -939,7 +939,9 @@ function renderCrafting(npc) {
     })),
     { icon: '🔥', name: 'Bếp đá', done: npc.hasHearth, needs: needs(CRAFT_COSTS.hearth), perk: 'Lửa nhà ấm hơn 40%, đốt ít củi hơn; đêm chỉ đốt 1 than.', lock: level < 1 ? 'cần nhà cấp 1' : '', ok: affordable(CRAFT_COSTS.hearth) },
     { icon: '🌱', name: 'Vườn rau', done: npc.hasGarden, needs: needs(CRAFT_COSTS.garden), perk: 'Mỗi sáng tưới 1 nước, thu 4 thức ăn (thêm nhờ cổ vật), chỉ tới nửa sức chứa.', lock: level < 1 ? 'cần nhà cấp 1' : '', ok: affordable(CRAFT_COSTS.garden) },
-    { icon: '🎒', name: 'Túi hành trang', done: npc.hasBag, needs: needs(CRAFT_COSTS.bag), perk: `Mang tối đa ${TRIP_RATIONS.bagCap} phần nước + ${TRIP_RATIONS.bagCap} phần ăn đi đường (mặc định ${TRIP_RATIONS.baseCap}); giảm 15% mệt đường xa.`, lock: level < 1 ? 'cần nhà cấp 1' : '', ok: affordable(CRAFT_COSTS.bag) },
+    { icon: '🎒', name: 'Túi hành trang', done: npc.hasBag, needs: needs(CRAFT_COSTS.bag), perk: `Mang tối đa ${TRIP_RATIONS.bagCap} phần nước, đồ ăn & thảo dược đi đường (mặc định ${TRIP_RATIONS.baseCap}); giảm 15% mệt đường xa.`, lock: level < 1 ? 'cần nhà cấp 1' : '', ok: affordable(CRAFT_COSTS.bag) },
+    { icon: '🛡', name: 'Bùa Hộ Mệnh', done: npc.hasAmulet, needs: needs(CRAFT_COSTS.amulet), perk: 'Tự vỡ khi sắp mất mạng cuối (kiệt sức hoặc bệnh nặng) để cứu sống về nhà với +60 sức; tiêu hao sau khi dùng.', lock: level < 1 ? 'cần nhà cấp 1' : '', ok: affordable(CRAFT_COSTS.amulet) },
+    { icon: '🗿', name: 'Bảo Tháp Giữ Kho', done: npc.hasVault, needs: needs(CRAFT_COSTS.vault), perk: 'Giảm 50% lượng đồ hỏng mỗi sáng (không đổi điểm RL), chống mất 20% kho khi Lũ Lụt, +20% tốc độ làm việc.', lock: level < 2 ? 'cần nhà cấp 2' : '', ok: affordable(CRAFT_COSTS.vault) },
     {
       icon: '🔁', name: `Chuyển sinh${npc.rebirths ? ` (đã ${npc.rebirths} lần)` : ''}`, needs: '<span class="need">nhà 4 + nhà phụ 3 + bếp đá + vườn</span>',
       perk: `Xây xong tất cả thì bắt đầu lại từ đầu (mất nhà, đồ, xu; giữ trí nhớ), +${REBIRTH.reward} điểm, chuỗi chuyển sinh +1. Chết thì chuỗi về 0.`,
@@ -977,8 +979,8 @@ function renderUi() {
   const sickTag = hudNpc.sick ? ' · 🤒 Đang bệnh' : '';
   setTextIfChanged(dayLabelEl, 'day', `Ngày ${state.day} · ${gameClock(state.time)} · 🌡${temp}°C${disastersNow.length ? ` · ${disastersNow.join(' · ')}` : ''}${dirty.length ? ` · ☣ ${dirty.join(', ')}` : ''}${sickTag}`);
   setTextIfChanged(stockOwnerEl, 'stockOwner', `Kho ${hudNpc.id === session.myAgentId ? 'của bạn' : hudNpc.name}:`);
-  const bagTag = hudNpc.hasBag ? ` · 🎒${tripRationsCap(hudNpc)}` : '';
-  setTextIfChanged(stockEl, 'stock', `🪙${formatCoins(Math.floor(coinsOf(hudNpc) * 10) / 10)} · 💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}${bagTag}`);
+  const gearTag = `${hudNpc.hasBag ? ` · 🎒${tripRationsCap(hudNpc)}` : ''}${hudNpc.hasAmulet ? ' · 🛡' : ''}${hudNpc.hasVault ? ' · 🗿' : ''}`;
+  setTextIfChanged(stockEl, 'stock', `🪙${formatCoins(Math.floor(coinsOf(hudNpc) * 10) / 10)} · 💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}${gearTag}`);
   renderRanking();
   renderNoticeBoard();
   renderClinic();

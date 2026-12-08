@@ -143,6 +143,19 @@ test('travel bag triples road rations, relic baseline is 4, and herbs are not ea
   n.rest = { at: 'outside', x: n.x, z: n.z };
   S.stepGame(state, 0.05);
   assert.equal(n.stock.herbs, hBefore, 'herbs untouched when resting');
+
+  // On the road while freezing (< 20 warmth), 1 herb restores +45 warmth & +15 energy (respecting road ration cap).
+  n.task = 'wood_nw'; n.action = 'gather_wood'; n.rest = null;
+  n.warmth = 15; n.energy = 50; n.tripHerbsUsed = 0;
+  const herbsNow = n.stock.herbs;
+  S.stepGame(state, 0.05);
+  assert.equal(n.stock.herbs, herbsNow - 1);
+  assert.equal(n.tripHerbsUsed, 1);
+  assert.ok(n.warmth >= 55, 'herbal tonic warms strongly on the road');
+  assert.ok(n.energy >= 60, 'herbal tonic also restores energy');
+  assert.equal(S.MARKET_DECAY.herbs, 0.05);
+  assert.equal(S.MARKET_CAP.herbs, 28);
+  assert.ok(S.SPORADIC_SICK.dailyChancePerNpc > 0 && S.SPORADIC_SICK.dailyChancePerNpc < 0.1);
 });
 
 test('disaster pace scales from 1.0x in poor villages up to 1.15x in rich villages and enforces weather cooldown', () => {
@@ -161,4 +174,30 @@ test('disaster pace scales from 1.0x in poor villages up to 1.15x in rich villag
   assert.ok(state.disasters.weatherCooldown > S.DAY_SECONDS);
   S.stepGame(state, 0.1);
   assert.equal(S.isDisasterActive(state, 'blight'), false, 'cooldown blocks back-to-back weather disaster');
+});
+
+test('amulet saves from fatal exhaustion (consumed) and vault protects lowland flood stock without changing RL spoilValue', () => {
+  assert.equal(S.MARKET_CAP.relics, 20);
+  const state = S.createGame(false);
+  const a = state.npcs[1];
+  a.hasAmulet = true;
+  a.lives = 1;
+  a.energy = 0.1;
+  S.stepGame(state, 0.1);
+  assert.equal(a.dead, false, 'amulet saved character from death');
+  assert.equal(a.hasAmulet, false, 'amulet shattered after saving');
+  assert.equal(a.lives, 1);
+  assert.ok(a.energy >= 55);
+
+  const lowlandPlot = S.HOUSE_PLOTS.find(p => p.hamlet === S.FLOOD_HAMLET);
+  const b = state.npcs[2];
+  b.plotId = lowlandPlot.id;
+  b.stock.water = 10; b.stock.food = 10; b.stock.wood = 10;
+  const spoilBefore = S.spoilValue(b);
+  b.hasVault = true;
+  assert.equal(S.spoilValue(b), spoilBefore, 'vault does not alter RL spoilValue');
+  S.triggerDisaster(state, 'flood');
+  assert.equal(b.stock.water, 10, 'vault protects water from flood');
+  assert.equal(b.stock.food, 10, 'vault protects food from flood');
+  assert.equal(b.stock.wood, 10, 'vault protects wood from flood');
 });
