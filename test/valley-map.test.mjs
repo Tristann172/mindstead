@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGame, canWalk, findPath, hydrateGame, startNewRound, stepGame, plotsAt, noticeBoardAt, marketAt, centerFireAt, centerSeatsAt, VALLEY_BOUNDS, VALLEY_PONDS, VALLEY_MINES, valleyMinePoint, valleyGround, valleyWaterId, lakeAt, plotOf, PLOT_SIZE, plotPrice, hazardsAt, triggerIncident } from '../shared/sim.mjs';
+import { createGame, canWalk, findPath, hydrateGame, startNewRound, stepGame, plotsAt, noticeBoardAt, marketAt, centerFireAt, centerSeatsAt, VALLEY_BOUNDS, VALLEY_PONDS, VALLEY_MINES, valleyMinePoint, valleyGround, valleyWaterId, lakeAt, plotOf, PLOT_SIZE, plotPrice, hazardsAt, getTerrainAt, triggerIncident } from '../shared/sim.mjs';
 import { saveableState } from '../shared/commands.mjs';
 
 test('valley destinations are accessible and its resources survive saves and new rounds', () => {
@@ -96,7 +96,12 @@ test('housing pads and collection sites use the valley layout in new and saved g
 
 test('legacy valley rockslide warnings and blocked routes expire when loaded', () => {
   const state=createGame(false,'valley');
-  assert.ok(!hazardsAt(state).some(hazard=>hazard.id==='rockslide_hazard'));
+  const classic=createGame();
+  assert.deepEqual(hazardsAt(state),[]);
+  for(const hazard of hazardsAt(classic)){
+    assert.equal(getTerrainAt(hazard.x,hazard.z,state).hazard,null);
+    assert.equal(getTerrainAt(hazard.x,hazard.z,classic).hazard?.id,hazard.id);
+  }
   const site={x:-16,z:-4.25,radius:4};
   assert.equal(triggerIncident(state,'rockslide',10,{site}).type,'none');
   state.forecast={type:'rockslide',site};

@@ -262,7 +262,7 @@ function pickRockslideSite() {
   return { x: s.x, z: s.z, name: s.name, radius: Math.round((4.5 + Math.random() * 2) * 10) / 10 };
 }
 const BIOME_RAD_SQ = BIOMES.map(b => b.radius * b.radius);
-const valleyHazards=HAZARDS.filter(h=>h.id!=='rockslide_hazard');
+const valleyHazards=Object.freeze([]);
 export const hazardsAt = state => state?.mapId==='valley' ? valleyHazards : HAZARDS;
 
 const LAKE_OUTLINE = [
