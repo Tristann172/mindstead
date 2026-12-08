@@ -50,7 +50,6 @@ class BaseSession {
 // ---------------------------------------------------------------------------
 
 class LocalSession extends BaseSession {
-  
 
   constructor(mapId) {
     super();

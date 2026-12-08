@@ -1,7 +1,7 @@
 // Top-down map of the world drawn on a 2D canvas: a small corner map and a large map view.
 // The ground (biomes, lakes, trees and rocks) is drawn once; everything that moves is drawn each update.
 import {
-  BIOMES, WORLD_RADIUS, NODES, plotsAt, floodBounds, PLOT_SIZE, HAZARDS, firesAt, marketAt, noticeBoardAt, WOLF_DENS, VALLEY_BOUNDS, isValleyRiver,
+  BIOMES, WORLD_RADIUS, NODES, plotsAt, floodBounds, PLOT_SIZE, hazardsAt, firesAt, marketAt, noticeBoardAt, WOLF_DENS, VALLEY_BOUNDS, isValleyRiver,
   canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel, house2Level, isDisasterActive, isWildfireNode, canRunClinic,
 } from '../shared/sim.mjs';
 
@@ -81,7 +81,7 @@ export function drawMap(canvas, state, opts = {}) {
   g.beginPath(); if(state.mapId==="valley") g.rect(px(VALLEY_BOUNDS.minX),px(VALLEY_BOUNDS.minZ),184*unit,184*unit); else g.arc(px(0), px(0), WORLD_RADIUS * unit, 0, Math.PI * 2); g.stroke();
 
   // Danger zones.
-  for (const h of HAZARDS) {
+  for (const h of hazardsAt(state)) {
     g.fillStyle = 'rgba(214,92,52,0.28)'; g.strokeStyle = 'rgba(255,140,90,0.85)';
     g.beginPath(); g.arc(px(h.x), px(h.z), hazardRadius(state, h) * unit, 0, Math.PI * 2); g.fill(); g.stroke();
   }

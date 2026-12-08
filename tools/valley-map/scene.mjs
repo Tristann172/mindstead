@@ -106,8 +106,9 @@ const paths = [
     const approach=valleyMinePoint(mine,5),bend=valleyMinePoint(mine,12);
     return [[approach.x,approach.z,bend.x,bend.z],[bend.x,bend.z,mine.moss?26:-27,mine.moss?-21:27]];
   }),
-  [-55,-22.5,-23,-9],[22,-33,42,-33],[25,-33,22,-22],
-  [44,18.5,63,18.5],[28,16,44,18.5],[-68,60,-47,60],[-47,60,-39,43],
+  ...VALLEY_PLOTS.map(plot=>[plot.x,plot.z,plot.faceX,plot.faceZ]),
+  [-69,-21,-45,-22],[-45,-22,-23,-9],[27,-24,22,-18],[41,-52,28,-31],
+  [28,16,44,18],[44,18,63,21],[-53,56,-39,43],[-53,56,-36,67],
   [-28,24,-24,18],[-16,-4.7,-10,-4.25],[17,-10,20,-15],
 ];
 function onResourcePath(x,z){

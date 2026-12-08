@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGame, canWalk, findPath, hydrateGame, startNewRound, stepGame, plotsAt, noticeBoardAt, marketAt, centerFireAt, centerSeatsAt, VALLEY_BOUNDS, VALLEY_PONDS, VALLEY_MINES, valleyMinePoint, valleyGround, valleyWaterId, lakeAt, plotOf, PLOT_SIZE, plotPrice } from '../shared/sim.mjs';
+import { createGame, canWalk, findPath, hydrateGame, startNewRound, stepGame, plotsAt, noticeBoardAt, marketAt, centerFireAt, centerSeatsAt, VALLEY_BOUNDS, VALLEY_PONDS, VALLEY_MINES, valleyMinePoint, valleyGround, valleyWaterId, lakeAt, plotOf, PLOT_SIZE, plotPrice, hazardsAt, triggerIncident } from '../shared/sim.mjs';
 import { saveableState } from '../shared/commands.mjs';
 
 test('valley destinations are accessible and its resources survive saves and new rounds', () => {
@@ -62,7 +62,11 @@ test('housing pads and collection sites use the valley layout in new and saved g
   const state=createGame(false,'valley');
   const lake=createGame(false);
   assert.equal(plotsAt(state).length,plotsAt(lake).length);
-  assert.equal(new Set(plotsAt(state).map(plot=>plot.hamlet)).size,4);
+  const hamlets=Map.groupBy(plotsAt(state),plot=>plot.hamlet);
+  assert.equal(hamlets.size,8);
+  for(const sites of hamlets.values()) assert.equal(sites.length,3);
+  const angles=new Set(plotsAt(state).map(plot=>Math.round(Math.atan2(plot.faceX-plot.x,plot.faceZ-plot.z)*5)));
+  assert.ok(angles.size>=8);
   for(const plot of plotsAt(state)){
     const height=valleyGround(plot.x,plot.z);
     for(const dx of [-PLOT_SIZE/2,PLOT_SIZE/2]) for(const dz of [-PLOT_SIZE/2,PLOT_SIZE/2]){
@@ -87,5 +91,19 @@ test('housing pads and collection sites use the valley layout in new and saved g
   assert.equal(saved.npcs[0].shelter,50);
   assert.deepEqual(plotOf(saved,saved.npcs[0]),plotsAt(state)[6]);
   assert.notEqual(plotOf(saved,saved.npcs[0]).x,plotsAt(lake)[6].x);
-  assert.equal(saved.npcs[0].rest.x,plotsAt(state)[6].x);
+  assert.ok(Math.hypot(saved.npcs[0].rest.x-plotsAt(state)[6].x,saved.npcs[0].rest.z-plotsAt(state)[6].z)<2.201);
+});
+
+test('legacy valley rockslide warnings and blocked routes expire when loaded', () => {
+  const state=createGame(false,'valley');
+  assert.ok(!hazardsAt(state).some(hazard=>hazard.id==='rockslide_hazard'));
+  const site={x:-16,z:-4.25,radius:4};
+  assert.equal(triggerIncident(state,'rockslide',10,{site}).type,'none');
+  state.forecast={type:'rockslide',site};
+  state.incident={type:'rockslide',site,remaining:10};
+  const saved=hydrateGame(saveableState(state));
+  assert.equal(saved.forecast,null);
+  assert.equal(saved.incident.type,'none');
+  assert.ok(canWalk(site.x,site.z,saved));
+  assert.equal(triggerIncident(createGame(),'rockslide',10,{site}).type,'rockslide');
 });

@@ -2,17 +2,30 @@
 // building plots and the houses on them (by level), the seats at the centre fire,
 // the extra fruit bushes / wood piles (they shrink as they are picked) and polluted lakes.
 import * as T from 'ben-three';
-import { plotsAt, PLOT_SIZE, NODES, VALLEY_NODES, VALLEY_PONDS, valleyWaterId, CENTER_SEATS, centerSeatsAt, centerFireAt, marketAt, noticeBoardAt, isPolluted, houseLevel, house2Level, plotPrice, centerOpen, lakeAt, canRunClinic } from '../shared/sim.mjs';
+import { plotsAt, PLOT_SIZE, NODES, VALLEY_NODES, VALLEY_PONDS, valleyWaterId, CENTER_SEATS, centerSeatsAt, centerFireAt, marketAt, noticeBoardAt, isPolluted, houseLevel, house2Level, plotPrice, centerOpen, lakeAt, canRunClinic, hasPerk, isDisasterActive, WILDFIRE_ZONES, isWildfireNode, isRegrowthNode, FLOOD_HAMLET, floodBounds } from '../shared/sim.mjs';
 
 const mat = (color, extra = {}) => new T.MeshStandardMaterial({ color, roughness: 0.92, ...extra });
 const M = {
   wood: mat(0x8a5a35), darkWood: mat(0x5e3d24), thatch: mat(0xc9a45a), wall: mat(0xb8875a),
-  stone: mat(0x8f8a80), blanket: mat(0xb5463a), leaf: mat(0x5f8a3a), soil: mat(0x6b4a2e),
+  stone: mat(0x8f8a80), darkStone: mat(0x595753), blanket: mat(0xb5463a), leaf: mat(0x5f8a3a), soil: mat(0x6b4a2e),
   crop: mat(0x7fb24a), berry: mat(0xc0392b), log: mat(0x7a5232), cut: mat(0xd9b27c),
+  blightLeaf: mat(0x7f6b36), blightBerry: mat(0x663826), charred: mat(0x282320), regrowth: mat(0x6ad464, { emissive: 0x1b4d1b }),
+  waterWell: mat(0x3a94b8, { roughness: 0.25, emissive: 0x0d2b3a }),
+  gold: mat(0xe6b84c, { roughness: 0.35, metalness: 0.45, emissive: 0x4a3108 }),
+  crystal: new T.MeshBasicMaterial({ color: 0x6ef2e6 }),
+  ember: new T.MeshBasicMaterial({ color: 0xff6e2b }),
+  silverFish: mat(0x8bb6c9, { roughness: 0.4, metalness: 0.3 }),
+  herbGreen: mat(0x34c27a, { emissive: 0x0f4025 }),
+  bannerRed: mat(0xc83e32, { roughness: 0.75 }),
+  bannerGold: mat(0xf4ce6a, { roughness: 0.5, emissive: 0x3b2a08 }),
   fire: new T.MeshBasicMaterial({ color: 0xffa040 }), glow: new T.MeshBasicMaterial({ color: 0xffd27a }),
+  wildfire: new T.MeshBasicMaterial({ color: 0xff6b24 }),
+  wildfireCore: new T.MeshBasicMaterial({ color: 0xffd564 }),
   houseSolid: new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.91, flatShading: true }),
   houseGlow: new T.MeshBasicMaterial({ vertexColors: true }),
   smoke: new T.MeshBasicMaterial({ color: 0xe6e8e4, transparent: true, opacity: 0.36, depthWrite: false }),
+  darkSmoke: new T.MeshBasicMaterial({ color: 0x2c2826, transparent: true, opacity: 0.48, depthWrite: false }),
+  flood: new T.MeshStandardMaterial({ color: 0x3b768c, roughness: 0.25, transparent: true, opacity: 0.62, depthWrite: false }),
 };
 const BOX = new T.BoxGeometry(1, 1, 1);
 const CYL = new T.CylinderGeometry(1, 1, 1, 8);
@@ -537,6 +550,108 @@ export function createHomesteads(scene, makeLabel, floor=()=>0, valley=false) {
     s.visible = false;
     return s;
   }
+
+  // 🗿 Bảo Tháp Giữ Kho (relic-crafted vault tower, back-left corner of plot).
+  function makeVault() {
+    const g = new T.Group();
+    g.add(part(BOX, M.darkStone, 0, 0.18, 0, 0.95, 0.36, 0.95));
+    g.add(part(TAPER, M.stone, 0, 0.85, 0, 0.44, 1.05, 0.44));
+    g.add(part(BOX, M.gold, 0, 0.52, 0, 0.72, 0.08, 0.72));
+    g.add(part(BOX, M.gold, 0, 1.38, 0, 0.62, 0.09, 0.62));
+    g.add(part(CONE, M.darkStone, 0, 1.66, 0, 0.44, 0.48, 0.44));
+    const gem = part(ROCK, M.crystal, 0, 2.12, 0, 0.18, 0.28, 0.18);
+    g.add(gem);
+    g.userData.gem = gem;
+    g.position.set(-1.75, 0, -1.65);
+    g.visible = false;
+    return g;
+  }
+
+  // 7 Trade-perk landmarks for Thợ cả+ (built lazily per plot, placed at back-right corner (1.75, 0, -1.55)).
+  function makeTradePerk(skill) {
+    const g = new T.Group();
+    g.position.set(1.75, 0, -1.55);
+    if (skill === 'water') {
+      // 💧 Giếng nhà: stone well, blue water, twin posts & thatch roof.
+      g.add(part(CYL, M.stone, 0, 0.36, 0, 0.56, 0.72, 0.56));
+      g.add(part(CYL, M.waterWell, 0, 0.68, 0, 0.43, 0.08, 0.43));
+      for (const sx of [-0.46, 0.46]) g.add(part(CYL, M.darkWood, sx, 1.15, 0, 0.06, 1.2, 0.06));
+      g.add(part(CYL, M.wood, 0, 1.35, 0, 0.04, 0.92, 0.04, 0, 0, Math.PI / 2));
+      g.add(part(CYL, M.darkWood, 0, 1.02, 0, 0.14, 0.24, 0.14)); // hanging bucket
+      g.add(part(BOX, M.thatch, 0, 1.82, -0.24, 1.25, 0.1, 0.66, 0, 0.48, 0));
+      g.add(part(BOX, M.thatch, 0, 1.82, 0.24, 1.25, 0.1, 0.66, 0, -0.48, 0));
+    } else if (skill === 'food') {
+      // 🍎 Vườn cây nhà: lush mini fruit tree with bright red apples (wilts during blight).
+      g.add(part(CYL, M.darkWood, 0, 0.65, 0, 0.14, 1.3, 0.14));
+      const foliage = [];
+      const fruits = [];
+      for (const [cx, cy, cz, r] of [[0, 1.55, 0, 0.68], [-0.4, 1.35, 0.25, 0.46], [0.42, 1.38, -0.22, 0.44]]) {
+        const leaf = part(BALL, M.leaf, cx, cy, cz, r, r * 0.85, r);
+        g.add(leaf); foliage.push(leaf);
+      }
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const fr = part(BALL, M.berry, Math.cos(a) * 0.56, 1.38 + (i % 2) * 0.26, Math.sin(a) * 0.56, 0.12, 0.12, 0.12);
+        g.add(fr); fruits.push(fr);
+      }
+      g.userData.foliage = foliage;
+      g.userData.fruits = fruits;
+    } else if (skill === 'wood') {
+      // 🪵 Lò đốt than: domed charcoal kiln with glowing orange ember mouth & smoke puff.
+      g.add(part(TAPER, M.darkStone, 0, 0.55, 0, 0.62, 1.1, 0.62));
+      g.add(part(CONE, M.darkStone, 0, 1.25, 0, 0.46, 0.42, 0.46));
+      const ember = part(BOX, M.ember, 0, 0.34, 0.54, 0.38, 0.34, 0.12);
+      g.add(ember);
+      const puff = part(BALL, M.smoke, 0, 1.75, 0, 0.18, 0.18, 0.18);
+      g.add(puff);
+      g.userData.ember = ember;
+      g.userData.puff = puff;
+    } else if (skill === 'reeds') {
+      // 🎣 Giàn phơi cá: twin timber posts, crossbar, 3 hanging silver fish & woven trap.
+      for (const sx of [-0.55, 0.55]) g.add(part(CYL, M.darkWood, sx, 0.72, 0, 0.06, 1.44, 0.06));
+      g.add(part(CYL, M.wood, 0, 1.38, 0, 0.05, 1.3, 0.05, 0, 0, Math.PI / 2));
+      for (const fx of [-0.32, 0, 0.32]) {
+        g.add(part(BALL, M.silverFish, fx, 1.05, 0, 0.09, 0.28, 0.05));
+        g.add(part(CONE, M.silverFish, fx, 0.78, 0, 0.08, 0.14, 0.04));
+      }
+      g.add(part(CYL, M.thatch, 0, 0.22, 0.25, 0.26, 0.55, 0.26, 0, 0, Math.PI / 2));
+    } else if (skill === 'herbs') {
+      // 🌿 Kệ thuốc Trạm xá: apothecary herb-drying shelf + glowing green tonic jars.
+      g.add(part(BOX, M.darkWood, 0, 0.52, 0, 1.05, 0.1, 0.5));
+      g.add(part(BOX, M.wood, 0, 1.02, 0, 1.05, 0.08, 0.46));
+      for (const sx of [-0.46, 0.46]) g.add(part(CYL, M.darkWood, sx, 0.75, 0, 0.05, 1.5, 0.05));
+      g.add(part(BOX, M.thatch, 0, 1.52, 0, 1.18, 0.1, 0.68, 0, 0.18, 0));
+      for (const bx of [-0.28, 0, 0.28]) {
+        g.add(part(CYL, M.herbGreen, bx, 0.72, 0.04, 0.1, 0.28, 0.1));
+        g.add(part(BALL, M.leaf, bx, 1.18, 0, 0.14, 0.12, 0.14));
+      }
+    } else if (skill === 'relic') {
+      // 🏺 Đài Cổ Vật: stone pedestal + rotating golden artifact orb & rune ring.
+      g.add(part(BOX, M.darkStone, 0, 0.15, 0, 0.82, 0.3, 0.82));
+      g.add(part(CYL, M.stone, 0, 0.68, 0, 0.32, 0.8, 0.32));
+      const relicOrb = part(ROCK, M.gold, 0, 1.48, 0, 0.26, 0.26, 0.26);
+      const ring = new T.Mesh(new T.TorusGeometry(0.42, 0.035, 6, 18), M.crystal);
+      ring.position.y = 1.48;
+      g.add(relicOrb, ring);
+      g.userData.relicOrb = relicOrb;
+      g.userData.ring = ring;
+    } else if (skill === 'support') {
+      // 🤝 Cột cờ Cứu hộ: tall rescue banner pole with crimson-gold pennant & bright beacon top.
+      g.add(part(CYL, M.darkWood, 0, 1.2, 0, 0.06, 2.4, 0.06));
+      const flag = new T.Group();
+      flag.position.set(0.05, 1.92, 0);
+      flag.add(part(BOX, M.bannerRed, 0.42, 0, 0, 0.84, 0.56, 0.05));
+      flag.add(part(BOX, M.bannerGold, 0.42, 0, 0.03, 0.36, 0.12, 0.03));
+      flag.add(part(BOX, M.bannerGold, 0.42, 0, 0.03, 0.12, 0.36, 0.03));
+      flag.add(part(BOX, M.bannerGold, 0.42, 0, -0.03, 0.36, 0.12, 0.03));
+      flag.add(part(BOX, M.bannerGold, 0.42, 0, -0.03, 0.12, 0.36, 0.03));
+      const topOrb = part(BALL, M.glow, 0, 2.46, 0, 0.15, 0.15, 0.15);
+      g.add(flag, topOrb);
+      g.userData.flag = flag;
+    }
+    return g;
+  }
+
   const layout=valley ? {mapId:"valley"} : null;
   const plots = plotsAt(layout).map(p => {
     const g = new T.Group();
@@ -554,9 +669,10 @@ export function createHomesteads(scene, makeLabel, floor=()=>0, valley=false) {
     const hearth = makeHearth(); hearth.position.set(1.25, 0, 1.6);
     const garden = makeGarden(); garden.position.set(-1.25, 0, 1.5); garden.scale.set(0.95, 1, 0.6);
     const clinicSign = makeClinicSign();
-    g.add(line, fill, house.group, hearth, garden, clinicSign);
+    const vault = makeVault();
+    g.add(line, fill, house.group, hearth, garden, clinicSign, vault);
     root.add(g);
-    return { p, g, line, house, hearth, garden, clinicSign, tag: null, tagText: '' };
+    return { p, g, line, house, hearth, garden, clinicSign, vault, perkSkill: null, perkMesh: null, tag: null, tagText: '' };
   });
 
   // ---- the market stall: goods sold for coins pile up here (the centre store) ----
@@ -649,8 +765,9 @@ export function createHomesteads(scene, makeLabel, floor=()=>0, valley=false) {
     const g = new T.Group();
     g.position.set(n.x, floor(n.x,n.z), n.z);
     const items = [];
+    const foliage = [];
     if (n.kind === 'food') {
-      for (let i = 0; i < 4; i++) { const a = i * 1.7; g.add(part(BALL, M.leaf, Math.cos(a) * 0.9, 0.55, Math.sin(a) * 0.9, 0.85, 0.65, 0.85, a)); }
+      for (let i = 0; i < 4; i++) { const a = i * 1.7; const f = part(BALL, M.leaf, Math.cos(a) * 0.9, 0.55, Math.sin(a) * 0.9, 0.85, 0.65, 0.85, a); g.add(f); foliage.push(f); }
       for (let i = 0; i < n.maximum; i++) {
         const a = i * 2.39996, r = 0.6 + (i % 3) * 0.35;
         const b = part(BALL, M.berry, Math.cos(a) * r, 0.75 + (i % 2) * 0.35, Math.sin(a) * r, 0.16, 0.16, 0.16);
@@ -679,7 +796,254 @@ export function createHomesteads(scene, makeLabel, floor=()=>0, valley=false) {
       }
     }
     root.add(g);
-    return { n, items };
+    return { n, items, foliage };
+  });
+
+  // ---- 🌊 Lũ Lụt: organic shoreline floodwater (soft irregular edge, flowing currents, foam & bobbing driftwood) ----
+  function makeFloodTexture() {
+    const W = 256, H = 160;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const img = g.createImageData(W, H);
+    for (let j = 0; j < H; j++) {
+      const ny = (j / (H - 1)) * 2 - 1;
+      for (let i = 0; i < W; i++) {
+        const nx = (i / (W - 1)) * 2 - 1;
+        const ang = Math.atan2(ny, nx);
+        const edgeNoise = 0.14 * Math.sin(ang * 3 + 0.6) + 0.09 * Math.sin(ang * 5 - 1.2) + 0.06 * Math.cos(ang * 7 + 2.1);
+        const r = Math.hypot(nx * 0.96, ny * 1.02) + edgeNoise;
+        if (r >= 1.02) continue;
+        // Soft natural shoreline transition: muddy edge -> deep swirling floodwater
+        const shore = Math.max(0, Math.min(1, (1.02 - r) / 0.28));
+        const flow = Math.sin(nx * 14 + ny * 6) * 0.5 + Math.sin(nx * 24 - ny * 11) * 0.3 + Math.cos(ny * 18 + nx * 5) * 0.2;
+        const foam = shore < 0.42 && shore > 0.12 && flow > 0.32 ? 1 : flow > 0.72 ? 0.65 : 0;
+        const deep = Math.max(0, Math.min(1, (0.78 - r) / 0.65));
+        const k = (j * W + i) * 4;
+        // Blend murky river-mud near shore into rich river-teal in deeper pools, with frothy foam streaks
+        let red = 78 - 32 * deep + 12 * flow + 115 * foam;
+        let grn = 110 - 18 * deep + 16 * flow + 115 * foam;
+        let blu = 114 + 14 * deep + 18 * flow + 110 * foam;
+        img.data[k] = Math.max(0, Math.min(255, red));
+        img.data[k + 1] = Math.max(0, Math.min(255, grn));
+        img.data[k + 2] = Math.max(0, Math.min(255, blu));
+        img.data[k + 3] = Math.round((0.35 + 0.5 * shore) * (shore < 0.25 ? shore / 0.25 : 1) * 235);
+      }
+    }
+    g.putImageData(img, 0, 0);
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+  const floodGroup = new T.Group();
+  const floodTex = makeFloodTexture();
+  if(valley){
+    const [left,top,right,bottom]=floodBounds(layout);
+    const x=(left+right)/2,z=(top+bottom)/2;
+    floodGroup.scale.set((right-left)/34,1,(bottom-top)/20);
+    floodGroup.position.set(x+floodGroup.scale.x,floor(x,z),z-30*floodGroup.scale.z);
+  }
+  const floodBaseMat = new T.MeshStandardMaterial({ map: floodTex, roughness: 0.18, metalness: 0.12, transparent: true, opacity: 0.88, depthWrite: false });
+  const floodPlane = new T.Mesh(new T.PlaneGeometry(38, 24), floodBaseMat);
+  floodPlane.rotation.x = -Math.PI / 2;
+  floodPlane.position.set(-1, 0.22, 30);
+  const floodSheenMat = new T.MeshBasicMaterial({ map: floodTex, color: 0xaadce8, transparent: true, opacity: 0.28, depthWrite: false });
+  const floodSheen = new T.Mesh(new T.PlaneGeometry(34, 21), floodSheenMat);
+  floodSheen.rotation.x = -Math.PI / 2;
+  floodSheen.position.set(-1, 0.26, 30);
+  // Expanding water ripple rings + bobbing driftwood logs on the floodwater
+  const rippleRingGeo = new T.RingGeometry(0.4, 0.56, 24);
+  rippleRingGeo.rotateX(-Math.PI / 2);
+  const floodRipples = Array.from({ length: 6 }, (_, i) => {
+    const rm = new T.MeshBasicMaterial({ color: 0xd9f2f7, transparent: true, opacity: 0.45, side: T.DoubleSide, depthWrite: false });
+    const mesh = new T.Mesh(rippleRingGeo, rm);
+    const bx = -11 + (i % 3) * 10 + (i > 2 ? 3 : -2);
+    const bz = 25 + Math.floor(i / 3) * 9 + (i % 2) * 2;
+    mesh.position.set(bx, 0.28, bz);
+    floodGroup.add(mesh);
+    return { mesh, mat: rm, seed: i * 0.37 };
+  });
+  const floodDebris = [[-10, 26], [-3, 33], [5, 27], [9, 32], [-6, 29], [2, 35]].map(([dx, dz], i) => {
+    const d = part(CYL, i % 2 ? M.darkWood : M.log, dx, 0.24, dz, 0.12, 1.35 + (i % 3) * 0.25, 0.12, i * 0.9, 0, Math.PI / 2);
+    floodGroup.add(d);
+    return { mesh: d, bx: dx, bz: dz, seed: i * 1.4 };
+  });
+  const floodTag = makeLabel(`🌊 ${FLOOD_HAMLET} ngập lụt`, '#8ce2fa');
+  floodTag.position.set(-1, 5.2, 30);
+  floodTag.scale.set(11, 2.0, 1);
+  floodGroup.add(floodPlane, floodSheen, floodTag);
+  floodGroup.visible = false;
+  root.add(floodGroup);
+
+  // ---- 🔥 Cháy Rừng: 5-layer cinematic wildfire (scorched glowing earth, soft additive flame sheets, billowing smoke sprites & regrowth) ----
+  function makeScorchTexture() {
+    const W = 192, H = 192;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const img = g.createImageData(W, H);
+    for (let j = 0; j < H; j++) {
+      const ny = (j / (H - 1)) * 2 - 1;
+      for (let i = 0; i < W; i++) {
+        const nx = (i / (W - 1)) * 2 - 1;
+        const ang = Math.atan2(ny, nx);
+        const edge = 0.16 * Math.sin(ang * 3 + 0.5) + 0.1 * Math.cos(ang * 5 - 1.1) + 0.06 * Math.sin(ang * 8);
+        const r = Math.hypot(nx, ny) + edge;
+        if (r >= 1.0) continue;
+        const fall = Math.max(0, Math.min(1, (1.0 - r) / 0.45));
+        const crack = Math.abs(Math.sin(nx * 14 + Math.cos(ny * 11) * 1.4) * Math.cos(ny * 13 - Math.sin(nx * 9) * 1.2));
+        const hot = r < 0.72 && crack < 0.085 ? Math.max(0, 1 - r / 0.72) : 0;
+        const glow = Math.max(0, 1 - r * 1.45) * 0.45;
+        const k = (j * W + i) * 4;
+        img.data[k] = Math.min(255, Math.round(28 + 225 * hot + 140 * glow));
+        img.data[k + 1] = Math.min(255, Math.round(22 + 110 * hot + 42 * glow));
+        img.data[k + 2] = Math.min(255, Math.round(20 + 25 * hot));
+        img.data[k + 3] = Math.round(fall * fall * 235);
+      }
+    }
+    g.putImageData(img, 0, 0);
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+
+  function makeFlameTexture() {
+    const W = 128, H = 192;
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const g = c.getContext('2d');
+    const img = g.createImageData(W, H);
+    for (let j = 0; j < H; j++) {
+      const v = 1 - j / (H - 1); // 0 = base, 1 = tip
+      for (let i = 0; i < W; i++) {
+        const u = (i / (W - 1)) * 2 - 1;
+        // 3 organic licking flame tongues rising upward
+        const sway = Math.sin(v * 7.5 + u * 2.2) * 0.14 * v;
+        const tMain = Math.max(0, 1 - Math.abs(u - sway) / (0.62 * (1 - v * 0.78) + 0.04)) * Math.pow(1 - v, 0.45);
+        const tLeft = Math.max(0, 1 - Math.abs(u + 0.34 - sway * 1.2) / (0.36 * (1 - v * 0.92) + 0.03)) * Math.pow(Math.max(0, 1 - v * 1.18), 0.55);
+        const tRight = Math.max(0, 1 - Math.abs(u - 0.32 + sway) / (0.38 * (1 - v * 0.88) + 0.03)) * Math.pow(Math.max(0, 1 - v * 1.12), 0.55);
+        const baseFade = Math.min(1, v / 0.12);
+        const raw = Math.min(1, Math.max(tMain, tLeft * 0.85, tRight * 0.88)) * baseFade;
+        const ripple = 0.88 + 0.12 * Math.sin(v * 20 + u * 9);
+        const d = Math.max(0, Math.min(1, raw * ripple));
+        if (d < 0.03) continue;
+        const k = (j * W + i) * 4;
+        // White-yellow hot core -> rich fiery orange -> deep ember red at tips
+        const core = Math.pow(d, 2.1);
+        const mid = Math.pow(d, 1.15);
+        img.data[k] = Math.min(255, Math.round(255 * Math.min(1, d * 1.6)));
+        img.data[k + 1] = Math.min(255, Math.round(70 * d + 135 * mid + 50 * core));
+        img.data[k + 2] = Math.min(255, Math.round(20 * mid + 175 * core));
+        img.data[k + 3] = Math.min(255, Math.round(Math.pow(d, 0.85) * 245));
+      }
+    }
+    g.putImageData(img, 0, 0);
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+
+  function makeSmokeTexture() {
+    const S = 128;
+    const c = document.createElement('canvas');
+    c.width = S; c.height = S;
+    const g = c.getContext('2d');
+    const grd = g.createRadialGradient(S * 0.48, S * 0.46, S * 0.08, S * 0.5, S * 0.5, S * 0.5);
+    grd.addColorStop(0, 'rgba(38, 30, 27, 0.72)');
+    grd.addColorStop(0.45, 'rgba(54, 42, 36, 0.46)');
+    grd.addColorStop(0.78, 'rgba(72, 54, 44, 0.16)');
+    grd.addColorStop(1, 'rgba(72, 54, 44, 0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, S, S);
+    // Soft cloud sub-lobes so smoke reads fluffy, not circular
+    for (const [ox, oy, rad] of [[0.36, 0.54, 0.28], [0.64, 0.52, 0.26], [0.5, 0.34, 0.24]]) {
+      const sub = g.createRadialGradient(S * ox, S * oy, 2, S * ox, S * oy, S * rad);
+      sub.addColorStop(0, 'rgba(46, 35, 30, 0.38)');
+      sub.addColorStop(1, 'rgba(46, 35, 30, 0)');
+      g.fillStyle = sub;
+      g.fillRect(0, 0, S, S);
+    }
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    return tex;
+  }
+
+  const scorchTex = makeScorchTexture();
+  const flameTex = makeFlameTexture();
+  const smokeTex = makeSmokeTexture();
+  const scorchGeo = new T.PlaneGeometry(1, 1);
+  scorchGeo.rotateX(-Math.PI / 2);
+  const flamePlaneGeo = new T.PlaneGeometry(1, 1);
+  flamePlaneGeo.translate(0, 0.5, 0); // pivot at ground base so stretching scales upward naturally
+
+  const nodeById = new Map((valley?VALLEY_NODES:NODES).map(n => [n.id, n]));
+  const wildfireFx = WILDFIRE_ZONES.map(zone => {
+    const g = new T.Group();
+    const scorches = [];
+    const flameSheets = [];
+    const smokes = [];
+    const sprouts = [];
+    let cx = 0, cz = 0, cnt = 0;
+    for (const id of zone.nodes) {
+      const n = nodeById.get(id);
+      if (!n) continue;
+      cx += n.x; cz += n.z; cnt++;
+      // Layer 1: organic scorched earth & pulsing molten ember cracks
+      const scMat = new T.MeshBasicMaterial({ map: scorchTex, transparent: true, opacity: 0.9, depthWrite: false });
+      const sc = new T.Mesh(scorchGeo, scMat);
+      sc.position.set(n.x, floor(n.x,n.z)+0.14, n.z);
+      sc.scale.set(13.5, 1, 13.5);
+      sc.rotation.y = (n.x * 0.13 + n.z * 0.07);
+      g.add(sc);
+      scorches.push({ mesh: sc, mat: scMat, seed: n.x * 0.1 });
+
+      // Layer 2: 6 organic multi-height crossed additive flame clusters spread around each burning grove
+      const offsets = [[0, 0, 3.6, 5.4], [2.4, -1.5, 2.8, 4.3], [-2.6, 1.4, 3.0, 4.6], [1.2, 2.8, 2.4, 3.7], [-1.9, -2.5, 2.6, 4.1], [3.6, 1.1, 2.1, 3.2]];
+      offsets.forEach(([ox, oz, w, h], k) => {
+        const cluster = new T.Group();
+        cluster.position.set(n.x + ox, floor(n.x+ox,n.z+oz)+0.08, n.z + oz);
+        const fMat = new T.MeshBasicMaterial({
+          map: flameTex,
+          transparent: true,
+          opacity: 0.92,
+          blending: T.AdditiveBlending,
+          depthWrite: false,
+          side: T.DoubleSide,
+        });
+        const p1 = new T.Mesh(flamePlaneGeo, fMat);
+        const p2 = new T.Mesh(flamePlaneGeo, fMat);
+        p1.rotation.y = k * 0.7;
+        p2.rotation.y = k * 0.7 + Math.PI / 2;
+        cluster.add(p1, p2);
+        cluster.scale.set(w, h, w);
+        g.add(cluster);
+        flameSheets.push({ cluster, mat: fMat, bw: w, bh: h, seed: k * 1.9 + n.x * 0.13 });
+      });
+
+      // Layer 3: 5 soft billowing smoke sprites rising & drifting from each grove
+      for (let s = 0; s < 5; s++) {
+        const smMat = new T.SpriteMaterial({ map: smokeTex, color: 0x3b2e28, transparent: true, opacity: 0.6, depthWrite: false });
+        const sp = new T.Sprite(smMat);
+        g.add(sp);
+        smokes.push({ sp, mat: smMat, bx: n.x + ((s % 3) - 1) * 1.8, bz: n.z + (s - 2) * 0.9, seed: s / 5 + n.x * 0.02 });
+      }
+      // Regrowth saplings shown after wildfire extinguishes
+      for (let p = 0; p < 5; p++) {
+        const a = p * 1.25;
+        const rad = 1.4 + (p % 2) * 1.5;
+        const sp = part(CONE, M.regrowth, n.x + Math.cos(a) * rad, floor(n.x+Math.cos(a)*rad,n.z+Math.sin(a)*rad)+0.5, n.z + Math.sin(a) * rad, 0.36, 1.0, 0.36);
+        sp.visible = false;
+        g.add(sp);
+        sprouts.push(sp);
+      }
+    }
+    const tag = makeLabel(`🔥 Cháy rừng · ${zone.name}`, '#ffaa55');
+    tag.position.set(cnt ? cx / cnt : 0, 8.6, cnt ? cz / cnt : 0);
+    tag.scale.set(12, 2.2, 1);
+    g.add(tag);
+    g.visible = false;
+    root.add(g);
+    return { zone, g, scorches, flameSheets, smokes, sprouts, tag };
   });
 
   // ---- polluted lakes: a murky layer over the lake's whole surface (shape taken from the simulation) ----
@@ -761,6 +1125,41 @@ export function createHomesteads(scene, makeLabel, floor=()=>0, valley=false) {
       pl.garden.visible = Boolean(owner?.hasGarden) && !own.second && level >= 1;
       const isClinic = Boolean(owner) && !own.second && canRunClinic(state, owner);
       pl.clinicSign.visible = isClinic;
+      const showVault = Boolean(owner?.hasVault) && !own.second && level >= 2;
+      pl.vault.visible = showVault;
+      if (showVault) {
+        const gem = pl.vault.userData.gem;
+        gem.rotation.y = elapsed * 1.8 + pl.p.id;
+        gem.position.y = 2.12 + 0.08 * Math.sin(elapsed * 2.6 + pl.p.id);
+      }
+      // Trade-perk landmark (Thợ cả+ on main house).
+      const activePerk = owner && !own.second && level >= 1 && hasPerk(state, owner, owner.skill) ? owner.skill : null;
+      if (activePerk !== pl.perkSkill) {
+        if (pl.perkMesh) { pl.g.remove(pl.perkMesh); pl.perkMesh = null; }
+        pl.perkSkill = activePerk;
+        if (activePerk) {
+          pl.perkMesh = makeTradePerk(activePerk);
+          pl.g.add(pl.perkMesh);
+        }
+      }
+      if (pl.perkMesh) {
+        if (activePerk === 'wood') {
+          const t = (elapsed * 0.45 + pl.p.id * 0.23) % 1;
+          pl.perkMesh.userData.puff.position.set(Math.sin(elapsed * 1.8 + pl.p.id) * 0.12 * t, 1.65 + t * 1.15, 0);
+          pl.perkMesh.userData.puff.scale.setScalar(0.14 + t * 0.22 * (1 - t * 0.4));
+        } else if (activePerk === 'relic') {
+          pl.perkMesh.userData.relicOrb.rotation.y = elapsed * 1.4 + pl.p.id;
+          pl.perkMesh.userData.relicOrb.position.y = 1.48 + 0.07 * Math.sin(elapsed * 2.3 + pl.p.id);
+          pl.perkMesh.userData.ring.rotation.x = Math.PI / 3 + 0.25 * Math.sin(elapsed * 1.7);
+          pl.perkMesh.userData.ring.rotation.y = elapsed * 2.1;
+        } else if (activePerk === 'support') {
+          pl.perkMesh.userData.flag.rotation.y = 0.25 * Math.sin(elapsed * 4.5 + pl.p.id);
+        } else if (activePerk === 'food') {
+          const bl = isDisasterActive(state, 'blight');
+          for (const lf of pl.perkMesh.userData.foliage) lf.material = bl ? M.blightLeaf : M.leaf;
+          for (const fr of pl.perkMesh.userData.fruits) fr.material = bl ? M.blightBerry : M.berry;
+        }
+      }
       // Owned: owner and level (plus clinic badge for master healers); free: its price.
       const text = owner ? (own.second ? `${owner.name} · nhà phụ cấp ${level}` : isClinic ? `🏥 Trạm xá · ${owner.name} · cấp ${level}` : level ? `${owner.name} · nhà cấp ${level}` : `${owner.name} · đất đã mua`)
         : `Ô ${pl.p.id + 1} · 🪙 ${plotPrice(pl.p.id,state)}`;
@@ -807,10 +1206,71 @@ export function createHomesteads(scene, makeLabel, floor=()=>0, valley=false) {
       boardTag.material.needsUpdate = true;
       boardText = nbText;
     }
+    const blightOn = isDisasterActive(state, 'blight');
     for (const s of spots) {
       const live = state.nodes.find(n => n.id === s.n.id);
       const left = Math.floor(live?.amount ?? 0);
-      s.items.forEach((m, i) => { m.visible = i < left; });
+      const burnt = s.n.kind === 'wood' && isWildfireNode(state, s.n.id);
+      s.items.forEach((m, i) => {
+        m.visible = burnt ? i < 3 : i < left;
+        if (s.n.kind === 'food') m.material = blightOn ? M.blightBerry : M.berry;
+        else if (s.n.kind === 'wood') m.material = burnt ? M.charcoal || M.charred : M.log;
+      });
+      if (s.n.kind === 'food') for (const f of s.foliage) f.material = blightOn ? M.blightLeaf : M.leaf;
+    }
+    const floodOn = isDisasterActive(state, 'flood');
+    floodGroup.visible = floodOn;
+    if (floodOn) {
+      floodPlane.position.y = 0.22 + 0.03 * Math.sin(elapsed * 2.0);
+      floodSheen.position.set(-1 + Math.sin(elapsed * 0.7) * 0.85, 0.26 + 0.025 * Math.cos(elapsed * 2.3), 30 + Math.cos(elapsed * 0.5) * 0.55);
+      floodSheenMat.opacity = 0.24 + 0.08 * Math.sin(elapsed * 1.6);
+      for (const rp of floodRipples) {
+        const t = (elapsed * 0.45 + rp.seed) % 1;
+        rp.mesh.scale.setScalar(0.8 + t * 5.2);
+        rp.mat.opacity = (1 - t) * 0.52;
+      }
+      for (const db of floodDebris) {
+        db.mesh.position.set(db.bx + Math.sin(elapsed * 0.8 + db.seed) * 0.55, 0.24 + 0.05 * Math.sin(elapsed * 2.6 + db.seed), db.bz + Math.cos(elapsed * 0.6 + db.seed) * 0.35);
+        db.mesh.rotation.y = db.seed + 0.18 * Math.sin(elapsed * 1.4 + db.seed);
+        db.mesh.rotation.x = 0.08 * Math.sin(elapsed * 2.4 + db.seed);
+      }
+    }
+    const wf = state.disasters?.active?.wildfire;
+    for (const fx of wildfireFx) {
+      const burning = Boolean(wf && wf.zone === fx.zone.id && wf.remaining > 0);
+      const regrow = Boolean(wf && wf.zone === fx.zone.id && !(wf.remaining > 0) && wf.regrowth > 0);
+      fx.g.visible = burning || regrow;
+      fx.tag.visible = burning;
+      for (const sc of fx.scorches) {
+        sc.mesh.visible = burning || regrow;
+        sc.mat.opacity = burning ? 0.85 + 0.12 * Math.sin(elapsed * 5 + sc.seed) : 0.42;
+      }
+      if (burning) {
+        for (const fl of fx.flameSheets) {
+          fl.cluster.visible = true;
+          const flickH = 0.82 + 0.28 * Math.sin(elapsed * 9.5 + fl.seed) + 0.14 * Math.cos(elapsed * 16.3 + fl.seed * 1.7);
+          const flickW = 0.92 + 0.12 * Math.sin(elapsed * 7.2 + fl.seed * 2.1);
+          fl.cluster.scale.set(fl.bw * flickW, fl.bh * flickH, fl.bw * flickW);
+          fl.cluster.rotation.z = 0.08 * Math.sin(elapsed * 4.5 + fl.seed);
+          fl.mat.opacity = 0.8 + 0.16 * Math.sin(elapsed * 12 + fl.seed);
+        }
+        for (const sm of fx.smokes) {
+          sm.sp.visible = true;
+          const t = (elapsed * 0.22 + sm.seed) % 1;
+          sm.sp.position.set(sm.bx + Math.sin(elapsed * 1.1 + sm.seed * 8) * 1.8 * t + t * 2.8, 2.2 + t * 11.5, sm.bz + t * 1.4);
+          const sz = 2.6 + t * 6.4;
+          sm.sp.scale.set(sz, sz * 0.88, 1);
+          // Warm fire-lit smoke near base, dark charcoal higher up, smoothly fading out
+          sm.mat.color.setRGB(0.28 + (1 - t) * 0.42, 0.18 + (1 - t) * 0.18, 0.15 + (1 - t) * 0.05);
+          sm.mat.opacity = Math.sin(t * Math.PI) * 0.68;
+        }
+        for (const sp of fx.sprouts) sp.visible = false;
+      } else if (regrow) {
+        for (const fl of fx.flameSheets) fl.cluster.visible = false;
+        for (const sm of fx.smokes) sm.sp.visible = false;
+        const pulse = 0.85 + 0.2 * Math.sin(elapsed * 2.4);
+        for (const sp of fx.sprouts) { sp.visible = true; sp.scale.set(0.36, 1.0 * pulse, 0.36); }
+      }
     }
     for (const d of dirty) {
       d.g.visible = isPolluted(state, d.n.id);
