@@ -52,7 +52,9 @@
   button,select{font:inherit;font-size:12.5px;color:#f3ead6;background:rgba(28,44,36,0.84);border:1px solid rgba(124,152,130,0.55);border-radius:8px;padding:6px 10px;min-height:34px;cursor:pointer;transition:background .15s,border-color .15s}
   button:hover{background:rgba(48,72,58,0.92);border-color:#9bb6a0}
   button[aria-pressed=true]{background:rgba(104,82,55,0.92);border-color:#e5bf7d;color:#fff2d6}
-  button:focus-visible,select:focus-visible{outline:2px solid #f0cf96;outline-offset:2px}
+  button:focus-visible,select:focus-visible,.duel-link:focus-visible{outline:2px solid #f0cf96;outline-offset:2px}
+  .duel-link{display:inline-flex;align-items:center;gap:5px;font:600 12.5px/1 system-ui,sans-serif;color:#ffeec6;text-decoration:none;background:linear-gradient(135deg,rgba(46,142,120,0.88),rgba(34,94,86,0.92));border:1px solid rgba(114,226,198,0.62);border-radius:8px;padding:6px 11px;min-height:34px;cursor:pointer;transition:background .15s,border-color .15s}
+  .duel-link:hover{background:linear-gradient(135deg,rgba(56,170,144,0.95),rgba(42,118,108,0.96));border-color:#9ff4de}
 
   .dock-bottom{position:absolute;left:12px;right:12px;bottom:12px;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;z-index:10}
   .hint{padding:4px 11px;border-radius:999px;font-size:12px;color:#d6e4d8;background:rgba(14,24,20,0.68);border:1px solid rgba(116,144,121,0.34);pointer-events:none;text-align:center;max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -199,6 +201,12 @@
   .pad button{min-width:40px;min-height:40px;padding:0}
   .pad button:first-child{grid-column:2}.pad button:nth-child(2){grid-column:1;grid-row:2}.pad button:nth-child(3){grid-column:2;grid-row:2}.pad button:nth-child(4){grid-column:3;grid-row:2}
 
+  .fpv-vignette{position:absolute;inset:0;pointer-events:none;z-index:5;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 58%,rgba(8,14,11,0.42) 100%)}
+  .fpv-dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:rgba(255,244,218,0.68);box-shadow:0 0 6px rgba(0,0,0,0.65);pointer-events:none;z-index:6}
+  .fpv-compass{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:14;padding:5px 10px 6px;display:flex;flex-direction:column;align-items:center;gap:2px;pointer-events:none;min-width:260px}
+  .fpv-compass canvas{position:static;inset:auto;width:260px;height:30px;display:block;cursor:default;pointer-events:none}
+  .fpv-caption{font-size:11.5px;color:#f0dfbd;white-space:nowrap;max-width:min(360px,80vw);overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 2px rgba(0,0,0,0.6)}
+
   @media(max-width:860px){
     .hud-tl{top:8px;left:8px;right:8px;max-width:none;padding:6px 9px}
     .hud-tr{top:auto;right:8px;bottom:108px}
@@ -209,6 +217,8 @@
     .drawer{top:8px;right:8px;width:calc(100vw - 16px);max-height:calc(100dvh - 120px)}
     .touch{display:block;bottom:108px;left:8px}
     .map-panel{left:8px;bottom:auto;top:104px;width:190px}
+    .fpv-compass{top:auto;bottom:62px;min-width:210px;padding:4px 8px}
+    .fpv-compass canvas{width:210px;height:26px}
   }
 </style>
 </head>
@@ -258,6 +268,7 @@
       <p id="entry-warn" class="auth-hint" style="color:#f0c27a" hidden></p>
       <p id="entry-error" class="auth-error" role="alert"></p>
       <div class="death-actions">
+        <a class="duel-link" href="/duel.html" title="Chơi chế độ Đấu Làng 1v1 trên bản đồ Thung Lũng Đôi">⚔️ Đấu Làng 1v1</a>
         <button id="entry-start" type="button" class="primary">Vào thế giới</button>
       </div>
     </div>
@@ -302,6 +313,12 @@
   </div>
   <div id="toast" class="toast glass" role="status" aria-live="polite" hidden></div>
   <div id="hover-tip" class="hover-tip glass" hidden></div>
+  <div id="fpv-vignette" class="fpv-vignette" hidden aria-hidden="true"></div>
+  <div id="fpv-dot" class="fpv-dot" hidden aria-hidden="true"></div>
+  <div id="fpv-compass" class="fpv-compass glass" hidden aria-label="La bàn góc nhìn thứ nhất">
+    <canvas id="fpv-compass-canvas" width="260" height="30"></canvas>
+    <div id="fpv-caption" class="fpv-caption"></div>
+  </div>
 
   <div class="hud-tr">
     <span id="net-pill" class="glass cam-pill net-pill" role="status" aria-live="polite">Đang kết nối…</span>
@@ -309,6 +326,8 @@
       <span id="view-label">Camera tự do</span>
       <button id="unlock-cam" class="cam-unlock" type="button" title="Mở khóa camera (WASD / Esc)" hidden>×</button>
     </div>
+    <a class="duel-link" href="/duel.html" title="Chuyển sang chế độ Đấu Làng 1v1 (20 phút)">⚔️ Đấu Làng 1v1</a>
+    <button id="fpv-toggle" type="button" aria-pressed="false" title="Chuyển giữa góc nhìn thứ nhất và góc nhìn trên cao (phím V)">👁 Góc nhìn thứ 1</button>
     <button id="speed" aria-pressed="false">1×</button>
     <button id="clinic-toggle" type="button" aria-expanded="false">🏥 Trạm xá</button>
     <button id="board-toggle" type="button" aria-expanded="false">📋 Ủy thác</button>

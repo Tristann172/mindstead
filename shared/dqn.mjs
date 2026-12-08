@@ -365,6 +365,37 @@ function trainBatch(brain) {
 }
 
 /**
+ * Learning from demonstrations (large-margin loss, as in DQfD): push Q(x, shown action) at least `margin` reward units
+ * above every other allowed action. samples: [{ x, action, mask? }]. One gradient step; returns the share of samples
+ * where the shown action already was the best one.
+ */
+export function imitate(brain, samples, margin = 1) {
+  ready(brain);
+  const { nActions } = brain;
+  const m = margin / Q_SCALE;
+  const fitSamples = [];
+  let agree = 0;
+  for (const s of samples) {
+    const x = s.x instanceof Float32Array ? s.x : Float32Array.from(s.x);
+    const q = duelingQ(forward(brain.net, x).at(-1), nActions);
+    let bestOther = -Infinity, best = -1;
+    for (let a = 0; a < nActions; a++) {
+      if (s.mask && !s.mask[a]) continue;
+      if (best < 0 || q[a] > q[best]) best = a;
+      if (a !== s.action && q[a] > bestOther) bestOther = q[a];
+    }
+    if (best === s.action) agree++;
+    if (q[s.action] < bestOther + m) fitSamples.push({ x, action: s.action, target: bestOther + m, weight: 1 });
+    for (let a = 0; a < nActions; a++) {
+      if (a === s.action || (s.mask && !s.mask[a])) continue;
+      if (q[a] > q[s.action] - m) fitSamples.push({ x, action: a, target: q[s.action] - m, weight: 0.5 });
+    }
+  }
+  if (fitSamples.length) fit(brain.net, brain.opt, fitSamples, brain.cfg.lr, nActions, brain.cfg.gradClip);
+  return samples.length ? agree / samples.length : 1;
+}
+
+/**
  * Player feedback: move Q(x, action) by `delta` reward units with a few focused steps.
  * Returns the Q-value before and after.
  */

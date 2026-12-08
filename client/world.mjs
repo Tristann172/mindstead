@@ -3,7 +3,7 @@ import {
   BIOMES, NODES, DAY_SECONDS, daylightAt, HAZARDS, ROCKSLIDE_BLOCK, hazardRadius, rockslideSite,
   FORECAST_LEAD, forecastIn, WOLF_DENS, LOOK_COUNT, FIRST_PLAYER_NPC_ID, isDisasterActive, WILDFIRE_ZONES,
 } from '../shared/sim.mjs';
-import { ease } from './motion.mjs';
+import { ease, easeAngle, cameraYawForHeading } from './motion.mjs';
 import { createHomesteads } from './homesteads.mjs';
 
 const LIGHT_POOL_SIZE = 2;
@@ -140,6 +140,56 @@ export async function createWorld(canvas, options = {}) {
   renderer.toneMappingExposure = 1.08;
 
   const camera = new T.PerspectiveCamera(38, 1, 0.2, 420);
+  scene.add(camera);
+
+  // ---- First-person held torch (attached to camera, rises at dusk/night or when character carries a torch) ----
+  const fpvTorch = new T.Group();
+  const fpvHandle = new T.Mesh(
+    new T.CylinderGeometry(0.022, 0.028, 0.44, 7),
+    new T.MeshStandardMaterial({ color: 0x5c3c20, roughness: 0.95 })
+  );
+  fpvHandle.position.y = -0.14;
+  const fpvCollar = new T.Mesh(
+    new T.CylinderGeometry(0.032, 0.03, 0.055, 7),
+    new T.MeshStandardMaterial({ color: 0x3b3d42, roughness: 0.65, metalness: 0.3 })
+  );
+  fpvCollar.position.y = 0.075;
+  const fpvHead = new T.Mesh(
+    new T.CylinderGeometry(0.045, 0.032, 0.085, 7),
+    new T.MeshStandardMaterial({ color: 0x3d2315, emissive: 0x7c2908, emissiveIntensity: 0.9, roughness: 0.95 })
+  );
+  fpvHead.position.y = 0.135;
+  const fpvFlameOuter = new T.Mesh(
+    new T.ConeGeometry(0.056, 0.17, 7),
+    new T.MeshBasicMaterial({ color: 0xff8a22, transparent: true, opacity: 0.9, fog: false })
+  );
+  fpvFlameOuter.position.y = 0.245;
+  fpvFlameOuter.renderOrder = 2;
+  const fpvFlameInner = new T.Mesh(
+    new T.ConeGeometry(0.028, 0.105, 6),
+    new T.MeshBasicMaterial({ color: 0xfff3a8, fog: false })
+  );
+  fpvFlameInner.position.y = 0.22;
+  fpvFlameInner.renderOrder = 3;
+  const fpvHalo = new T.Mesh(
+    new T.SphereGeometry(0.11, 8, 6),
+    new T.MeshBasicMaterial({ color: 0xffa438, transparent: true, opacity: 0.24, blending: T.AdditiveBlending, depthWrite: false, fog: false })
+  );
+  fpvHalo.position.y = 0.25;
+  fpvHalo.renderOrder = 1;
+  const fpvEmberGeo = new T.OctahedronGeometry(0.0085, 0);
+  const fpvEmberMat = new T.MeshBasicMaterial({ color: 0xffcf64, fog: false });
+  const fpvEmbers = Array.from({ length: 3 }, (_, i) => {
+    const e = new T.Mesh(fpvEmberGeo, fpvEmberMat);
+    e.userData.seed = i * 2.1;
+    fpvTorch.add(e);
+    return e;
+  });
+  fpvTorch.add(fpvHandle, fpvCollar, fpvHead, fpvFlameOuter, fpvFlameInner, fpvHalo);
+  fpvTorch.position.set(0.32, -0.34, -0.56);
+  fpvTorch.rotation.set(0.16, 0.1, 0.18);
+  fpvTorch.visible = false;
+  camera.add(fpvTorch);
 
   const sky = new T.HemisphereLight(0xfaf2e4, 0x5c6e58, 0.95);
   const sun = new T.DirectionalLight(0xffe5ba, 2.65);
@@ -1041,6 +1091,18 @@ export async function createWorld(canvas, options = {}) {
   let cameraTarget = { mode: 'free' };
   let biomeFlyGoal = null;
   let snapNextFrame = true;
+  let firstPerson = false;
+  let fpBaseHeading = 0;
+  let fpLookYaw = 0;
+  let fpLookPitch = -0.05;
+  let fpTargetFov = 68;
+  let fpCurrentFov = 38;
+  let fpEyeY = 1.68;
+  let fpTorchLift = 0;
+  let fpSnapHeading = true;
+  const fpLookTarget = new T.Vector3();
+  const fpTorchWorld = new T.Vector3();
+  const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   let needsResize = true;
   let lastW = 0;
   let lastH = 0;
@@ -1064,15 +1126,23 @@ export async function createWorld(canvas, options = {}) {
     camera.updateProjectionMatrix();
   }
 
+  function exitFirstPerson() {
+    if (!firstPerson) return;
+    firstPerson = false;
+    options?.onFirstPersonChange?.(false);
+  }
+
   function setCameraTarget(target) {
     if (!target || target.mode === 'free') {
       cameraTarget = { mode: 'free' };
       biomeFlyGoal = null;
+      exitFirstPerson();
       return;
     }
     if (target.mode === 'point') {
       cameraTarget = { mode: 'free' };
       biomeFlyGoal = { x: Number(target.x) || 0, z: Number(target.z) || 0 };
+      exitFirstPerson();
       dist = 30;
       return;
     }
@@ -1080,14 +1150,41 @@ export async function createWorld(canvas, options = {}) {
       const biome = biomeById.get(target.id) || BIOMES[0];
       cameraTarget = { mode: 'free' };
       biomeFlyGoal = { x: biome.x, z: biome.z };
+      exitFirstPerson();
       yaw = -0.105;
       pitch = 0.44;
       dist = target.id === 'lake_camp' ? 42 : 34;
       return;
     }
-    cameraTarget = { mode: 'npc', id: Number(target.id) || 0 };
+    const nextId = Number(target.id) || 0;
+    if (cameraTarget.mode !== 'npc' || cameraTarget.id !== nextId) fpSnapHeading = true;
+    cameraTarget = { mode: 'npc', id: nextId };
     biomeFlyGoal = null;
     dist = Math.min(dist, 26);
+  }
+
+  function setFirstPerson(enabled) {
+    const next = Boolean(enabled);
+    if (next && cameraTarget.mode !== 'npc') return false;
+    if (next && !firstPerson) {
+      fpLookYaw = 0;
+      fpLookPitch = -0.05;
+      fpSnapHeading = true;
+      snapNextFrame = true;
+    }
+    firstPerson = next;
+    return firstPerson;
+  }
+
+  function turnFirstPerson(dyaw, dpitch, dt) {
+    if (!firstPerson || !dt) return;
+    fpLookYaw += dyaw * 2.1 * dt;
+    fpLookPitch = Math.max(-0.68, Math.min(0.58, fpLookPitch + dpitch * 1.45 * dt));
+  }
+
+  function recenterFirstPerson() {
+    fpLookYaw = 0;
+    fpLookPitch = -0.05;
   }
 
   function panCamera(forward, right, dt) {
@@ -1517,14 +1614,21 @@ export async function createWorld(canvas, options = {}) {
     }
 
     // Camera follow / free-pan target & lock ring
-    const ownVisual = ownNpcId != null ? visuals.get(ownNpcId) : null;
-    ownRing.visible = Boolean(ownVisual);
-    if (ownVisual) ownRing.position.set(ownVisual.root.position.x, 0.085, ownVisual.root.position.z);
-
     const lockedId = cameraTarget.mode === 'npc' ? cameraTarget.id : null;
     const lockedNpc = lockedId != null ? state.npcs.find(n => n.id === lockedId) || null : null;
+    if (firstPerson && (!lockedNpc || lockedNpc.dead)) {
+      firstPerson = false;
+      options?.onFirstPersonChange?.(false);
+    }
+    const activeFpv = Boolean(firstPerson && lockedNpc && !lockedNpc.dead);
+
+    const ownVisual = ownNpcId != null ? visuals.get(ownNpcId) : null;
+    ownRing.visible = Boolean(ownVisual) && !(activeFpv && ownNpcId === lockedId);
+    if (ownVisual && ownRing.visible) ownRing.position.set(ownVisual.root.position.x, 0.085, ownVisual.root.position.z);
+
+    const lockedVisual = lockedId != null ? visuals.get(lockedId) : null;
     if (lockedNpc) {
-      const follow = 1 - Math.exp(-8 * Math.max(0, dt));
+      const follow = 1 - Math.exp(-(activeFpv ? 14 : 8) * Math.max(0, dt));
       if (snapNextFrame) {
         focus.set(lockedNpc.x, 1.45, lockedNpc.z);
         snapNextFrame = false;
@@ -1533,10 +1637,11 @@ export async function createWorld(canvas, options = {}) {
         focus.z += (lockedNpc.z - focus.z) * follow;
         focus.y += (1.45 - focus.y) * follow;
       }
-      const lockedVisual = visuals.get(lockedId);
-      selectRing.visible = true;
-      selectRing.position.set(lockedVisual ? lockedVisual.root.position.x : lockedNpc.x, 0.09, lockedVisual ? lockedVisual.root.position.z : lockedNpc.z);
-      selectRing.material.opacity = 0.7 + 0.25 * Math.sin(elapsed * 4.5);
+      selectRing.visible = !activeFpv;
+      if (selectRing.visible) {
+        selectRing.position.set(lockedVisual ? lockedVisual.root.position.x : lockedNpc.x, 0.09, lockedVisual ? lockedVisual.root.position.z : lockedNpc.z);
+        selectRing.material.opacity = 0.7 + 0.25 * Math.sin(elapsed * 4.5);
+      }
     } else {
       selectRing.visible = false;
       if (biomeFlyGoal) {
@@ -1549,14 +1654,100 @@ export async function createWorld(canvas, options = {}) {
       snapNextFrame = false;
     }
 
-    camDist = ease(camDist, dist, 8, dt);
-    const r = camDist * Math.max(1, 1.54 / camera.aspect);
-    camera.position.set(
-      focus.x + r * Math.cos(pitch) * Math.sin(yaw),
-      focus.y + r * Math.sin(pitch),
-      focus.z + r * Math.cos(pitch) * Math.cos(yaw)
-    );
-    camera.lookAt(focus);
+    const desiredFov = activeFpv ? fpTargetFov : 38;
+    const desiredNear = activeFpv ? 0.1 : 0.2;
+    fpCurrentFov = ease(fpCurrentFov, desiredFov, 10, dt);
+    if (Math.abs(camera.fov - fpCurrentFov) > 0.05 || camera.near !== desiredNear) {
+      camera.fov = Math.abs(fpCurrentFov - desiredFov) < 0.08 ? desiredFov : fpCurrentFov;
+      camera.near = desiredNear;
+      camera.updateProjectionMatrix();
+    }
+
+    let fpTorchLightActive = false;
+    if (activeFpv) {
+      // Hide own character mesh / hitbox / world torch so the camera sees cleanly out from eye level.
+      if (lockedVisual) {
+        lockedVisual.root.visible = false;
+        lockedVisual.hitbox.position.y = -60;
+        if (lockedVisual.torch) lockedVisual.torch.visible = false;
+      }
+      const motion = state.finished ? 'idle' : lockedNpc.phase;
+      const walking = motion === 'walk' && (lockedNpc.moveSpeed === undefined || lockedNpc.moveSpeed > 0.35);
+      const moveFactor = walking ? Math.min(1, Math.max(0.35, (lockedNpc.moveSpeed ?? 3.6) / 3.4)) : 0;
+      const resting = motion === 'work' && lockedNpc.task === 'eat_drink_rest';
+      const targetEyeY = resting ? 1.32 : 1.68;
+      fpEyeY = ease(fpEyeY, targetEyeY, 7, dt);
+
+      if (fpSnapHeading) {
+        fpBaseHeading = lockedNpc.heading;
+        fpSnapHeading = false;
+      } else {
+        fpBaseHeading = easeAngle(fpBaseHeading, lockedNpc.heading, 6.5, dt);
+      }
+
+      const lookHeading = fpBaseHeading + fpLookYaw;
+      const fx = Math.cos(lookHeading);
+      const fz = Math.sin(lookHeading);
+      const rx = -fz;
+      const rz = fx;
+      const stepPhase = lockedVisual ? lockedVisual.phase : elapsed * 6;
+      const bobY = reduceMotion ? 0 : (walking ? Math.abs(Math.sin(stepPhase)) * 0.062 * moveFactor : Math.sin(elapsed * 1.9) * 0.012);
+      const bobSide = reduceMotion ? 0 : (walking ? Math.cos(stepPhase) * 0.026 * moveFactor : 0);
+
+      camera.position.set(
+        focus.x + Math.cos(lockedNpc.heading) * 0.14 + rx * bobSide,
+        fpEyeY + bobY,
+        focus.z + Math.sin(lockedNpc.heading) * 0.14 + rz * bobSide
+      );
+      const cosP = Math.cos(fpLookPitch);
+      const sinP = Math.sin(fpLookPitch);
+      fpLookTarget.set(
+        camera.position.x + fx * cosP * 10,
+        camera.position.y + sinP * 10,
+        camera.position.z + fz * cosP * 10
+      );
+      camera.lookAt(fpLookTarget);
+
+      // Held torch view-model: automatically raised at dusk/night or whenever the character carries a torch.
+      const wantTorch = lockedNpc.torch > 0 || daylight < 0.48;
+      fpTorchLift = ease(fpTorchLift, wantTorch ? 1 : 0, 7, dt);
+      fpvTorch.visible = fpTorchLift > 0.02;
+      if (fpvTorch.visible) {
+        const swayX = reduceMotion ? 0 : (walking ? Math.cos(stepPhase) * 0.018 * moveFactor : Math.sin(elapsed * 1.6) * 0.004);
+        const swayY = reduceMotion ? 0 : (walking ? Math.abs(Math.sin(stepPhase)) * 0.024 * moveFactor : Math.cos(elapsed * 1.9) * 0.005);
+        const drop = (1 - fpTorchLift) * 0.42;
+        fpvTorch.position.set(0.32 + swayX, -0.34 - drop + swayY, -0.56);
+        fpvTorch.rotation.set(0.16 + drop * 0.8, 0.1, 0.18 + swayX * 1.4);
+        const flamePulse = reduceMotion ? 1 : (0.9 + 0.22 * Math.sin(elapsed * 14) + 0.1 * Math.cos(elapsed * 23));
+        fpvFlameOuter.scale.set(0.95 + 0.08 * Math.sin(elapsed * 17), flamePulse, 0.95 + 0.08 * Math.cos(elapsed * 15));
+        fpvFlameInner.scale.set(1, 0.9 + 0.18 * Math.cos(elapsed * 19), 1);
+        fpvHalo.scale.setScalar(0.92 + 0.14 * flamePulse);
+        for (let k = 0; k < fpvEmbers.length; k++) {
+          const em = fpvEmbers[k];
+          const t = (elapsed * 1.25 + em.userData.seed) % 1;
+          em.position.set(
+            Math.sin(t * 7 + em.userData.seed) * 0.032,
+            0.22 + t * 0.24,
+            Math.cos(t * 6 + em.userData.seed) * 0.028
+          );
+          em.scale.setScalar((1 - t) * 1.1);
+        }
+        camera.updateMatrixWorld(true);
+        fpvFlameOuter.getWorldPosition(fpTorchWorld);
+        fpTorchLightActive = fpTorchLift > 0.25;
+      }
+    } else {
+      fpvTorch.visible = false;
+      fpTorchLift = 0;
+      camDist = ease(camDist, dist, 8, dt);
+      const r = camDist * Math.max(1, 1.54 / camera.aspect);
+      camera.position.set(
+        focus.x + r * Math.cos(pitch) * Math.sin(yaw),
+        focus.y + r * Math.sin(pitch),
+        focus.z + r * Math.cos(pitch) * Math.cos(yaw)
+      );
+      camera.lookAt(focus);
+    }
 
     // Sun, atmosphere & 2-light local PointLight pool
     sun.position.set(focus.x + 42 * Math.cos(angle), 46 * Math.max(0.22, Math.sin(angle)), focus.z - 9);
@@ -1599,6 +1790,13 @@ export async function createWorld(canvas, options = {}) {
     const chosen = [b0, b1];
     for (let k = 0; k < LIGHT_POOL_SIZE; k++) {
       const slot = lightPool[k];
+      if (k === 1 && fpTorchLightActive) {
+        slot.position.copy(fpTorchWorld);
+        slot.color.setHex(0xff9c3b);
+        slot.distance = 14;
+        slot.intensity = (lockedNpc.torch > 0 ? 15 : 11) * fpTorchLift * flicker;
+        continue;
+      }
       const src = chosen[k];
       if (src) {
         slot.position.set(src.x, src.y, src.z);
@@ -1656,8 +1854,15 @@ export async function createWorld(canvas, options = {}) {
   });
   canvas.addEventListener('pointermove', event => {
     if (dragging?.id === event.pointerId && (event.buttons & 1)) {
-      yaw -= (event.clientX - dragging.x) * 0.006;
-      pitch = Math.max(0.13, Math.min(1.43, pitch + (event.clientY - dragging.y) * 0.004));
+      const dx = event.clientX - dragging.x;
+      const dy = event.clientY - dragging.y;
+      if (firstPerson) {
+        fpLookYaw -= dx * 0.0055;
+        fpLookPitch = Math.max(-0.68, Math.min(0.58, fpLookPitch + dy * 0.0045));
+      } else {
+        yaw -= dx * 0.006;
+        pitch = Math.max(0.13, Math.min(1.43, pitch + dy * 0.004));
+      }
       dragging.x = event.clientX;
       dragging.y = event.clientY;
       options?.onHover?.(null);
@@ -1669,6 +1874,9 @@ export async function createWorld(canvas, options = {}) {
       canvas.style.cursor = id >= 0 && (options?.canSelect?.(id) ?? true) ? 'pointer' : 'grab';
       options?.onHover?.(info, event.clientX, event.clientY);
     }
+  });
+  canvas.addEventListener('dblclick', () => {
+    if (firstPerson) recenterFirstPerson();
   });
   canvas.addEventListener('pointerleave', () => options?.onHover?.(null));
   canvas.addEventListener('pointerup', event => {
@@ -1696,6 +1904,10 @@ export async function createWorld(canvas, options = {}) {
   );
 
   function changeZoom(ratio) {
+    if (firstPerson) {
+      fpTargetFov = Math.max(52, Math.min(82, fpTargetFov * ratio));
+      return;
+    }
     dist = Math.max(8, Math.min(145, dist * ratio));
   }
 
@@ -1722,16 +1934,25 @@ export async function createWorld(canvas, options = {}) {
     render,
     changeZoom,
     setCameraTarget,
+    setFirstPerson,
+    isFirstPerson: () => firstPerson,
+    turnFirstPerson,
+    recenterFirstPerson,
     panCamera,
     getFocus: () => ({ x: focus.x, z: focus.z }),
-    getView: () => ({ x: focus.x, z: focus.z, yaw, dist: camDist }),
+    getView: () => {
+      const heading = fpBaseHeading + fpLookYaw;
+      return firstPerson
+        ? { x: focus.x, z: focus.z, yaw: cameraYawForHeading(heading), heading, dist: 1, firstPerson: true }
+        : { x: focus.x, z: focus.z, yaw, dist: camDist, firstPerson: false };
+    },
     setOwnNpc: id => { ownNpcId = id; },
     getCameraTarget: () => ({ ...cameraTarget }),
     setYaw,
     getStats,
     /** Puts the camera at a given spot / distance / angle (used for map overview shots). */
     setView: v => {
-      cameraTarget = { mode: 'free' }; biomeFlyGoal = null;
+      cameraTarget = { mode: 'free' }; biomeFlyGoal = null; exitFirstPerson();
       if (Number.isFinite(v.x)) focus.x = v.x;
       if (Number.isFinite(v.z)) focus.z = v.z;
       if (Number.isFinite(v.dist)) dist = camDist = v.dist;

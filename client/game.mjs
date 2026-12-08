@@ -27,6 +27,7 @@ const online = !isOfflineMode();
 let state = null;
 let selectedNpcId = null;
 let lockedNpcId = null;
+let firstPersonActive = false;
 let sessionRef = null; // set once the session exists (world callbacks may fire before)
 let uiReady = false; // the HUD is built (hover events can come while the page is still loading)
 
@@ -44,6 +45,7 @@ const worldPromise = createWorld($('#scene'), {
   },
   canSelect: id => canWatch(id),
   onHover: (info, x, y) => { if (uiReady) showHoverTip(info, x, y); },
+  onFirstPersonChange: active => { if (uiReady) syncFirstPersonUi(active); },
 }).then(w => {
   worldReady = true;
   return w;
@@ -121,6 +123,13 @@ const incPillEl = $('#incident-pill');
 const camPillEl = $('#cam-pill');
 const viewLabelEl = $('#view-label');
 const unlockCamBtn = $('#unlock-cam');
+const fpvToggleEl = $('#fpv-toggle');
+const fpvVignetteEl = $('#fpv-vignette');
+const fpvDotEl = $('#fpv-dot');
+const fpvCompassEl = $('#fpv-compass');
+const fpvCompassCanvas = $('#fpv-compass-canvas');
+const fpvCompassCtx = fpvCompassCanvas.getContext('2d');
+const fpvCaptionEl = $('#fpv-caption');
 const drawerToggleEl = $('#drawer-toggle');
 const boardToggleEl = $('#board-toggle');
 const boardPanelEl = $('#board-panel');
@@ -300,11 +309,148 @@ function clearBiomePressed() {
   }
 }
 
+function syncFirstPersonUi(active) {
+  firstPersonActive = Boolean(active);
+  fpvToggleEl.setAttribute('aria-pressed', String(firstPersonActive));
+  fpvToggleEl.textContent = firstPersonActive ? '👁 Góc nhìn trên cao' : '👁 Góc nhìn thứ 1';
+  fpvVignetteEl.hidden = !firstPersonActive;
+  fpvDotEl.hidden = !firstPersonActive;
+  fpvCompassEl.hidden = !firstPersonActive;
+  updateCamHeader();
+}
+
+function setFirstPersonMode(enabled, { quiet = false } = {}) {
+  if (!enabled) {
+    world.setFirstPerson(false);
+    syncFirstPersonUi(false);
+    if (!quiet) setMessage('Đã chuyển về góc nhìn trên cao.');
+    renderUi();
+    return false;
+  }
+  let targetId = lockedNpcId;
+  if (targetId == null || !canWatch(targetId)) {
+    const candidates = [session.myAgentId, selectedNpcId, listedNpcs()[0]?.id].filter(id => id != null && canWatch(id));
+    targetId = candidates[0] ?? null;
+  }
+  const npc = targetId != null ? findNpc(targetId) : null;
+  if (!npc) {
+    if (!quiet) setMessage('Chưa có nhân vật nào để nhập vai góc nhìn thứ nhất.');
+    return false;
+  }
+  if (npc.dead) {
+    if (!quiet) setMessage(`${npc.name} đang mất mạng, chưa thể bật góc nhìn thứ nhất.`);
+    return false;
+  }
+  if (lockedNpcId !== npc.id) {
+    selectedNpcId = npc.id;
+    lockedNpcId = npc.id;
+    clearBiomePressed();
+    world.setCameraTarget({ mode: 'npc', id: npc.id });
+  }
+  const ok = world.setFirstPerson(true);
+  syncFirstPersonUi(ok);
+  if (ok && !quiet) {
+    setMessage(`Góc nhìn thứ nhất: ${npc.name} · Kéo chuột hoặc A/D để nhìn quanh · R nhìn thẳng · V/Esc thoát`);
+  }
+  renderUi();
+  return ok;
+}
+
+const COMPASS_POINTS = [
+  [-Math.PI / 2, 'B', true],
+  [-Math.PI / 4, 'ĐB', false],
+  [0, 'Đ', true],
+  [Math.PI / 4, 'ĐN', false],
+  [Math.PI / 2, 'N', true],
+  [(3 * Math.PI) / 4, 'TN', false],
+  [Math.PI, 'T', true],
+  [(-3 * Math.PI) / 4, 'TB', false],
+];
+
+function drawFpvCompass() {
+  if (!firstPersonActive || !state) return;
+  const view = world.getView();
+  if (!view.firstPerson) return;
+  const npc = findNpc(lockedNpcId);
+  if (!npc) return;
+
+  const w = fpvCompassCanvas.width;
+  const h = fpvCompassCanvas.height;
+  const g = fpvCompassCtx;
+  const cx = w / 2;
+  const pxPerRad = w / (Math.PI * 0.92);
+  const heading = view.heading;
+
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = 'rgba(240,207,150,0.35)';
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(8, h - 7);
+  g.lineTo(w - 8, h - 7);
+  g.stroke();
+
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (const [ang, label, major] of COMPASS_POINTS) {
+    const diff = Math.atan2(Math.sin(ang - heading), Math.cos(ang - heading));
+    const x = cx + diff * pxPerRad;
+    if (x < 10 || x > w - 10) continue;
+    const edgeFade = Math.min(1, Math.min(x - 10, w - 10 - x) / 28);
+    g.strokeStyle = major ? `rgba(244,206,144,${0.85 * edgeFade})` : `rgba(185,204,189,${0.55 * edgeFade})`;
+    g.beginPath();
+    g.moveTo(x, h - 7);
+    g.lineTo(x, h - (major ? 14 : 11));
+    g.stroke();
+    g.font = major ? '700 11px system-ui, sans-serif' : '500 9.5px system-ui, sans-serif';
+    g.fillStyle = major ? `rgba(255,240,205,${0.95 * edgeFade})` : `rgba(195,212,199,${0.78 * edgeFade})`;
+    g.fillText(label, x, 10);
+  }
+
+  // Subtle markers for Central Camp, own house (if any), and nearby hunting wolf.
+  const marks = [{ x: -1, z: 2, icon: '🔥', color: '#ffb55a' }];
+  if (npc.plotId != null && HOUSE_PLOTS[npc.plotId]) {
+    const p = HOUSE_PLOTS[npc.plotId];
+    marks.push({ x: p.x, z: p.z, icon: '🏠', color: '#9fe0a8' });
+  }
+  for (const wolf of state.wolves || []) {
+    if (wolf.mode === 'den') continue;
+    if (Math.hypot(wolf.x - npc.x, wolf.z - npc.z) < 28) {
+      marks.push({ x: wolf.x, z: wolf.z, icon: '🐺', color: '#ff705c' });
+    }
+  }
+  g.font = '11px system-ui, sans-serif';
+  for (const m of marks) {
+    const d = Math.hypot(m.x - npc.x, m.z - npc.z);
+    if (d < 4) continue;
+    const bearing = Math.atan2(m.z - npc.z, m.x - npc.x);
+    const diff = Math.atan2(Math.sin(bearing - heading), Math.cos(bearing - heading));
+    const x = Math.max(12, Math.min(w - 12, cx + diff * pxPerRad));
+    g.fillStyle = m.color;
+    g.fillText(m.icon, x, h - 14);
+  }
+
+  // Center indicator triangle
+  g.fillStyle = '#f4ce90';
+  g.beginPath();
+  g.moveTo(cx, h - 1);
+  g.lineTo(cx - 4.5, h - 6);
+  g.lineTo(cx + 4.5, h - 6);
+  g.closePath();
+  g.fill();
+
+  const biomeName = biomeNameById[npc.currentBiome] || 'Trại';
+  const torchTag = npc.torch > 0 ? ' · 🔦 Đuốc' : '';
+  const caption = `👁 ${npc.name} · ${npc.activity || 'Đang quan sát'} · ${biomeName}${torchTag}`;
+  if (fpvCaptionEl.textContent !== caption) fpvCaptionEl.textContent = caption;
+}
+
 function updateCamHeader(label) {
   const isLocked = lockedNpcId !== null;
   camPillEl.classList.toggle('locked', isLocked);
   unlockCamBtn.hidden = !isLocked;
-  viewLabelEl.textContent = isLocked ? `Khóa: ${findNpc(lockedNpcId)?.name || 'NPC'}` : label || 'Camera tự do';
+  viewLabelEl.textContent = isLocked
+    ? `${firstPersonActive ? 'Góc nhìn 1: ' : 'Khóa: '}${findNpc(lockedNpcId)?.name || 'NPC'}`
+    : label || 'Camera tự do';
 }
 
 function lockCameraOnNpc(id, { quiet = false } = {}) {
@@ -315,15 +461,16 @@ function lockCameraOnNpc(id, { quiet = false } = {}) {
   clearBiomePressed();
   world.setCameraTarget({ mode: 'npc', id });
   updateCamHeader();
-  if (!quiet) setMessage(`Đang theo dõi ${npc.name} (${npcRole(npc)}) · Nhấn WASD hoặc × để tự do`);
+  if (!quiet) setMessage(`Đang theo dõi ${npc.name} (${npcRole(npc)}) · Bấm V nhập vai góc nhìn 1 · WASD hoặc × để tự do`);
   renderUi();
 }
 
 function unlockCamera(syncWorld = true) {
-  if (lockedNpcId === null && !syncWorld) return;
+  if (lockedNpcId === null && !firstPersonActive && !syncWorld) return;
   lockedNpcId = null;
   clearBiomePressed();
   if (syncWorld) world.setCameraTarget({ mode: 'free' });
+  if (firstPersonActive) syncFirstPersonUi(false);
   updateCamHeader('Camera tự do');
   renderUi();
 }
@@ -331,6 +478,7 @@ function unlockCamera(syncWorld = true) {
 function focusBiome(biomeId) {
   lockedNpcId = null;
   world.setCameraTarget({ mode: 'biome', id: biomeId });
+  if (firstPersonActive) syncFirstPersonUi(false);
   for (const btn of document.querySelectorAll('[data-cam]')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.cam === `biome:${biomeId}`));
   }
@@ -1112,7 +1260,9 @@ function loop(now) {
     const right =
       Number(keys.has('KeyD') || keys.has('ArrowRight') || touches.has('right')) -
       Number(keys.has('KeyA') || keys.has('ArrowLeft') || touches.has('left'));
-    if (fwd || right) {
+    if (firstPersonActive) {
+      if (fwd || right) world.turnFirstPerson(right, fwd, dt || 0.016);
+    } else if (fwd || right) {
       if (lockedNpcId !== null) unlockCamera(false);
       else clearBiomePressed();
       if (viewLabelEl.textContent !== 'Camera tự do') updateCamHeader('Camera tự do');
@@ -1124,6 +1274,7 @@ function loop(now) {
   state = session.state;
 
   world.render(state, dt);
+  if (firstPersonActive) drawFpvCompass();
   uiTime += rawDt; // real time, so the HUD stays fresh even on slow devices
   if (uiTime > 0.25) {
     renderUi();
@@ -1131,7 +1282,9 @@ function loop(now) {
   }
   if (messageTime && now > messageTime) {
     messageTime = 0;
-    hintEl.textContent = DEFAULT_HINT;
+    hintEl.textContent = firstPersonActive
+      ? 'Góc nhìn thứ 1: Kéo chuột hoặc WASD quay đầu nhìn quanh · Nháy đúp hoặc bấm R nhìn thẳng · V hoặc Esc về góc nhìn trên cao'
+      : DEFAULT_HINT;
   }
   requestAnimationFrame(loop);
 }
@@ -1141,9 +1294,19 @@ addEventListener('keydown', event => {
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) {
     event.preventDefault();
   }
+  if (event.code === 'KeyV' && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    event.preventDefault();
+    setFirstPersonMode(!firstPersonActive);
+    return;
+  }
+  if (event.code === 'KeyR' && !event.repeat && firstPersonActive && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    world.recenterFirstPerson();
+    return;
+  }
   if (event.code === 'Escape' && !event.repeat) {
     if (!deathEl.hidden) $('#death-later').click();
     else if (!bigmapEl.hidden) setBigMapOpen(false);
+    else if (firstPersonActive) setFirstPersonMode(false);
     else if (lockedNpcId !== null) unlockCamera();
     else if (!drawerEl.hidden) setDrawerOpen(false);
     else if (!rankPanelEl.hidden) setRankOpen(false);
@@ -1176,6 +1339,7 @@ for (const btn of document.querySelectorAll('[data-cam]')) {
 }
 
 unlockCamBtn.addEventListener('click', () => unlockCamera());
+fpvToggleEl.addEventListener('click', () => setFirstPersonMode(!firstPersonActive));
 minimapEl.addEventListener('click', () => setBigMapOpen(true));
 $('#bigmap-close').addEventListener('click', () => setBigMapOpen(false));
 bigmapEl.addEventListener('click', event => { if (event.target === bigmapEl) setBigMapOpen(false); });
@@ -1184,6 +1348,7 @@ bigmapCanvasEl.addEventListener('click', event => {
   lockedNpcId = null;
   clearBiomePressed();
   world.setCameraTarget({ mode: 'point', x: p.x, z: p.z });
+  if (firstPersonActive) syncFirstPersonUi(false);
   updateCamHeader('Camera tự do · bản đồ');
   setBigMapOpen(false);
   renderUi();
@@ -1331,6 +1496,7 @@ window.__GAME__ = {
   getPerf: () => ({ fps: currentFps, avgFrameMs: Number(avgFrameMs.toFixed(2)), ...world.getStats() }),
   lockCameraOnNpc,
   unlockCamera,
+  setFirstPersonMode,
   setDrawerOpen,
 };
 
