@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
-const [page, license, core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game, glb] = await Promise.all([
+const [page, license, core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game, glb, valley] = await Promise.all([
   read('client/index.html'),
   read('client/vendor/three/LICENSE.txt'),
   read('client/vendor/three/three.core.js'),
@@ -20,6 +20,7 @@ const [page, license, core, three, dqn, sim, commands, motion, homesteads, minim
   read('client/auth.mjs'),
   read('client/game.mjs'),
   readFile(new URL('client/model/bo-ho-trang-suong.glb', root)),
+  readFile(new URL('client/model/thung-lung-mindstead.glb', root)),
 ]);
 
 const source = JSON.stringify({ core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game }).replaceAll('<', '\\u003c');
@@ -29,6 +30,7 @@ const script = `<!--
 ${license}
 --><script type="module">
 globalThis.__MINDSTEAD_OFFLINE__=true;
+globalThis.__VALLEY_GLB_B64__=${JSON.stringify(gzipSync(valley).toString("base64"))};
 globalThis.__LAKE_GLB_B64__=${JSON.stringify(glbB64)};
 const source=${source};
 const urls=[];
@@ -65,7 +67,13 @@ try {
 
 const entry = /<script type="importmap">[^<]*<\/script>\r?\n<script type="module" src="\.\/game\.mjs"><\/script>/;
 if (!entry.test(page)) throw Error('Game entry point was not found in client/index.html');
-const built = page.replace(entry, () => script);
+let built = page.replace(entry, () => script);
+
+for (const map of ['lake','valley']) {
+  const path = 'map-previews/'+map+'.jpg';
+  const image = await readFile(new URL('client/'+path,root));
+  built = built.replace('./'+path, 'data:image/jpeg;base64,'+image.toString('base64'));
+}
 
 await mkdir(new URL('dist/', root), { recursive: true });
 await writeFile(new URL('dist/play.html', root), built);

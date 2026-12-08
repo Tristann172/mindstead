@@ -1,9 +1,9 @@
 import * as T from 'ben-three';
 import {
-  BIOMES, NODES, DAY_SECONDS, daylightAt, HAZARDS, ROCKSLIDE_BLOCK, hazardRadius, rockslideSite,
-  FORECAST_LEAD, forecastIn, WOLF_DENS, LOOK_COUNT, FIRST_PLAYER_NPC_ID,
+  BIOMES, NODES, VALLEY_NODES, centerFireAt, OUTPOST_FIRES, VALLEY_CAMP_FIRE, VALLEY_MINES, valleyGround, DAY_SECONDS, daylightAt, hazardsAt, ROCKSLIDE_BLOCK, hazardRadius, rockslideSite,
+  FORECAST_LEAD, forecastIn, WOLF_DENS, LOOK_COUNT, FIRST_PLAYER_NPC_ID, isDisasterActive, WILDFIRE_ZONES,
 } from '../shared/sim.mjs';
-import { ease } from './motion.mjs';
+import { ease, easeAngle, cameraYawForHeading } from './motion.mjs';
 import { createHomesteads } from './homesteads.mjs';
 
 const LIGHT_POOL_SIZE = 2;
@@ -22,14 +22,83 @@ const RIG_JOINTS = new Set([
   'Water bucket',
 ]);
 
-async function loadGlbBuffer() {
-  if (typeof globalThis.__LAKE_GLB_B64__ === 'string') {
-    const packed = Uint8Array.from(atob(globalThis.__LAKE_GLB_B64__), c => c.charCodeAt(0));
+async function loadGlbBuffer(valley = false) {
+  const packedModel = valley ? globalThis.__VALLEY_GLB_B64__ : globalThis.__LAKE_GLB_B64__;
+  if (typeof packedModel === 'string') {
+    const packed = Uint8Array.from(atob(packedModel), c => c.charCodeAt(0));
     return await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   }
-  const res = await fetch('./model/bo-ho-trang-suong.glb');
+  const res = await fetch(valley?'./model/thung-lung-mindstead.glb':'./model/bo-ho-trang-suong.glb');
   if (!res.ok) throw new Error(`Không tải được mô hình 3D (${res.status})`);
   return await res.arrayBuffer();
+}
+
+async function addValley(scene){
+  const data=await loadGlbBuffer(true);
+  const jsonLength=new DataView(data).getUint32(12,true);
+  const doc=JSON.parse(new TextDecoder().decode(new Uint8Array(data,20,jsonLength)));
+  function readAttribute(id){
+    const a=doc.accessors[id],v=doc.bufferViews[a.bufferView];
+    const type={5121:Uint8Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array}[a.componentType];
+    const dimensions={SCALAR:1,VEC3:3,VEC4:4}[a.type];
+    return new T.BufferAttribute(new type(data,28+jsonLength+v.byteOffset,a.count*dimensions),dimensions,a.normalized===true);
+  }
+  const materials=doc.materials.map(mat=>new T.MeshStandardMaterial({
+    vertexColors:true,
+    roughness:mat.pbrMetallicRoughness.roughnessFactor,
+    emissive:mat.emissiveFactor?new T.Color().fromArray(mat.emissiveFactor):0,
+    side:mat.doubleSided?T.DoubleSide:T.FrontSide,
+    transparent:mat.alphaMode==='BLEND',
+    depthWrite:mat.alphaMode!=='BLEND',
+    flatShading:mat.alphaMode!=='BLEND',
+  }));
+  const shapes=doc.meshes.map(mesh=>mesh.primitives.map(primitive=>{
+    const geo=new T.BufferGeometry();
+    for(const [semantic,name] of [['POSITION','position'],['NORMAL','normal'],['COLOR_0','color']]){
+      geo.setAttribute(name,readAttribute(primitive.attributes[semantic]));
+    }
+    geo.setIndex(readAttribute(primitive.indices));
+    return [geo,materials[primitive.material]];
+  }));
+  const v=new T.Vector3(),q=new T.Quaternion(),s=new T.Vector3(),matrix=new T.Matrix4();
+  function readNode(index){
+    const n=doc.nodes[index];
+    const group=new T.Group();
+    group.name=n.name;
+    if(n.translation)group.position.fromArray(n.translation);
+    if(n.rotation)group.quaternion.fromArray(n.rotation);
+    if(n.scale)group.scale.fromArray(n.scale);
+    if(n.mesh!==undefined)for(const [geometry,material] of shapes[n.mesh]){
+      const mesh=new T.Mesh(geometry,material);
+      mesh.castShadow=!material.transparent;
+      mesh.receiveShadow=true;
+      if(material.transparent)mesh.renderOrder=3;
+      group.add(mesh);
+    }
+    if(n.extras?.treeInstancing){
+      const batches=new Map();
+      for(const childId of n.children){
+        const child=doc.nodes[childId];
+        if(!batches.has(child.mesh))batches.set(child.mesh,[]);
+        batches.get(child.mesh).push(child);
+      }
+      for(const [mesh,children] of batches)for(const [geometry,material] of shapes[mesh]){
+        const batch=new T.InstancedMesh(geometry,material,children.length);
+        children.forEach((entry,i)=>{
+          v.fromArray(entry.translation);q.fromArray(entry.rotation);s.fromArray(entry.scale);
+          batch.setMatrixAt(i,matrix.compose(v,q,s));
+        });
+        batch.castShadow=batch.receiveShadow=true;
+        group.add(batch);
+      }
+    }else for(const child of n.children??[]){
+      if(!doc.nodes[child].extras?.previewOnly) group.add(readNode(child));
+    }
+    return group;
+  }
+  const map=readNode(doc.scenes[doc.scene].nodes[0]);
+  scene.add(map);
+
 }
 
 function bakeActorRig(root, jointMat) {
@@ -128,6 +197,9 @@ export async function createWorld(canvas, options = {}) {
   const base = 28 + jsonLen;
 
   const scene = new T.Scene();
+  const valley = options.mapId==="valley";
+  const floor = valley ? valleyGround : ()=>0;
+  if(valley) await addValley(scene);
   scene.background = new T.Color(0xc3c2cf);
   scene.fog = new T.Fog(0xd0cdcb, 95, 245);
 
@@ -140,6 +212,56 @@ export async function createWorld(canvas, options = {}) {
   renderer.toneMappingExposure = 1.08;
 
   const camera = new T.PerspectiveCamera(38, 1, 0.2, 420);
+  scene.add(camera);
+
+  // ---- First-person held torch (attached to camera, rises at dusk/night or when character carries a torch) ----
+  const fpvTorch = new T.Group();
+  const fpvHandle = new T.Mesh(
+    new T.CylinderGeometry(0.022, 0.028, 0.44, 7),
+    new T.MeshStandardMaterial({ color: 0x5c3c20, roughness: 0.95 })
+  );
+  fpvHandle.position.y = -0.14;
+  const fpvCollar = new T.Mesh(
+    new T.CylinderGeometry(0.032, 0.03, 0.055, 7),
+    new T.MeshStandardMaterial({ color: 0x3b3d42, roughness: 0.65, metalness: 0.3 })
+  );
+  fpvCollar.position.y = 0.075;
+  const fpvHead = new T.Mesh(
+    new T.CylinderGeometry(0.045, 0.032, 0.085, 7),
+    new T.MeshStandardMaterial({ color: 0x3d2315, emissive: 0x7c2908, emissiveIntensity: 0.9, roughness: 0.95 })
+  );
+  fpvHead.position.y = 0.135;
+  const fpvFlameOuter = new T.Mesh(
+    new T.ConeGeometry(0.056, 0.17, 7),
+    new T.MeshBasicMaterial({ color: 0xff8a22, transparent: true, opacity: 0.9, fog: false })
+  );
+  fpvFlameOuter.position.y = 0.245;
+  fpvFlameOuter.renderOrder = 2;
+  const fpvFlameInner = new T.Mesh(
+    new T.ConeGeometry(0.028, 0.105, 6),
+    new T.MeshBasicMaterial({ color: 0xfff3a8, fog: false })
+  );
+  fpvFlameInner.position.y = 0.22;
+  fpvFlameInner.renderOrder = 3;
+  const fpvHalo = new T.Mesh(
+    new T.SphereGeometry(0.11, 8, 6),
+    new T.MeshBasicMaterial({ color: 0xffa438, transparent: true, opacity: 0.24, blending: T.AdditiveBlending, depthWrite: false, fog: false })
+  );
+  fpvHalo.position.y = 0.25;
+  fpvHalo.renderOrder = 1;
+  const fpvEmberGeo = new T.OctahedronGeometry(0.0085, 0);
+  const fpvEmberMat = new T.MeshBasicMaterial({ color: 0xffcf64, fog: false });
+  const fpvEmbers = Array.from({ length: 3 }, (_, i) => {
+    const e = new T.Mesh(fpvEmberGeo, fpvEmberMat);
+    e.userData.seed = i * 2.1;
+    fpvTorch.add(e);
+    return e;
+  });
+  fpvTorch.add(fpvHandle, fpvCollar, fpvHead, fpvFlameOuter, fpvFlameInner, fpvHalo);
+  fpvTorch.position.set(0.32, -0.34, -0.56);
+  fpvTorch.rotation.set(0.16, 0.1, 0.18);
+  fpvTorch.visible = false;
+  camera.add(fpvTorch);
 
   const sky = new T.HemisphereLight(0xfaf2e4, 0x5c6e58, 0.95);
   const sun = new T.DirectionalLight(0xffe5ba, 2.65);
@@ -176,8 +298,9 @@ export async function createWorld(canvas, options = {}) {
       enabled: true,
     });
   }
-  addLocalLight('camp_fire', 'Bếp lửa', -1, 1.05, 2.0, 0xff8d32, 26, 12);
-  addLocalLight('camp_lantern', 'Trại vải, giường và đèn', -3.9, 2.18, 1.5, 0xffbd62, 7, 7);
+  const hearth=centerFireAt(options);
+  addLocalLight('camp_fire', 'Bếp lửa', hearth.x, 1.05, hearth.z, 0xff8d32, 26, 12);
+  if(!valley) addLocalLight('camp_lantern', 'Trại vải, giường và đèn', -3.9, 2.18, 1.5, 0xffbd62, 7, 7);
   addLocalLight('forest_fire', 'Rừng sâu phía Bắc', 0, 1.2, -58, 0xff993d, 20, 14);
   addLocalLight('gorge_brazier', 'Bãi đá và khe gió phía Tây', -58, 1.3, 0, 0xffa347, 22, 15);
   addLocalLight('marsh_lantern', 'Đầm lầy lau sậy phía Nam', -2.38, 1.95, 56, 0xffbc58, 18, 14);
@@ -280,7 +403,7 @@ export async function createWorld(canvas, options = {}) {
       rockslideGroup.add(rig(i, rockslideParts));
       continue;
     }
-    visit(i, identityMat);
+    if(!valley) visit(i, identityMat);
   }
 
   const tick = { value: 0 };
@@ -451,6 +574,17 @@ export async function createWorld(canvas, options = {}) {
       root.traverse(obj => { if (obj.isMesh && obj.material === actorJointMat) obj.material = mat; });
       root.scale.multiplyScalar(variant[1]);
     }
+    // ---- 3D character attachments: 🎒 Travel Bag, 🛡 Amulet halo, 🤒 Sickness orbs, 🤝 Assist aura ----
+    const bag = makeBagMesh();
+    bag.visible = false;
+    const amulet = makeAmuletMesh();
+    amulet.visible = false;
+    const sickFx = makeSickMesh();
+    sickFx.visible = false;
+    const assistRing = makeAssistRingMesh();
+    assistRing.visible = false;
+    root.add(bag, amulet, sickFx, assistRing);
+
     root.traverse(obj => {
       obj.userData.npcId = npc.id;
     });
@@ -476,6 +610,13 @@ export async function createWorld(canvas, options = {}) {
       rest,
       pouch: look === 0 ? named('Letter pouch') : null,
       bucket: look === 1 ? named('Water bucket') : null,
+      bag,
+      amulet,
+      sickFx,
+      assistRing,
+      lastRescuedUntil: npc.rescuedUntil || 0,
+      wasSick: Boolean(npc.sick),
+      hadAmulet: Boolean(npc.hasAmulet),
       phase: (npc.id % 9) * 0.7,
       cadence: 2,
       placed: false,
@@ -565,10 +706,10 @@ export async function createWorld(canvas, options = {}) {
   };
   const nodeRingGeo = new T.RingGeometry(1.55, 1.82, 28);
   const markersById = new Map(
-    NODES.filter(n => n.kind !== 'garden').map(node => {
+    (valley?VALLEY_NODES:NODES).filter(n => n.kind !== 'garden').map(node => {
       const ring = new T.Mesh(nodeRingGeo, new T.MeshBasicMaterial({ color: ringColors[node.kind] || 0xf3d28b, side: T.DoubleSide, transparent: true, opacity: 0.72 }));
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(node.x, 0.09, node.z);
+      ring.position.set(node.x, floor(node.x,node.z)+0.09, node.z);
       scene.add(ring);
       return [node.id, ring];
     })
@@ -628,7 +769,7 @@ export async function createWorld(canvas, options = {}) {
   const unitRing = new T.RingGeometry(0.93, 1, 48);
   function makeZone(x, z, color, label) {
     const g = new T.Group();
-    g.position.set(x, 0, z);
+    g.position.set(x, floor(x,z), z);
     const disc = new T.Mesh(unitDisc, new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.16, depthWrite: false, side: T.DoubleSide }));
     disc.rotation.x = -Math.PI / 2; disc.position.y = 0.11;
     const ring = new T.Mesh(unitRing, new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false, side: T.DoubleSide }));
@@ -640,7 +781,7 @@ export async function createWorld(canvas, options = {}) {
     return { group: g, disc, ring, tag };
   }
   const hazardColors = { bramble_hazard: 0xc23b2f, rockslide_hazard: 0xd07a2a, mud_hazard: 0x9a6a3a, ruins_mist_hazard: 0x7fa6d6 };
-  const hazardZones = HAZARDS.map(h => ({ h, ...makeZone(h.x, h.z, hazardColors[h.id] || 0xd84e3f, `⚠ ${h.name}`) }));
+  const hazardZones = hazardsAt(options).map(h => ({ h, ...makeZone(h.x, h.z, hazardColors[h.id] || 0xd84e3f, `⚠ ${h.name}`) }));
   const rockslideZone = makeZone(ROCKSLIDE_BLOCK.x, ROCKSLIDE_BLOCK.z, 0xff3b2a, '⛔ Đá lở chặn đường');
   rockslideZone.group.visible = false;
   // Forecast of a rockslide: an orange warning ring and pebbles rolling down.
@@ -709,6 +850,82 @@ export async function createWorld(canvas, options = {}) {
     return { root, head, tail, legs, phase: id * 1.7 };
   }
 
+  // ---- character gear & status 3D builders (bag, amulet, sickness, rescue aura) ----
+  const bagBodyGeo = new T.BoxGeometry(0.24, 0.44, 0.36);
+  const bagFlapGeo = new T.BoxGeometry(0.26, 0.14, 0.38);
+  const bagStrapGeo = new T.BoxGeometry(0.06, 0.42, 0.06);
+  const bagGourdGeo = new T.SphereGeometry(0.09, 7, 6);
+  const bagMat = new T.MeshStandardMaterial({ color: 0x9c723c, roughness: 0.9 });
+  const bagLeatherMat = new T.MeshStandardMaterial({ color: 0x5c3a1e, roughness: 0.85 });
+  const bagGourdMat = new T.MeshStandardMaterial({ color: 0xd9a74a, roughness: 0.7 });
+  function makeBagMesh() {
+    const g = new T.Group();
+    const body = new T.Mesh(bagBodyGeo, bagMat);
+    const flap = new T.Mesh(bagFlapGeo, bagLeatherMat);
+    flap.position.set(-0.01, 0.19, 0);
+    const gourd = new T.Mesh(bagGourdGeo, bagGourdMat);
+    gourd.position.set(0.02, -0.06, 0.22);
+    g.add(body, flap, gourd);
+    for (const sz of [-0.13, 0.13]) {
+      const strap = new T.Mesh(bagStrapGeo, bagLeatherMat);
+      strap.position.set(0.12, 0.03, sz);
+      g.add(strap);
+    }
+    g.position.set(-0.26, 1.06, 0);
+    return g;
+  }
+
+  const amuletHaloGeo = new T.TorusGeometry(0.5, 0.028, 6, 22);
+  const amuletGemGeo = new T.OctahedronGeometry(0.11, 0);
+  const amuletMat = new T.MeshBasicMaterial({ color: 0xffd86b, transparent: true, opacity: 0.85 });
+  const amuletGemMat = new T.MeshBasicMaterial({ color: 0xfff0a8 });
+  function makeAmuletMesh() {
+    const g = new T.Group();
+    const halo = new T.Mesh(amuletHaloGeo, amuletMat);
+    halo.rotation.x = Math.PI / 2;
+    const gem = new T.Mesh(amuletGemGeo, amuletGemMat);
+    gem.position.set(0.5, 0.05, 0);
+    g.add(halo, gem);
+    g.position.y = 0.98;
+    return g;
+  }
+
+  const sickRingGeo = new T.TorusGeometry(0.42, 0.045, 6, 18);
+  const sickOrbGeo = new T.SphereGeometry(0.11, 7, 7);
+  const sickGroundGeo = new T.RingGeometry(0.55, 1.05, 24);
+  sickGroundGeo.rotateX(-Math.PI / 2);
+  const sickMat = new T.MeshBasicMaterial({ color: 0x6ef542, transparent: true, opacity: 0.92 });
+  const sickMistMat = new T.MeshBasicMaterial({ color: 0x4fd938, transparent: true, opacity: 0.42, side: T.DoubleSide, depthWrite: false });
+  function makeSickMesh() {
+    const g = new T.Group();
+    const headFx = new T.Group();
+    const ring = new T.Mesh(sickRingGeo, sickMat);
+    ring.rotation.x = Math.PI / 2;
+    headFx.add(ring);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const orb = new T.Mesh(sickOrbGeo, sickMat);
+      orb.position.set(Math.cos(a) * 0.44, 0.16 * (i % 2 ? 1 : -0.5), Math.sin(a) * 0.44);
+      headFx.add(orb);
+    }
+    headFx.position.y = 2.3;
+    const groundRing = new T.Mesh(sickGroundGeo, sickMistMat);
+    groundRing.position.y = 0.13;
+    g.add(headFx, groundRing);
+    g.userData.headFx = headFx;
+    g.userData.groundRing = groundRing;
+    return g;
+  }
+
+  const assistRingGeo = new T.RingGeometry(0.58, 0.82, 24);
+  assistRingGeo.rotateX(-Math.PI / 2);
+  const assistRingMat = new T.MeshBasicMaterial({ color: 0xffc857, transparent: true, opacity: 0.78, side: T.DoubleSide, depthWrite: false });
+  function makeAssistRingMesh() {
+    const m = new T.Mesh(assistRingGeo, assistRingMat);
+    m.position.y = 0.14;
+    return m;
+  }
+
   // ---- torches carried by characters while wolves are out ----
   const torchStickGeo = new T.CylinderGeometry(0.04, 0.05, 0.75, 6);
   const torchStickMat = new T.MeshStandardMaterial({ color: 0x5c3d22, roughness: 1 });
@@ -756,8 +973,15 @@ export async function createWorld(canvas, options = {}) {
     return g;
   }
 
+  if(valley){
+    for(const fire of OUTPOST_FIRES.slice(1)) makeSmallFire().position.set(fire.x,floor(fire.x,fire.z),fire.z);
+    addLocalLight("valley_camp","Lửa trại",VALLEY_CAMP_FIRE.x,1.1,VALLEY_CAMP_FIRE.z,0xff993d,22,12);
+    for(const mine of VALLEY_MINES) addLocalLight(mine.id,mine.name,mine.x,2.18,mine.z,0xffb552,7,6);
+    for(const light of LIGHT_INVENTORY) light.y+=floor(light.x,light.z);
+  }
+
   // Plots & houses, centre seats, extra fruit bushes / wood piles, polluted lakes.
-  const homesteads = createHomesteads(scene, makeLabel);
+  const homesteads = createHomesteads(scene, makeLabel, floor, valley);
 
   // Graves for characters that died (hidden body, small stone marker where they fell).
   const graveGeo = new T.BoxGeometry(0.7, 1.0, 0.22);
@@ -776,6 +1000,153 @@ export async function createWorld(canvas, options = {}) {
     scene.add(g);
     gravePool.push(g);
     return g;
+  }
+
+  // ---- ❄️ Winter 3D Snowfall (single draw-call THREE.Points around camera focus) ----
+  const SNOW_COUNT = 420;
+  const SNOW_SPAN = 130;
+  const SNOW_TOP = 26;
+  const snowPos = new Float32Array(SNOW_COUNT * 3);
+  const snowSeed = new Float32Array(SNOW_COUNT);
+  for (let i = 0; i < SNOW_COUNT; i++) {
+    snowPos[i * 3] = (Math.random() - 0.5) * SNOW_SPAN;
+    snowPos[i * 3 + 1] = Math.random() * SNOW_TOP;
+    snowPos[i * 3 + 2] = (Math.random() - 0.5) * SNOW_SPAN;
+    snowSeed[i] = Math.random() * Math.PI * 2;
+  }
+  const snowGeo = new T.BufferGeometry();
+  snowGeo.setAttribute('position', new T.BufferAttribute(snowPos, 3));
+  const snowMat = new T.PointsMaterial({ color: 0xf2f8ff, size: 0.38, transparent: true, opacity: 0.85, depthWrite: false });
+  const snowPoints = new T.Points(snowGeo, snowMat);
+  snowPoints.frustumCulled = false;
+  snowPoints.visible = false;
+  scene.add(snowPoints);
+
+  // ---- 🤒 Plague 3D Toxic Miasma Spores (swirling luminous green spores across the village) ----
+  const SPORE_COUNT = 280;
+  const SPORE_SPAN = 115;
+  const SPORE_TOP = 11;
+  const sporePos = new Float32Array(SPORE_COUNT * 3);
+  const sporeSeed = new Float32Array(SPORE_COUNT);
+  for (let i = 0; i < SPORE_COUNT; i++) {
+    sporePos[i * 3] = (Math.random() - 0.5) * SPORE_SPAN;
+    sporePos[i * 3 + 1] = 0.3 + Math.random() * SPORE_TOP;
+    sporePos[i * 3 + 2] = (Math.random() - 0.5) * SPORE_SPAN;
+    sporeSeed[i] = Math.random() * Math.PI * 2;
+  }
+  const sporeGeo = new T.BufferGeometry();
+  sporeGeo.setAttribute('position', new T.BufferAttribute(sporePos, 3));
+  const sporeMat = new T.PointsMaterial({ color: 0x8af752, size: 0.52, transparent: true, opacity: 0.82, depthWrite: false });
+  const sporePoints = new T.Points(sporeGeo, sporeMat);
+  sporePoints.frustumCulled = false;
+  sporePoints.visible = false;
+  scene.add(sporePoints);
+
+  // ---- 🌧 3D Rain streaks (shown during Storm & Flood for rich wet atmosphere) ----
+  const RAIN_COUNT = 240;
+  const RAIN_SPAN = 110;
+  const RAIN_TOP = 26;
+  const rainPos = new Float32Array(RAIN_COUNT * 6);
+  const rainDrops = Array.from({ length: RAIN_COUNT }, () => ({
+    x: (Math.random() - 0.5) * RAIN_SPAN,
+    y: Math.random() * RAIN_TOP,
+    z: (Math.random() - 0.5) * RAIN_SPAN,
+    spd: 22 + Math.random() * 10,
+  }));
+  const rainGeo = new T.BufferGeometry();
+  rainGeo.setAttribute('position', new T.BufferAttribute(rainPos, 3));
+  const rainMat = new T.LineBasicMaterial({ color: 0xbfe2f5, transparent: true, opacity: 0.45 });
+  const rainLines = new T.LineSegments(rainGeo, rainMat);
+  rainLines.frustumCulled = false;
+  rainLines.visible = false;
+  scene.add(rainLines);
+
+  // ---- 🔥 Wildfire 3D Rising Glowing Sparks / Embers + Flickering Firelight ----
+  const EMBER_COUNT = 320;
+  const EMBER_SPAN = 90;
+  const EMBER_TOP = 18;
+  const emberPos = new Float32Array(EMBER_COUNT * 3);
+  const emberSeed = new Float32Array(EMBER_COUNT);
+  for (let i = 0; i < EMBER_COUNT; i++) {
+    emberPos[i * 3] = (Math.random() - 0.5) * EMBER_SPAN;
+    emberPos[i * 3 + 1] = 0.2 + Math.random() * EMBER_TOP;
+    emberPos[i * 3 + 2] = (Math.random() - 0.5) * EMBER_SPAN;
+    emberSeed[i] = Math.random() * Math.PI * 2;
+  }
+  const emberGeo = new T.BufferGeometry();
+  emberGeo.setAttribute('position', new T.BufferAttribute(emberPos, 3));
+  const emberMat = new T.PointsMaterial({ color: 0xffa838, size: 0.44, transparent: true, opacity: 0.92, blending: T.AdditiveBlending, depthWrite: false });
+  const emberPoints = new T.Points(emberGeo, emberMat);
+  emberPoints.frustumCulled = false;
+  emberPoints.visible = false;
+  scene.add(emberPoints);
+
+  const wildfireLight = new T.PointLight(0xff6b20, 0, 62, 1.5);
+  wildfireLight.position.set(0, 7, -48);
+  scene.add(wildfireLight);
+  const wfZoneCenters = Object.fromEntries(WILDFIRE_ZONES.map(z => {
+    const pts = z.nodes.map(id => (valley?VALLEY_NODES:NODES).find(n => n.id === id)).filter(Boolean);
+    const n = pts.length || 1;
+    return [z.id, { x: pts.reduce((a, p) => a + p.x, 0) / n, z: pts.reduce((a, p) => a + p.z, 0) / n }];
+  }));
+
+  // ---- 🤝 Rescue & 🏥 Clinic 3D Active Link Beams + One-shot Healing/Amulet Shockwave Bursts ----
+  const linkPool = [];
+  const targetRingGeo = new T.RingGeometry(0.65, 0.95, 24);
+  targetRingGeo.rotateX(-Math.PI / 2);
+  const sparkleGeo = new T.OctahedronGeometry(0.11, 0);
+  function getAssistLink(i) {
+    if (linkPool[i]) return linkPool[i];
+    const lineGeo = new T.BufferGeometry();
+    lineGeo.setAttribute('position', new T.BufferAttribute(new Float32Array(24), 3)); // 8 arc points
+    const lineMat = new T.LineBasicMaterial({ color: 0xffd066, transparent: true, opacity: 0.85 });
+    const line = new T.Line(lineGeo, lineMat);
+    const ringMat = new T.MeshBasicMaterial({ color: 0xffd066, transparent: true, opacity: 0.78, side: T.DoubleSide, depthWrite: false });
+    const ring = new T.Mesh(targetRingGeo, ringMat);
+    const sparkMat = new T.MeshBasicMaterial({ color: 0xffe48a, transparent: true, opacity: 0.9 });
+    const sparks = Array.from({ length: 4 }, () => {
+      const sp = new T.Mesh(sparkleGeo, sparkMat);
+      scene.add(sp);
+      return sp;
+    });
+    scene.add(line, ring);
+    const item = { line, lineGeo, lineMat, ring, ringMat, sparks, sparkMat };
+    linkPool.push(item);
+    return item;
+  }
+
+  const burstRingGeo = new T.RingGeometry(0.45, 0.78, 28);
+  burstRingGeo.rotateX(-Math.PI / 2);
+  const burstPillarGeo = new T.CylinderGeometry(0.55, 0.75, 2.8, 16, 1, true);
+  const burstPool = Array.from({ length: 8 }, () => {
+    const g = new T.Group();
+    const ringMat = new T.MeshBasicMaterial({ color: 0x7df5a8, transparent: true, opacity: 0, side: T.DoubleSide, depthWrite: false });
+    const pillarMat = new T.MeshBasicMaterial({ color: 0xffe07d, transparent: true, opacity: 0, side: T.DoubleSide, depthWrite: false });
+    const ring = new T.Mesh(burstRingGeo, ringMat);
+    ring.position.y = 0.16;
+    const pillar = new T.Mesh(burstPillarGeo, pillarMat);
+    pillar.position.y = 1.4;
+    const orbs = Array.from({ length: 6 }, () => new T.Mesh(sparkleGeo, pillarMat));
+    g.add(ring, pillar, ...orbs);
+    g.visible = false;
+    scene.add(g);
+    return { g, ring, ringMat, pillar, pillarMat, orbs, age: 0, duration: 1.6, active: false };
+  });
+  let burstCursor = 0;
+  function spawnBurst(x, z, kind = 'rescue') {
+    const b = burstPool[burstCursor++ % burstPool.length];
+    const colors = {
+      rescue: [0x6ef29e, 0xffd866],
+      cure: [0x3fe8b8, 0x8efae0],
+      amulet: [0xffc94a, 0xfff3a8],
+    }[kind] || [0x6ef29e, 0xffd866];
+    b.ringMat.color.setHex(colors[0]);
+    b.pillarMat.color.setHex(colors[1]);
+    b.g.position.set(x, floor(x,z), z);
+    b.age = 0;
+    b.duration = kind === 'amulet' ? 1.9 : 1.6;
+    b.active = true;
+    b.g.visible = true;
   }
 
   // Drifting leaves & solar orb
@@ -800,6 +1171,18 @@ export async function createWorld(canvas, options = {}) {
   let cameraTarget = { mode: 'free' };
   let biomeFlyGoal = null;
   let snapNextFrame = true;
+  let firstPerson = false;
+  let fpBaseHeading = 0;
+  let fpLookYaw = 0;
+  let fpLookPitch = -0.05;
+  let fpTargetFov = 68;
+  let fpCurrentFov = 38;
+  let fpEyeY = 1.68;
+  let fpTorchLift = 0;
+  let fpSnapHeading = true;
+  const fpLookTarget = new T.Vector3();
+  const fpTorchWorld = new T.Vector3();
+  const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   let needsResize = true;
   let lastW = 0;
   let lastH = 0;
@@ -823,15 +1206,23 @@ export async function createWorld(canvas, options = {}) {
     camera.updateProjectionMatrix();
   }
 
+  function exitFirstPerson() {
+    if (!firstPerson) return;
+    firstPerson = false;
+    options?.onFirstPersonChange?.(false);
+  }
+
   function setCameraTarget(target) {
     if (!target || target.mode === 'free') {
       cameraTarget = { mode: 'free' };
       biomeFlyGoal = null;
+      exitFirstPerson();
       return;
     }
     if (target.mode === 'point') {
       cameraTarget = { mode: 'free' };
       biomeFlyGoal = { x: Number(target.x) || 0, z: Number(target.z) || 0 };
+      exitFirstPerson();
       dist = 30;
       return;
     }
@@ -839,14 +1230,41 @@ export async function createWorld(canvas, options = {}) {
       const biome = biomeById.get(target.id) || BIOMES[0];
       cameraTarget = { mode: 'free' };
       biomeFlyGoal = { x: biome.x, z: biome.z };
+      exitFirstPerson();
       yaw = -0.105;
       pitch = 0.44;
       dist = target.id === 'lake_camp' ? 42 : 34;
       return;
     }
-    cameraTarget = { mode: 'npc', id: Number(target.id) || 0 };
+    const nextId = Number(target.id) || 0;
+    if (cameraTarget.mode !== 'npc' || cameraTarget.id !== nextId) fpSnapHeading = true;
+    cameraTarget = { mode: 'npc', id: nextId };
     biomeFlyGoal = null;
     dist = Math.min(dist, 26);
+  }
+
+  function setFirstPerson(enabled) {
+    const next = Boolean(enabled);
+    if (next && cameraTarget.mode !== 'npc') return false;
+    if (next && !firstPerson) {
+      fpLookYaw = 0;
+      fpLookPitch = -0.05;
+      fpSnapHeading = true;
+      snapNextFrame = true;
+    }
+    firstPerson = next;
+    return firstPerson;
+  }
+
+  function turnFirstPerson(dyaw, dpitch, dt) {
+    if (!firstPerson || !dt) return;
+    fpLookYaw += dyaw * 2.1 * dt;
+    fpLookPitch = Math.max(-0.68, Math.min(0.58, fpLookPitch + dpitch * 1.45 * dt));
+  }
+
+  function recenterFirstPerson() {
+    fpLookYaw = 0;
+    fpLookPitch = -0.05;
   }
 
   function panCamera(forward, right, dt) {
@@ -861,9 +1279,9 @@ export async function createWorld(canvas, options = {}) {
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
     const panSpeed = Math.max(15, camDist * 0.72) * dt;
-    focus.x = Math.max(-92, Math.min(92, focus.x + (fwdX * nf + rightX * nr) * panSpeed));
-    focus.z = Math.max(-88, Math.min(88, focus.z + (fwdZ * nf + rightZ * nr) * panSpeed));
-    focus.y = 1.45;
+    focus.x = Math.max(valley?-96:-92, Math.min(valley?96:92, focus.x + (fwdX * nf + rightX * nr) * panSpeed));
+    focus.z = Math.max(-88, Math.min(valley?95:88, focus.z + (fwdZ * nf + rightZ * nr) * panSpeed));
+    focus.y = floor(focus.x,focus.z)+1.45;
   }
 
   function render(state, dt) {
@@ -891,7 +1309,7 @@ export async function createWorld(canvas, options = {}) {
     const rs = rockslideSite(state);
     rockslideHolder.visible = Boolean(rs);
     if (rs) {
-      rockslideHolder.position.set(rs.x, 0, rs.z);
+      rockslideHolder.position.set(rs.x, floor(rs.x,rs.z), rs.z);
       rockslideHolder.scale.setScalar(rs.radius / ROCKSLIDE_BLOCK.radius);
       rockslideHolder.rotation.y = ((rs.x * 0.37 + rs.z * 0.11) % 6.283);
     }
@@ -906,7 +1324,7 @@ export async function createWorld(canvas, options = {}) {
     }
     rockslideZone.group.visible = Boolean(rs);
     if (rs) {
-      rockslideZone.group.position.set(rs.x, 0, rs.z);
+      rockslideZone.group.position.set(rs.x, floor(rs.x,rs.z), rs.z);
       relabel(rockslideZone, `⛔ Đá lở · ${rs.name}`, '#ff3b2a');
       const r = rs.radius + 1;
       rockslideZone.disc.scale.setScalar(r);
@@ -918,10 +1336,10 @@ export async function createWorld(canvas, options = {}) {
     // Signs before an incident: how close it is (0 = just noticed, 1 = about to start).
     const forecast = state.forecast || null;
     const pre = forecast ? 1 - Math.min(1, forecastIn(state) / FORECAST_LEAD) : 0;
-    const warnSite = forecast?.type === 'rockslide' ? forecast.site : null;
+    const warnSite = !valley && forecast?.type === 'rockslide' ? forecast.site : null;
     rockWarnZone.group.visible = Boolean(warnSite);
     if (warnSite) {
-      rockWarnZone.group.position.set(warnSite.x, 0, warnSite.z);
+      rockWarnZone.group.position.set(warnSite.x, floor(warnSite.x,warnSite.z), warnSite.z);
       relabel(rockWarnZone, `⚠ Sắp đá lở · ${warnSite.name}`, '#ffa22a');
       const r = warnSite.radius + 1;
       rockWarnZone.disc.scale.setScalar(r);
@@ -948,7 +1366,7 @@ export async function createWorld(canvas, options = {}) {
       const m = getBeaconMesh(i);
       const b = state.beacons[i];
       m.visible = true;
-      m.position.set(b.x, 0, b.z);
+      m.position.set(b.x, floor(b.x,b.z), b.z);
     }
 
     for (let i = 0; i < leaves.length; i++) {
@@ -965,7 +1383,7 @@ export async function createWorld(canvas, options = {}) {
       if (!npc.dead) continue;
       const g = getGrave(graves++);
       g.visible = true;
-      g.position.set(npc.x, 0, npc.z);
+      g.position.set(npc.x, floor(npc.x,npc.z), npc.z);
     }
     for (let i = graves; i < gravePool.length; i++) gravePool[i].visible = false;
     for (let i = 0; i < state.npcs.length; i++) {
@@ -984,17 +1402,59 @@ export async function createWorld(canvas, options = {}) {
         visual.fire.visible = smallFire;
         if (smallFire) {
           // Between the character's spot and the centre, so it does not move when the character turns.
-          const dx = -restSpot.x, dz = 3 - restSpot.z, d = Math.hypot(dx, dz) || 1;
-          visual.fire.position.set(restSpot.x + (dx / d) * 1.1, 0, restSpot.z + (dz / d) * 1.1);
+          const dx = (valley ? hearth.x : 0) - restSpot.x, dz = (valley ? hearth.z : 3) - restSpot.z, d = Math.hypot(dx, dz) || 1;
+          visual.fire.position.set(restSpot.x + (dx / d) * 1.1, floor(restSpot.x,restSpot.z), restSpot.z + (dz / d) * 1.1);
           visual.fire.userData.flame.scale.set(1, 0.8 + 0.3 * Math.sin(elapsed * 11 + npc.id * 1.7), 1);
         }
       }
-      if (npc.dead) { hitbox.position.y = -60; continue; }
+      if (npc.dead) {
+        visual.bag.visible = false;
+        visual.amulet.visible = false;
+        visual.sickFx.visible = false;
+        visual.assistRing.visible = false;
+        visual.wasSick = false;
+        visual.hadAmulet = false;
+        hitbox.position.y = -60;
+        continue;
+      }
+      // One-shot 3D shockwave bursts on rescue, cure, or Amulet shatter!
+      if ((npc.rescuedUntil || 0) > (visual.lastRescuedUntil || 0) + 1) {
+        if (visual.placed) spawnBurst(npc.x, npc.z, 'rescue');
+        visual.lastRescuedUntil = npc.rescuedUntil || 0;
+      } else if ((npc.rescuedUntil || 0) < (visual.lastRescuedUntil || 0)) {
+        visual.lastRescuedUntil = npc.rescuedUntil || 0;
+      }
+      if (visual.wasSick && !npc.sick && visual.placed) spawnBurst(npc.x, npc.z, 'cure');
+      visual.wasSick = Boolean(npc.sick);
+      if (visual.hadAmulet && !npc.hasAmulet && visual.placed) spawnBurst(npc.x, npc.z, 'amulet');
+      visual.hadAmulet = Boolean(npc.hasAmulet);
+
+      // Update attached 3D gear & status FX on the character.
+      visual.bag.visible = Boolean(npc.hasBag);
+      visual.amulet.visible = Boolean(npc.hasAmulet);
+      if (visual.amulet.visible) {
+        visual.amulet.rotation.y = elapsed * 2.2 + npc.id;
+        visual.amulet.position.y = 0.98 + 0.05 * Math.sin(elapsed * 3.1 + npc.id);
+      }
+      visual.sickFx.visible = Boolean(npc.sick);
+      if (visual.sickFx.visible) {
+        const hf = visual.sickFx.userData.headFx;
+        hf.rotation.y = elapsed * 3.0 + npc.id;
+        hf.position.y = 2.3 + 0.09 * Math.sin(elapsed * 4.4 + npc.id);
+        const gr = visual.sickFx.userData.groundRing;
+        gr.scale.setScalar(0.9 + 0.18 * Math.sin(elapsed * 3.8 + npc.id));
+      }
+      const helping = Boolean(npc.task?.startsWith('assist:') || npc.task?.startsWith('clinic:'));
+      visual.assistRing.visible = helping;
+      if (helping) {
+        const sc = 0.92 + 0.16 * Math.sin(elapsed * 6 + npc.id);
+        visual.assistRing.scale.setScalar(sc);
+      }
       if (npc.torch > 0) {
         if (!visual.torch) visual.torch = makeTorch();
         const h = npc.heading, t = visual.torch;
         t.visible = true;
-        t.position.set(npc.x + Math.cos(h) * 0.25 - Math.sin(h) * 0.42, 1.25, npc.z + Math.sin(h) * 0.25 + Math.cos(h) * 0.42);
+        t.position.set(npc.x + Math.cos(h) * 0.25 - Math.sin(h) * 0.42, floor(npc.x,npc.z)+1.25, npc.z + Math.sin(h) * 0.25 + Math.cos(h) * 0.42);
         t.userData.flame.scale.set(1, 0.85 + 0.25 * Math.sin(elapsed * 13 + npc.id), 1);
       }
       const motion = state.finished ? 'idle' : npc.phase;
@@ -1016,8 +1476,8 @@ export async function createWorld(canvas, options = {}) {
       root.position.z = npc.z;
       root.rotation.set(0, -npc.heading, 0);
       visual.placed = true;
-      root.position.y = ease(root.position.y, 0.08 + (actuallyMoving ? Math.abs(cycle) * 0.04 * moveFactor : working && !resting ? 0.008 * reach : 0), 10, dt);
-      hitbox.position.set(root.position.x, 1.25, root.position.z);
+      root.position.y = ease(root.position.y, floor(root.position.x,root.position.z)+0.08 + (actuallyMoving ? Math.abs(cycle) * 0.04 * moveFactor : working && !resting ? 0.008 * reach : 0), 10, dt);
+      hitbox.position.set(root.position.x, root.position.y+1.25, root.position.z);
       if (joints.Chest) joints.Chest.position.y = ease(joints.Chest.position.y, actuallyMoving ? 0.13 * Math.abs(cycle) * moveFactor : 0.08 * cycle, 6, dt);
       limb('Chest', actuallyMoving ? -0.055 * moveFactor : working && !resting ? -0.085 : 0.012 * cycle);
       limb('Head', actuallyMoving ? 0.025 * cycle * moveFactor : working ? -0.035 : 0.018 * cycle);
@@ -1043,6 +1503,179 @@ export async function createWorld(canvas, options = {}) {
       if (visual.pouch) visual.pouch.rotation.z = ease(visual.pouch.rotation.z, actuallyMoving ? 0.07 * cycle * moveFactor : 0.015 * cycle, 7, dt);
     }
 
+    // Active rescue & clinic healing links (glowing arc + target ring + rising sparkles)
+    let usedLinks = 0;
+    const npcById = new Map(state.npcs.map(n => [n.id, n]));
+    for (const npc of state.npcs) {
+      if (npc.dead || !npc.task) continue;
+      let target = null;
+      let isClinicLink = false;
+      if (npc.task.startsWith('assist:')) {
+        target = npcById.get(Number(npc.task.split(':')[1]));
+      } else if (npc.task.startsWith('clinic:')) {
+        const reqId = Number(npc.task.split(':')[1]);
+        const req = (state.clinicRequests || []).find(r => r.id === reqId);
+        if (req) target = npcById.get(req.patientId);
+        isClinicLink = true;
+      }
+      if (!target || target.dead) continue;
+      const link = getAssistLink(usedLinks++);
+      const col = isClinicLink ? 0x3ef0b8 : 0xffcc55;
+      link.lineMat.color.setHex(col);
+      link.ringMat.color.setHex(col);
+      link.sparkMat.color.setHex(isClinicLink ? 0x9cfce0 : 0xffe896);
+      link.ring.visible = true;
+      link.ring.position.set(target.x, floor(target.x,target.z)+.14, target.z);
+      link.ring.scale.setScalar(0.9 + 0.18 * Math.sin(elapsed * 6.5));
+      const d = Math.hypot(target.x - npc.x, target.z - npc.z);
+      link.line.visible = d < 28;
+      if (link.line.visible) {
+        const arr = link.lineGeo.attributes.position.array;
+        const arch = Math.min(3.2, 0.8 + d * 0.12);
+        for (let k = 0; k < 8; k++) {
+          const t = k / 7;
+          arr[k * 3] = npc.x + (target.x - npc.x) * t;
+          arr[k * 3 + 1] = 1.15 + Math.sin(t * Math.PI) * arch + floor(npc.x,npc.z)*(1-t)+floor(target.x,target.z)*t;
+          arr[k * 3 + 2] = npc.z + (target.z - npc.z) * t;
+        }
+        link.lineGeo.attributes.position.needsUpdate = true;
+      }
+      const showSparks = isClinicLink ? d < 5 : d < 6;
+      for (let k = 0; k < link.sparks.length; k++) {
+        const sp = link.sparks[k];
+        sp.visible = showSparks;
+        if (!showSparks) continue;
+        const t = (elapsed * 0.9 + k / link.sparks.length) % 1;
+        const a = elapsed * 3.2 + k * (Math.PI / 2);
+        sp.position.set(target.x + Math.cos(a) * 0.65, floor(target.x,target.z)+0.4+t*2.1, target.z + Math.sin(a) * 0.65);
+        sp.rotation.y = elapsed * 5 + k;
+        sp.scale.setScalar(1.1 - t * 0.6);
+      }
+    }
+    for (let i = usedLinks; i < linkPool.length; i++) {
+      linkPool[i].line.visible = false;
+      linkPool[i].ring.visible = false;
+      for (const sp of linkPool[i].sparks) sp.visible = false;
+    }
+
+    // One-shot shockwave bursts (rescue / cure / amulet shatter)
+    for (const b of burstPool) {
+      if (!b.active) continue;
+      b.age += dt;
+      if (b.age >= b.duration) { b.active = false; b.g.visible = false; continue; }
+      const t = b.age / b.duration;
+      const fade = 1 - t;
+      b.ring.scale.setScalar(0.8 + t * 3.8);
+      b.ringMat.opacity = fade * 0.88;
+      b.pillar.scale.set(0.8 + t * 0.7, 0.7 + t * 0.6, 0.8 + t * 0.7);
+      b.pillarMat.opacity = fade * fade * 0.55;
+      for (let k = 0; k < b.orbs.length; k++) {
+        const a = (k / b.orbs.length) * Math.PI * 2 + t * 3.5;
+        const r = 0.5 + t * 1.4;
+        b.orbs[k].position.set(Math.cos(a) * r, 0.35 + t * 2.7, Math.sin(a) * r);
+        b.orbs[k].scale.setScalar(1.2 * fade);
+      }
+    }
+
+    // ❄️ Winter snowfall, 🤒 Plague miasma spores, 🌧 Flood/Storm rain
+    const isWinter = isDisasterActive(state, 'winter');
+    const preWinter = !isWinter && Boolean(state.disasters?.forecast?.winter);
+    const isWildfire = isDisasterActive(state, 'wildfire');
+    const isPlague = isDisasterActive(state, 'plague');
+    const prePlague = !isPlague && Boolean(state.disasters?.forecast?.plague);
+    const isFlood = isDisasterActive(state, 'flood');
+    snowPoints.visible = isWinter || preWinter;
+    if (snowPoints.visible) {
+      snowMat.opacity = isWinter ? 0.86 : 0.35;
+      snowMat.size = isWinter ? 0.42 : 0.28;
+      const fallSpeed = isWinter ? 5.6 : 2.8;
+      const half = SNOW_SPAN / 2;
+      for (let i = 0; i < SNOW_COUNT; i++) {
+        const ix = i * 3;
+        snowPos[ix] += Math.sin(elapsed * 0.9 + snowSeed[i]) * dt * (isWinter ? 2.4 : 1.0);
+        snowPos[ix + 1] -= fallSpeed * dt;
+        snowPos[ix + 2] += Math.cos(elapsed * 0.7 + snowSeed[i]) * dt * 1.2;
+        if (snowPos[ix + 1] < 0) snowPos[ix + 1] += SNOW_TOP;
+        // Wrap around camera focus so snow always surrounds wherever you look!
+        const dx = snowPos[ix] - focus.x;
+        const dz = snowPos[ix + 2] - focus.z;
+        if (dx > half) snowPos[ix] -= SNOW_SPAN; else if (dx < -half) snowPos[ix] += SNOW_SPAN;
+        if (dz > half) snowPos[ix + 2] -= SNOW_SPAN; else if (dz < -half) snowPos[ix + 2] += SNOW_SPAN;
+      }
+      snowGeo.attributes.position.needsUpdate = true;
+    }
+
+    sporePoints.visible = isPlague || prePlague;
+    if (sporePoints.visible) {
+      sporeMat.opacity = isPlague ? 0.72 + 0.18 * Math.sin(elapsed * 2.4) : 0.32;
+      sporeMat.size = isPlague ? 0.56 : 0.36;
+      const half = SPORE_SPAN / 2;
+      for (let i = 0; i < SPORE_COUNT; i++) {
+        const ix = i * 3;
+        sporePos[ix] += Math.sin(elapsed * 1.1 + sporeSeed[i]) * dt * 1.5;
+        sporePos[ix + 1] += dt * (0.65 + 0.35 * Math.sin(sporeSeed[i]));
+        sporePos[ix + 2] += Math.cos(elapsed * 0.9 + sporeSeed[i]) * dt * 1.5;
+        if (sporePos[ix + 1] > SPORE_TOP) sporePos[ix + 1] = 0.3;
+        const dx = sporePos[ix] - focus.x;
+        const dz = sporePos[ix + 2] - focus.z;
+        if (dx > half) sporePos[ix] -= SPORE_SPAN; else if (dx < -half) sporePos[ix] += SPORE_SPAN;
+        if (dz > half) sporePos[ix + 2] -= SPORE_SPAN; else if (dz < -half) sporePos[ix + 2] += SPORE_SPAN;
+      }
+      sporeGeo.attributes.position.needsUpdate = true;
+    }
+
+    rainLines.visible = isStorm || isFlood;
+    if (rainLines.visible) {
+      rainMat.opacity = isStorm ? 0.52 : 0.38;
+      const half = RAIN_SPAN / 2;
+      const slantX = isStorm ? 0.55 : 0.25;
+      for (let i = 0; i < RAIN_COUNT; i++) {
+        const d = rainDrops[i];
+        d.x += slantX * d.spd * dt * 0.25;
+        d.y -= d.spd * dt;
+        if (d.y < 0) d.y += RAIN_TOP;
+        const dx = d.x - focus.x;
+        const dz = d.z - focus.z;
+        if (dx > half) d.x -= RAIN_SPAN; else if (dx < -half) d.x += RAIN_SPAN;
+        if (dz > half) d.z -= RAIN_SPAN; else if (dz < -half) d.z += RAIN_SPAN;
+        const k = i * 6;
+        rainPos[k] = d.x; rainPos[k + 1] = d.y; rainPos[k + 2] = d.z;
+        rainPos[k + 3] = d.x - slantX; rainPos[k + 4] = d.y + 1.35; rainPos[k + 5] = d.z;
+      }
+      rainGeo.attributes.position.needsUpdate = true;
+    }
+
+    const preWildfire = !isWildfire && Boolean(state.disasters?.forecast?.wildfire);
+    emberPoints.visible = isWildfire || preWildfire;
+    if (emberPoints.visible) {
+      const wfId = state.disasters?.active?.wildfire?.zone || state.disasters?.forecast?.wildfire?.zone;
+      const center = wfZoneCenters[wfId] || { x: focus.x, z: focus.z };
+      emberMat.opacity = isWildfire ? 0.8 + 0.18 * Math.sin(elapsed * 8) : 0.38;
+      emberMat.size = isWildfire ? 0.48 : 0.3;
+      const half = EMBER_SPAN / 2;
+      const rise = isWildfire ? 3.4 : 1.4;
+      for (let i = 0; i < EMBER_COUNT; i++) {
+        const ix = i * 3;
+        emberPos[ix] += (1.6 + Math.sin(elapsed * 2.1 + emberSeed[i]) * 1.8) * dt;
+        emberPos[ix + 1] += (rise + Math.sin(emberSeed[i] * 3) * 1.1) * dt;
+        emberPos[ix + 2] += (0.8 + Math.cos(elapsed * 1.7 + emberSeed[i]) * 1.4) * dt;
+        if (emberPos[ix + 1] > EMBER_TOP) emberPos[ix + 1] = 0.25;
+        const dx = emberPos[ix] - center.x;
+        const dz = emberPos[ix + 2] - center.z;
+        if (dx > half) emberPos[ix] -= EMBER_SPAN; else if (dx < -half) emberPos[ix] += EMBER_SPAN;
+        if (dz > half) emberPos[ix + 2] -= EMBER_SPAN; else if (dz < -half) emberPos[ix + 2] += EMBER_SPAN;
+      }
+      emberGeo.attributes.position.needsUpdate = true;
+      if (isWildfire) {
+        wildfireLight.position.set(center.x, floor(center.x,center.z)+7.5+Math.sin(elapsed * 6) * 0.6, center.z);
+        wildfireLight.intensity = 18 + 6 * Math.sin(elapsed * 11) + 3 * Math.cos(elapsed * 19);
+      } else {
+        wildfireLight.intensity = 0;
+      }
+    } else {
+      wildfireLight.intensity = 0;
+    }
+
     // Wolves
     for (const w of state.wolves || []) {
       let v = wolves.get(w.id);
@@ -1050,7 +1683,7 @@ export async function createWorld(canvas, options = {}) {
       const den = WOLF_DENS[w.den] || WOLF_DENS[0];
       v.root.visible = w.mode !== 'den' || Math.hypot(w.x - den.x, w.z - den.z) > 1.5;
       if (!v.root.visible) { v.root.position.y = -60; continue; }
-      v.root.position.set(w.x, 0, w.z);
+      v.root.position.set(w.x, floor(w.x,w.z), w.z);
       v.root.rotation.set(0, -w.heading, 0);
       const speed = w.moveSpeed || 0;
       v.phase += dt * (speed > 0.1 ? 3 + speed * 2.2 : 1.2);
@@ -1061,46 +1694,140 @@ export async function createWorld(canvas, options = {}) {
     }
 
     // Camera follow / free-pan target & lock ring
-    const ownVisual = ownNpcId != null ? visuals.get(ownNpcId) : null;
-    ownRing.visible = Boolean(ownVisual);
-    if (ownVisual) ownRing.position.set(ownVisual.root.position.x, 0.085, ownVisual.root.position.z);
-
     const lockedId = cameraTarget.mode === 'npc' ? cameraTarget.id : null;
     const lockedNpc = lockedId != null ? state.npcs.find(n => n.id === lockedId) || null : null;
+    if (firstPerson && (!lockedNpc || lockedNpc.dead)) {
+      firstPerson = false;
+      options?.onFirstPersonChange?.(false);
+    }
+    const activeFpv = Boolean(firstPerson && lockedNpc && !lockedNpc.dead);
+
+    const ownVisual = ownNpcId != null ? visuals.get(ownNpcId) : null;
+    ownRing.visible = Boolean(ownVisual) && !(activeFpv && ownNpcId === lockedId);
+    if (ownVisual && ownRing.visible) ownRing.position.set(ownVisual.root.position.x, ownVisual.root.position.y+.085, ownVisual.root.position.z);
+
+    const lockedVisual = lockedId != null ? visuals.get(lockedId) : null;
     if (lockedNpc) {
-      const follow = 1 - Math.exp(-8 * Math.max(0, dt));
+      const follow = 1 - Math.exp(-(activeFpv ? 14 : 8) * Math.max(0, dt));
       if (snapNextFrame) {
         focus.set(lockedNpc.x, 1.45, lockedNpc.z);
         snapNextFrame = false;
       } else {
         focus.x += (lockedNpc.x - focus.x) * follow;
         focus.z += (lockedNpc.z - focus.z) * follow;
-        focus.y += (1.45 - focus.y) * follow;
+        focus.y += (floor(focus.x,focus.z)+1.45 - focus.y) * follow;
       }
-      const lockedVisual = visuals.get(lockedId);
-      selectRing.visible = true;
-      selectRing.position.set(lockedVisual ? lockedVisual.root.position.x : lockedNpc.x, 0.09, lockedVisual ? lockedVisual.root.position.z : lockedNpc.z);
-      selectRing.material.opacity = 0.7 + 0.25 * Math.sin(elapsed * 4.5);
+      selectRing.visible = !activeFpv;
+      if (selectRing.visible) {
+        selectRing.position.set(lockedVisual ? lockedVisual.root.position.x : lockedNpc.x, floor(lockedNpc.x,lockedNpc.z)+0.09, lockedVisual ? lockedVisual.root.position.z : lockedNpc.z);
+        selectRing.material.opacity = 0.7 + 0.25 * Math.sin(elapsed * 4.5);
+      }
     } else {
       selectRing.visible = false;
       if (biomeFlyGoal) {
         const follow = 1 - Math.exp(-7 * Math.max(0, dt));
         focus.x += (biomeFlyGoal.x - focus.x) * follow;
         focus.z += (biomeFlyGoal.z - focus.z) * follow;
-        focus.y += (1.45 - focus.y) * follow;
+        focus.y += (floor(focus.x,focus.z)+1.45 - focus.y) * follow;
         if (Math.hypot(biomeFlyGoal.x - focus.x, biomeFlyGoal.z - focus.z) < 0.25) biomeFlyGoal = null;
       }
       snapNextFrame = false;
     }
 
-    camDist = ease(camDist, dist, 8, dt);
-    const r = camDist * Math.max(1, 1.54 / camera.aspect);
-    camera.position.set(
-      focus.x + r * Math.cos(pitch) * Math.sin(yaw),
-      focus.y + r * Math.sin(pitch),
-      focus.z + r * Math.cos(pitch) * Math.cos(yaw)
-    );
-    camera.lookAt(focus);
+    const desiredFov = activeFpv ? fpTargetFov : 38;
+    const desiredNear = activeFpv ? 0.1 : 0.2;
+    fpCurrentFov = ease(fpCurrentFov, desiredFov, 10, dt);
+    if (Math.abs(camera.fov - fpCurrentFov) > 0.05 || camera.near !== desiredNear) {
+      camera.fov = Math.abs(fpCurrentFov - desiredFov) < 0.08 ? desiredFov : fpCurrentFov;
+      camera.near = desiredNear;
+      camera.updateProjectionMatrix();
+    }
+
+    let fpTorchLightActive = false;
+    if (activeFpv) {
+      // Hide own character mesh / hitbox / world torch so the camera sees cleanly out from eye level.
+      if (lockedVisual) {
+        lockedVisual.root.visible = false;
+        lockedVisual.hitbox.position.y = -60;
+        if (lockedVisual.torch) lockedVisual.torch.visible = false;
+      }
+      const motion = state.finished ? 'idle' : lockedNpc.phase;
+      const walking = motion === 'walk' && (lockedNpc.moveSpeed === undefined || lockedNpc.moveSpeed > 0.35);
+      const moveFactor = walking ? Math.min(1, Math.max(0.35, (lockedNpc.moveSpeed ?? 3.6) / 3.4)) : 0;
+      const resting = motion === 'work' && lockedNpc.task === 'eat_drink_rest';
+      const targetEyeY = floor(lockedNpc.x,lockedNpc.z)+(resting ? 1.32 : 1.68);
+      fpEyeY = ease(fpEyeY, targetEyeY, 7, dt);
+
+      if (fpSnapHeading) {
+        fpBaseHeading = lockedNpc.heading;
+        fpSnapHeading = false;
+      } else {
+        fpBaseHeading = easeAngle(fpBaseHeading, lockedNpc.heading, 6.5, dt);
+      }
+
+      const lookHeading = fpBaseHeading + fpLookYaw;
+      const fx = Math.cos(lookHeading);
+      const fz = Math.sin(lookHeading);
+      const rx = -fz;
+      const rz = fx;
+      const stepPhase = lockedVisual ? lockedVisual.phase : elapsed * 6;
+      const bobY = reduceMotion ? 0 : (walking ? Math.abs(Math.sin(stepPhase)) * 0.062 * moveFactor : Math.sin(elapsed * 1.9) * 0.012);
+      const bobSide = reduceMotion ? 0 : (walking ? Math.cos(stepPhase) * 0.026 * moveFactor : 0);
+
+      camera.position.set(
+        focus.x + Math.cos(lockedNpc.heading) * 0.14 + rx * bobSide,
+        fpEyeY + bobY,
+        focus.z + Math.sin(lockedNpc.heading) * 0.14 + rz * bobSide
+      );
+      const cosP = Math.cos(fpLookPitch);
+      const sinP = Math.sin(fpLookPitch);
+      fpLookTarget.set(
+        camera.position.x + fx * cosP * 10,
+        camera.position.y + sinP * 10,
+        camera.position.z + fz * cosP * 10
+      );
+      camera.lookAt(fpLookTarget);
+
+      // Held torch view-model: automatically raised at dusk/night or whenever the character carries a torch.
+      const wantTorch = lockedNpc.torch > 0 || daylight < 0.48;
+      fpTorchLift = ease(fpTorchLift, wantTorch ? 1 : 0, 7, dt);
+      fpvTorch.visible = fpTorchLift > 0.02;
+      if (fpvTorch.visible) {
+        const swayX = reduceMotion ? 0 : (walking ? Math.cos(stepPhase) * 0.018 * moveFactor : Math.sin(elapsed * 1.6) * 0.004);
+        const swayY = reduceMotion ? 0 : (walking ? Math.abs(Math.sin(stepPhase)) * 0.024 * moveFactor : Math.cos(elapsed * 1.9) * 0.005);
+        const drop = (1 - fpTorchLift) * 0.42;
+        fpvTorch.position.set(0.32 + swayX, -0.34 - drop + swayY, -0.56);
+        fpvTorch.rotation.set(0.16 + drop * 0.8, 0.1, 0.18 + swayX * 1.4);
+        const flamePulse = reduceMotion ? 1 : (0.9 + 0.22 * Math.sin(elapsed * 14) + 0.1 * Math.cos(elapsed * 23));
+        fpvFlameOuter.scale.set(0.95 + 0.08 * Math.sin(elapsed * 17), flamePulse, 0.95 + 0.08 * Math.cos(elapsed * 15));
+        fpvFlameInner.scale.set(1, 0.9 + 0.18 * Math.cos(elapsed * 19), 1);
+        fpvHalo.scale.setScalar(0.92 + 0.14 * flamePulse);
+        for (let k = 0; k < fpvEmbers.length; k++) {
+          const em = fpvEmbers[k];
+          const t = (elapsed * 1.25 + em.userData.seed) % 1;
+          em.position.set(
+            Math.sin(t * 7 + em.userData.seed) * 0.032,
+            0.22 + t * 0.24,
+            Math.cos(t * 6 + em.userData.seed) * 0.028
+          );
+          em.scale.setScalar((1 - t) * 1.1);
+        }
+        camera.updateMatrixWorld(true);
+        fpvFlameOuter.getWorldPosition(fpTorchWorld);
+        fpTorchLightActive = fpTorchLift > 0.25;
+      }
+    } else {
+      fpvTorch.visible = false;
+      fpTorchLift = 0;
+      camDist = ease(camDist, dist, 8, dt);
+      const r = camDist * Math.max(1, 1.54 / camera.aspect);
+      camera.position.set(
+        focus.x + r * Math.cos(pitch) * Math.sin(yaw),
+        focus.y + r * Math.sin(pitch),
+        focus.z + r * Math.cos(pitch) * Math.cos(yaw)
+      );
+      camera.lookAt(focus);
+    }
 
     // Sun, atmosphere & 2-light local PointLight pool
     sun.position.set(focus.x + 42 * Math.cos(angle), 46 * Math.max(0.22, Math.sin(angle)), focus.z - 9);
@@ -1108,9 +1835,13 @@ export async function createWorld(canvas, options = {}) {
     const preStorm = forecast?.type === 'storm' ? pre : 0;
     const preFog = forecast?.type === 'fog' ? pre : 0;
     const preDry = forecast?.type === 'drought' ? pre : 0;
-    sun.intensity = (0.55 + 2.35 * daylight) * (isStorm ? 0.45 : isFog ? 0.75 : 1) * (1 - 0.35 * preStorm);
-    sky.intensity = (0.38 + 0.75 * daylight) * (isStorm ? 0.55 : isFog ? 0.8 : 1) * (1 - 0.25 * preStorm);
-    sun.color.setRGB(1, 0.898 - 0.1 * preDry, 0.729 - 0.22 * preDry);
+    sun.intensity = (0.55 + 2.35 * daylight) * (isStorm ? 0.45 : isFog ? 0.75 : isFlood ? 0.72 : isPlague ? 0.78 : isWinter ? 0.82 : 1) * (1 - 0.35 * preStorm);
+    sky.intensity = (0.38 + 0.75 * daylight) * (isStorm ? 0.55 : isFog ? 0.8 : isFlood ? 0.78 : isWinter ? 1.05 : 1) * (1 - 0.25 * preStorm);
+    if (isWinter) sun.color.setRGB(0.84, 0.93, 1.0);
+    else if (isWildfire) sun.color.setRGB(1.0, 0.78, 0.54);
+    else if (isPlague) sun.color.setRGB(0.82, 0.98, 0.72);
+    else if (isFlood) sun.color.setRGB(0.82, 0.9, 0.96);
+    else sun.color.setRGB(1, 0.898 - 0.1 * preDry, 0.729 - 0.22 * preDry);
     orb.position.set(115 * Math.cos(angle), 110 * Math.sin(angle), -25);
     orb.visible = daylight > 0.05;
 
@@ -1139,6 +1870,13 @@ export async function createWorld(canvas, options = {}) {
     const chosen = [b0, b1];
     for (let k = 0; k < LIGHT_POOL_SIZE; k++) {
       const slot = lightPool[k];
+      if (k === 1 && fpTorchLightActive) {
+        slot.position.copy(fpTorchWorld);
+        slot.color.setHex(0xff9c3b);
+        slot.distance = 14;
+        slot.intensity = (lockedNpc.torch > 0 ? 15 : 11) * fpTorchLift * flicker;
+        continue;
+      }
       const src = chosen[k];
       if (src) {
         slot.position.set(src.x, src.y, src.z);
@@ -1152,10 +1890,17 @@ export async function createWorld(canvas, options = {}) {
     }
 
     if (backdropMat) backdropMat.color.setScalar(0.28 + 0.72 * daylight);
-    scene.fog.near = isFog ? 30 : isStorm ? 45 : 95 - 45 * preFog - 25 * preStorm;
-    scene.fog.far = isFog ? 95 : isStorm ? 130 : 245 - 90 * preFog - 60 * preStorm;
+    scene.fog.near = isFog ? 30 : isStorm ? 45 : isPlague ? 38 : isFlood ? 48 : isWinter ? 48 : 95 - 45 * preFog - 25 * preStorm;
+    scene.fog.far = isFog ? 95 : isStorm ? 130 : isPlague ? 128 : isFlood ? 145 : isWinter ? 155 : 245 - 90 * preFog - 60 * preStorm;
     const gloom = isStorm ? 1 : 1 - 0.3 * preStorm;
-    scene.fog.color.setRGB((0.12 + 0.55 * daylight) * (isStorm ? 0.55 : gloom) * (1 + 0.08 * preDry), (0.15 + 0.52 * daylight) * (isStorm ? 0.58 : gloom), (0.18 + 0.48 * daylight) * (isStorm ? 0.65 : gloom) * (1 - 0.12 * preDry));
+    let fr = (0.12 + 0.55 * daylight) * (isStorm ? 0.55 : gloom) * (1 + 0.08 * preDry);
+    let fg = (0.15 + 0.52 * daylight) * (isStorm ? 0.58 : gloom);
+    let fb = (0.18 + 0.48 * daylight) * (isStorm ? 0.65 : gloom) * (1 - 0.12 * preDry);
+    if (isWinter) { fr = fr * 0.88 + 0.14; fg = fg * 0.94 + 0.16; fb = Math.min(1, fb * 1.12 + 0.2); }
+    else if (isWildfire) { fr = Math.min(1, fr * 1.15 + 0.06); fg *= 0.92; fb *= 0.82; }
+    else if (isPlague) { fr = fr * 0.66 + 0.04; fg = Math.min(1, fg * 1.16 + 0.14); fb = fb * 0.68 + 0.04; }
+    else if (isFlood) { fr *= 0.76; fg *= 0.84; fb = Math.min(1, fb * 0.98 + 0.06); }
+    scene.fog.color.setRGB(fr, fg, fb);
     scene.background.copy(scene.fog.color);
 
     renderer.render(scene, camera);
@@ -1189,8 +1934,15 @@ export async function createWorld(canvas, options = {}) {
   });
   canvas.addEventListener('pointermove', event => {
     if (dragging?.id === event.pointerId && (event.buttons & 1)) {
-      yaw -= (event.clientX - dragging.x) * 0.006;
-      pitch = Math.max(0.13, Math.min(1.43, pitch + (event.clientY - dragging.y) * 0.004));
+      const dx = event.clientX - dragging.x;
+      const dy = event.clientY - dragging.y;
+      if (firstPerson) {
+        fpLookYaw -= dx * 0.0055;
+        fpLookPitch = Math.max(-0.68, Math.min(0.58, fpLookPitch + dy * 0.0045));
+      } else {
+        yaw -= dx * 0.006;
+        pitch = Math.max(0.13, Math.min(1.43, pitch + dy * 0.004));
+      }
       dragging.x = event.clientX;
       dragging.y = event.clientY;
       options?.onHover?.(null);
@@ -1202,6 +1954,9 @@ export async function createWorld(canvas, options = {}) {
       canvas.style.cursor = id >= 0 && (options?.canSelect?.(id) ?? true) ? 'pointer' : 'grab';
       options?.onHover?.(info, event.clientX, event.clientY);
     }
+  });
+  canvas.addEventListener('dblclick', () => {
+    if (firstPerson) recenterFirstPerson();
   });
   canvas.addEventListener('pointerleave', () => options?.onHover?.(null));
   canvas.addEventListener('pointerup', event => {
@@ -1229,6 +1984,10 @@ export async function createWorld(canvas, options = {}) {
   );
 
   function changeZoom(ratio) {
+    if (firstPerson) {
+      fpTargetFov = Math.max(52, Math.min(82, fpTargetFov * ratio));
+      return;
+    }
     dist = Math.max(8, Math.min(145, dist * ratio));
   }
 
@@ -1255,16 +2014,25 @@ export async function createWorld(canvas, options = {}) {
     render,
     changeZoom,
     setCameraTarget,
+    setFirstPerson,
+    isFirstPerson: () => firstPerson,
+    turnFirstPerson,
+    recenterFirstPerson,
     panCamera,
     getFocus: () => ({ x: focus.x, z: focus.z }),
-    getView: () => ({ x: focus.x, z: focus.z, yaw, dist: camDist }),
+    getView: () => {
+      const heading = fpBaseHeading + fpLookYaw;
+      return firstPerson
+        ? { x: focus.x, z: focus.z, yaw: cameraYawForHeading(heading), heading, dist: 1, firstPerson: true }
+        : { x: focus.x, z: focus.z, yaw, dist: camDist, firstPerson: false };
+    },
     setOwnNpc: id => { ownNpcId = id; },
     getCameraTarget: () => ({ ...cameraTarget }),
     setYaw,
     getStats,
     /** Puts the camera at a given spot / distance / angle (used for map overview shots). */
     setView: v => {
-      cameraTarget = { mode: 'free' }; biomeFlyGoal = null;
+      cameraTarget = { mode: 'free' }; biomeFlyGoal = null; exitFirstPerson();
       if (Number.isFinite(v.x)) focus.x = v.x;
       if (Number.isFinite(v.z)) focus.z = v.z;
       if (Number.isFinite(v.dist)) dist = camDist = v.dist;

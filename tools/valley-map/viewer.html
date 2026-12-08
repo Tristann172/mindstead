@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Thung lũng Mindstead</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#c9d8d1;color:#20372d;font:15px system-ui,sans-serif}
+  canvas{position:fixed;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+  canvas:active{cursor:grabbing}
+  header{position:fixed;left:clamp(16px,4vw,62px);top:clamp(15px,5vh,56px);max-width:75vw;pointer-events:none}
+  h1{font:500 clamp(33px,5vw,66px)/.98 Georgia,serif;letter-spacing:-.055em;margin:8px 0 9px}
+  p{margin:0;color:#465a50}
+  nav{position:fixed;left:clamp(16px,4vw,62px);right:16px;bottom:clamp(14px,4vh,40px);display:flex;gap:7px;flex-wrap:wrap}
+  nav button,nav a,nav select{min-height:43px;padding:8px 13px;border:1px solid #829184;background:#f2f3e8;color:#20372d;font:inherit;
+    text-decoration:none;border-radius:6px;cursor:pointer;display:inline-flex;align-items:center}
+  nav button[aria-pressed=true]{background:#d8e3c4}
+  nav :is(button,a,select):hover{background:white}
+  nav select{max-width:min(78vw,275px)}
+  #notice{position:fixed;top:47%;left:9px;right:9px;text-align:center;pointer-events:none}
+  body.capture header,body.capture nav{display:none}
+  @media(max-width:530px) { nav button,nav a,nav select{min-height:38px;padding:6px 9px;font-size:14px} }
+</style>
+<body>
+<canvas tabindex="0" aria-label="Bản đồ 3D. Dùng phím mũi tên để xoay."></canvas>
+<header>
+  <p>Mindstead</p>
+  <h1>Thung lũng ven suối</h1>
+  <p>Kéo để xoay · Cuộn để thu phóng · Shift + kéo để di chuyển</p>
+</header>
+<nav aria-label="Góc nhìn bản đồ">
+  <button data-view="map" aria-pressed="true">Toàn cảnh</button>
+  <button data-view="garden" aria-pressed="false">Vườn rau</button>
+  <button data-view="river" aria-pressed="false">Cầu và bến bè</button>
+  <button data-view="houses" aria-pressed="false">Khu nhà</button>
+  <button data-view="forest" aria-pressed="false">Rìa rừng</button>
+  <button data-view="ponds" aria-pressed="false">Hồ Bờ Sậy</button>
+  <button data-view="pondSouth" aria-pressed="false">Hồ Bờ Liễu</button>
+  <button data-view="mines" aria-pressed="false">Hầm Đồi Xám</button>
+  <button data-view="mineSouth" aria-pressed="false">Hầm Đá Rêu</button>
+  <button data-view="village" aria-pressed="false">Các điểm trong làng</button>
+  <button data-view="camp" aria-pressed="false">Khu trại</button>
+  <select id="resourcePoint" aria-label="Chọn điểm tài nguyên">
+    <option value="" disabled selected>Điểm tài nguyên</option>
+    <option value="resources">Vị trí 14 điểm trên map</option>
+  </select>
+  <button id="zoomIn" aria-label="Phóng to">+</button>
+  <button id="zoomOut" aria-label="Thu nhỏ">−</button>
+  <a id="download" download="thung-lung-mindstead.glb" hidden>Tải GLB</a>
+</nav>
+<p id="notice" role="status">Đang mở bản đồ 3D…</p>
+<script type="module">
+const bundle=/* MAP_BUNDLE */ null;
+const notice=document.querySelector('#notice');
+const canvas=document.querySelector('canvas');
+const decompress=encoded=>{
+  const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+};
+try {
+  const [coreSource,threeSource,data]=await Promise.all(bundle.map(decompress));
+  const text=new TextDecoder();
+  const coreUrl=URL.createObjectURL(new Blob([coreSource],{type:'text/javascript'}));
+  const threeUrl=URL.createObjectURL(new Blob(
+    [text.decode(threeSource).replaceAll('./three.core.js',coreUrl)],{type:'text/javascript'},
+  ));
+  const T=await import(threeUrl);
+  URL.revokeObjectURL(coreUrl);
+  URL.revokeObjectURL(threeUrl);
+  const download=document.querySelector('#download');
+  download.href=URL.createObjectURL(new Blob([data],{type:'model/gltf-binary'}));
+  download.hidden=false;
+
+  const renderer=new T.WebGLRenderer({canvas,antialias:true});
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=T.PCFShadowMap;
+  renderer.toneMapping=T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure=1.03;
+  const scene=new T.Scene();
+  scene.background=new T.Color(0xc8d8d0);
+  const camera=new T.PerspectiveCamera(40,1,.26,1800);
+  const fill=new T.HemisphereLight(0xeef1de,0x7f7460,1.85);
+  const sun=new T.DirectionalLight(0xffe6bf,2.45);
+  sun.position.set(-92,142,-83);
+  sun.castShadow=true;
+  sun.shadow.mapSize.set(4096,4096);
+  Object.assign(sun.shadow.camera,{left:-113,right:113,top:123,bottom:-123,near:1,far:410});
+  sun.shadow.normalBias=.091;
+  sun.shadow.bias=-.00013;
+  scene.add(fill,sun,sun.target);
+  const plane=new T.Mesh(new T.PlaneGeometry(2000,2000),new T.MeshStandardMaterial({color:0xb1bfb1,roughness:1}));
+  plane.position.y=-4.22;
+  plane.rotation.x=-Math.PI/2;
+  plane.receiveShadow=true;
+  scene.add(plane);
+
+  const chunk=new DataView(data);
+  if(chunk.getUint32(0,true)!==0x46546c67)throw new Error('Invalid GLB');
+  const jsonLength=chunk.getUint32(12,true);
+  const doc=JSON.parse(text.decode(new Uint8Array(data,20,jsonLength)));
+  function readAttribute(id){
+    const a=doc.accessors[id],v=doc.bufferViews[a.bufferView];
+    const type={5121:Uint8Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array}[a.componentType];
+    const dimensions={SCALAR:1,VEC3:3,VEC4:4}[a.type];
+    return new T.BufferAttribute(new type(data,28+jsonLength+v.byteOffset,a.count*dimensions),dimensions,a.normalized===true);
+  }
+  const materials=doc.materials.map(mat=>new T.MeshStandardMaterial({
+    vertexColors:true,
+    roughness:mat.pbrMetallicRoughness.roughnessFactor,
+    emissive:mat.emissiveFactor?new T.Color().fromArray(mat.emissiveFactor):0,
+    side:mat.doubleSided?T.DoubleSide:T.FrontSide,
+    transparent:mat.alphaMode==='BLEND',
+    depthWrite:mat.alphaMode!=='BLEND',
+    flatShading:mat.alphaMode!=='BLEND',
+  }));
+  const shapes=doc.meshes.map(mesh=>mesh.primitives.map(primitive=>{
+    const geo=new T.BufferGeometry();
+    for(const [semantic,name] of [['POSITION','position'],['NORMAL','normal'],['COLOR_0','color']]){
+      geo.setAttribute(name,readAttribute(primitive.attributes[semantic]));
+    }
+    geo.setIndex(readAttribute(primitive.indices));
+    return [geo,materials[primitive.material]];
+  }));
+  const v=new T.Vector3(),q=new T.Quaternion(),s=new T.Vector3(),matrix=new T.Matrix4();
+  function readNode(index){
+    const n=doc.nodes[index];
+    const group=new T.Group();
+    group.name=n.name;
+    if(n.translation)group.position.fromArray(n.translation);
+    if(n.rotation)group.quaternion.fromArray(n.rotation);
+    if(n.scale)group.scale.fromArray(n.scale);
+    if(n.mesh!==undefined)for(const [geometry,material] of shapes[n.mesh]){
+      const mesh=new T.Mesh(geometry,material);
+      mesh.castShadow=!material.transparent;
+      mesh.receiveShadow=true;
+      if(material.transparent)mesh.renderOrder=3;
+      group.add(mesh);
+    }
+    if(n.extras?.treeInstancing){
+      const batches=new Map();
+      for(const childId of n.children){
+        const child=doc.nodes[childId];
+        if(!batches.has(child.mesh))batches.set(child.mesh,[]);
+        batches.get(child.mesh).push(child);
+      }
+      for(const [mesh,children] of batches)for(const [geometry,material] of shapes[mesh]){
+        const batch=new T.InstancedMesh(geometry,material,children.length);
+        children.forEach((entry,i)=>{
+          v.fromArray(entry.translation);q.fromArray(entry.rotation);s.fromArray(entry.scale);
+          batch.setMatrixAt(i,matrix.compose(v,q,s));
+        });
+        batch.castShadow=batch.receiveShadow=true;
+        group.add(batch);
+      }
+    }else for(const child of n.children??[])group.add(readNode(child));
+    return group;
+  }
+  const map=readNode(doc.scenes[doc.scene].nodes[0]);
+  scene.add(map);
+
+  const views={
+    map:{target:[2,-11,13],yaw:.16,pitch:.94,distance:335},
+    resources:{target:[2,-8,12],yaw:.16,pitch:1.18,distance:335},
+    ponds:{target:[-44,1.7,-39],yaw:.34,pitch:.90,distance:44},
+    pondSouth:{target:[52,1.7,43],yaw:.31,pitch:.87,distance:58},
+    mines:{target:[-51,4.7,43],yaw:.69,pitch:.54,distance:34},
+    mineSouth:{target:[49,4.5,-42],yaw:-.67,pitch:.69,distance:29},
+    village:{target:[-5,1.4,8],yaw:.27,pitch:.76,distance:94},
+    garden:{target:[19.5,2.75,-18.6],yaw:.80,pitch:.68,distance:22.0},
+    river:{target:[.4,.6,3.2],yaw:.53,pitch:.48,distance:43},
+    houses:{target:[2,1.4,16.4],yaw:.39,pitch:.57,distance:102},
+    forest:{target:[-32,3.2,2.5],yaw:.90,pitch:.47,distance:47},
+    camp:{target:[1.45,2.73,79.55],yaw:3.46,pitch:.54,distance:22.4},
+    campContext:{target:[-2.29,17.98,-24.58],yaw:3.265,pitch:.644,distance:82.5},
+  };
+  const sources=doc.nodes.filter(node=>node.extras?.resourcePoint);
+  const resourceMenu=document.querySelector('#resourcePoint');
+  const categoryColors=['#467c85','#a64f49','#866142','#505d5a','#758044','#826692','#a17a4a'];
+  const menuGroups=new Map();
+  const markers=new T.Group();
+  markers.name='Vị trí tài nguyên trong bản xem';
+  markers.visible=false;
+  scene.add(markers);
+  sources.forEach((node,index)=>{
+    const {kind,viewYaw,viewPitch,focus}=node.extras;
+    const [x,y,z]=node.translation;
+    const key='resource-'+String(index+1).padStart(2,'0');
+    const no=String(index+1).padStart(2,'0');
+    views[key]={target:[x+focus[0],y+.33,z+focus[1]],yaw:viewYaw,pitch:viewPitch,distance:6.8};
+    if(!menuGroups.has(kind)){
+      const group=document.createElement('optgroup');
+      group.label=kind;
+      resourceMenu.append(group);
+      menuGroups.set(kind,group);
+    }
+    const group=menuGroups.get(kind),option=document.createElement('option');
+    option.value=key;
+    option.textContent=no+' · '+node.name;
+    group.append(option);
+
+    const icon=document.createElement('canvas');
+    icon.width=icon.height=128;
+    const ctx=icon.getContext('2d');
+    ctx.beginPath();
+    ctx.arc(64,58,49,0,Math.PI*2);
+    ctx.fillStyle=categoryColors[[...menuGroups.keys()].indexOf(kind)];
+    ctx.fill();
+    ctx.lineWidth=6;
+    ctx.strokeStyle='#f8f5e8';
+    ctx.stroke();
+    ctx.fillStyle='#fff8e8';
+    ctx.font='700 52px system-ui';
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.fillText(no,64,59);
+    const marker=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(icon),depthTest:false,depthWrite:false,toneMapped:false}));
+    marker.material.map.colorSpace=T.SRGBColorSpace;
+    marker.position.set(x,y+4.5,z);
+    marker.scale.set(7.4,7.4,1);
+    marker.renderOrder=5;
+    markers.add(marker);
+  });
+  resourceMenu.addEventListener('change',()=>choose(resourceMenu.value));
+
+  const target=new T.Vector3();
+  const buttons=[...document.querySelectorAll('[data-view]')];
+  let yaw,pitch,distance,drag,active;
+  function draw(){
+    const width=canvas.clientWidth,height=canvas.clientHeight;
+    if(!width||!height)return;
+    camera.aspect=width/height;
+    camera.updateProjectionMatrix();
+    const range=distance*Math.max(1,.94/camera.aspect);
+    camera.position.set(target.x+Math.sin(yaw)*Math.cos(pitch)*range,
+      target.y+Math.sin(pitch)*range,target.z+Math.cos(yaw)*Math.cos(pitch)*range);
+    camera.lookAt(target);
+    renderer.render(scene,camera);
+  }
+  function resize(){
+    renderer.setPixelRatio(Math.min(devicePixelRatio,1.55));
+    renderer.setSize(canvas.clientWidth,canvas.clientHeight,false);
+    draw();
+  }
+  function choose(key){
+    const view=views[key];
+    if(!view)return false;
+    active=key;
+    markers.visible=key==='resources';
+    resourceMenu.value=key==='resources'||key.startsWith('resource-')?key:'';
+    target.fromArray(view.target);
+    ({yaw,pitch,distance}=view);
+    buttons.forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.view===key)));
+    draw();
+    return true;
+  }
+  const zoom=factor=>{distance=Math.min(385,Math.max(9,distance*factor));draw();};
+  function turn(dx,dy){
+    yaw+=dx;
+    pitch=Math.min(1.50,Math.max(.14,pitch+dy));
+    draw();
+  }
+  canvas.addEventListener('pointerdown',event=>{
+    if(drag||![0,2].includes(event.button))return;
+    drag={id:event.pointerId,x:event.clientX,y:event.clientY,pan:event.shiftKey||event.button===2};
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointermove',event=>{
+    if(drag?.id!==event.pointerId)return;
+    const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
+    if(drag.pan){
+      const speed=distance*.00105;
+      target.x+=(-Math.cos(yaw)*dx+Math.sin(yaw)*dy)*speed;
+      target.z+=(Math.sin(yaw)*dx+Math.cos(yaw)*dy)*speed;
+      draw();
+    }else turn(-dx*.006,dy*.006);
+    drag.x=event.clientX;
+    drag.y=event.clientY;
+  });
+  canvas.addEventListener('lostpointercapture',()=>{drag=null;});
+  canvas.addEventListener('contextmenu',event=>event.preventDefault());
+  canvas.addEventListener('wheel',event=>{event.preventDefault();zoom(Math.exp(event.deltaY*.001));},{passive:false});
+  canvas.addEventListener('keydown',event=>{
+    const delta={ArrowLeft:[-.12,0],ArrowRight:[.12,0],ArrowUp:[0,.08],ArrowDown:[0,-.08]}[event.key];
+    if(delta){event.preventDefault();turn(...delta);}
+  });
+  buttons.forEach(button=>button.onclick=()=>choose(button.dataset.view));
+  document.querySelector('#zoomIn').onclick=()=>zoom(.85);
+  document.querySelector('#zoomOut').onclick=()=>zoom(1.17);
+  window.addEventListener('resize',resize);
+  choose(location.hash==='#camp'?'camp':location.hash==='#resources'?'resources':'map');
+  resize();
+  notice.hidden=true;
+  window.previewMindstead=(key,clean=false)=>{
+    document.body.classList.toggle('capture',clean);
+    const ok=choose(key);
+    renderer.getContext().finish();
+    return {ok,active,triangles:renderer.info.render.triangles,draws:renderer.info.render.calls};
+  };
+} catch (error) {
+  notice.textContent='Không mở được map 3D trên trình duyệt này.';
+  console.error(error);
+}
+</script>
+</body>
+</html>

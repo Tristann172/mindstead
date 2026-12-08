@@ -52,7 +52,9 @@
   button,select{font:inherit;font-size:12.5px;color:#f3ead6;background:rgba(28,44,36,0.84);border:1px solid rgba(124,152,130,0.55);border-radius:8px;padding:6px 10px;min-height:34px;cursor:pointer;transition:background .15s,border-color .15s}
   button:hover{background:rgba(48,72,58,0.92);border-color:#9bb6a0}
   button[aria-pressed=true]{background:rgba(104,82,55,0.92);border-color:#e5bf7d;color:#fff2d6}
-  button:focus-visible,select:focus-visible{outline:2px solid #f0cf96;outline-offset:2px}
+  button:focus-visible,select:focus-visible,.duel-link:focus-visible{outline:2px solid #f0cf96;outline-offset:2px}
+  .duel-link{display:inline-flex;align-items:center;gap:5px;font:600 12.5px/1 system-ui,sans-serif;color:#ffeec6;text-decoration:none;background:linear-gradient(135deg,rgba(46,142,120,0.88),rgba(34,94,86,0.92));border:1px solid rgba(114,226,198,0.62);border-radius:8px;padding:6px 11px;min-height:34px;cursor:pointer;transition:background .15s,border-color .15s}
+  .duel-link:hover{background:linear-gradient(135deg,rgba(56,170,144,0.95),rgba(42,118,108,0.96));border-color:#9ff4de}
 
   .dock-bottom{position:absolute;left:12px;right:12px;bottom:12px;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;z-index:10}
   .hint{padding:4px 11px;border-radius:999px;font-size:12px;color:#d6e4d8;background:rgba(14,24,20,0.68);border:1px solid rgba(116,144,121,0.34);pointer-events:none;text-align:center;max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -75,6 +77,7 @@
   .rank-row.bottom{background:rgba(128,58,44,0.30)}
   .rank-row.me{outline:1px solid #9fe0a8}
   .rank-row.dead{opacity:0.55}
+  .rebirth-top{margin:0 0 6px;padding:5px 7px;border-radius:6px;background:rgba(240,207,150,0.12);line-height:1.45}
   .rank-split{margin:5px 0;border-top:1px dashed rgba(240,207,150,0.6);font-size:11px;color:#f0cf96;text-align:center;padding-top:2px}
   .rank-rules{margin:6px 0 0;padding-left:16px;color:#cfdccd;font-size:11.5px;line-height:1.45}
   .market-table{width:100%;border-collapse:collapse;font-size:11.5px;font-variant-numeric:tabular-nums}
@@ -138,8 +141,11 @@
   .skill-field{border:1px solid rgba(124,152,130,0.45);border-radius:8px;padding:6px 8px 8px;margin:0}
   .skill-field legend{font-size:12.5px;color:#c9d7c9;padding:0 4px}
   .skill-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
-  .skill-grid button{display:flex;flex-direction:column;align-items:center;gap:1px;min-height:50px;padding:4px 2px;font-size:11.5px;line-height:1.15;text-align:center}
+  .skill-grid button{display:flex;flex-direction:column;align-items:center;gap:1px;min-height:54px;padding:4px 2px;font-size:11.5px;line-height:1.15;text-align:center}
   .skill-grid button span{font-size:18px;line-height:1}
+  .skill-grid button small.skill-count{font-size:10px;line-height:1.1;color:#9fb8a5}
+  .skill-grid button small.skill-count.scarce{color:#9fe0a8;font-weight:600}
+  .skill-grid button small.skill-count.crowded{color:#f2b54e}
   .skill-grid button[aria-checked="true"]{background:rgba(104,82,55,0.95);border-color:#e5bf7d;color:#fff2d6}
   .skill-hint{margin:5px 0 0;min-height:1.2em;font-size:11.5px;color:#c7d8cb}
   .death{position:absolute;inset:0;z-index:40;display:grid;place-items:center;background:rgba(10,8,10,0.6);padding:12px}
@@ -195,6 +201,12 @@
   .pad button{min-width:40px;min-height:40px;padding:0}
   .pad button:first-child{grid-column:2}.pad button:nth-child(2){grid-column:1;grid-row:2}.pad button:nth-child(3){grid-column:2;grid-row:2}.pad button:nth-child(4){grid-column:3;grid-row:2}
 
+  .fpv-vignette{position:absolute;inset:0;pointer-events:none;z-index:5;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 58%,rgba(8,14,11,0.42) 100%)}
+  .fpv-dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:rgba(255,244,218,0.68);box-shadow:0 0 6px rgba(0,0,0,0.65);pointer-events:none;z-index:6}
+  .fpv-compass{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:14;padding:5px 10px 6px;display:flex;flex-direction:column;align-items:center;gap:2px;pointer-events:none;min-width:260px}
+  .fpv-compass canvas{position:static;inset:auto;width:260px;height:30px;display:block;cursor:default;pointer-events:none}
+  .fpv-caption{font-size:11.5px;color:#f0dfbd;white-space:nowrap;max-width:min(360px,80vw);overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 2px rgba(0,0,0,0.6)}
+
   @media(max-width:860px){
     .hud-tl{top:8px;left:8px;right:8px;max-width:none;padding:6px 9px}
     .hud-tr{top:auto;right:8px;bottom:108px}
@@ -205,10 +217,24 @@
     .drawer{top:8px;right:8px;width:calc(100vw - 16px);max-height:calc(100dvh - 120px)}
     .touch{display:block;bottom:108px;left:8px}
     .map-panel{left:8px;bottom:auto;top:104px;width:190px}
+    .fpv-compass{top:auto;bottom:62px;min-width:210px;padding:4px 8px}
+    .fpv-compass canvas{width:210px;height:26px}
   }
+  #map-picker .auth-card{width:min(530px,92vw)}
+  .map-options{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .map-options button{padding:0 0 12px;overflow:hidden;text-align:left;font-size:15px}
+  .map-options img{display:block;width:100%;height:clamp(85px,19vh,150px);object-fit:cover;margin-bottom:10px}
+  .map-options span{padding:0 10px}
 </style>
 </head>
 <body>
+  <div id="map-picker" class="auth">
+    <form class="auth-card glass" aria-labelledby="map-title">
+      <h2 id="map-title">Chọn bản đồ sinh tồn</h2>
+      <div class="map-options"><button type="button" data-map="lake"><img src="./map-previews/lake.jpg" alt=""><span>Bờ Hồ Trăng Sương</span></button>
+      <button type="button" data-map="valley"><img src="./map-previews/valley.jpg" alt=""><span>Thung lũng ven suối</span></button></div>
+    </form>
+  </div>
 <div class="viewport">
   <canvas id="scene" aria-label="Bản đồ sinh tồn 3D 5 vùng địa hình với các NPC tự học bằng Reinforcement Learning"></canvas>
   <div id="auth" class="auth" hidden>
@@ -238,6 +264,27 @@
       <p class="auth-hint">Tên dài 3–20 ký tự, mật khẩu ít nhất 6 ký tự.</p>
     </form>
   </div>
+  <div id="entry-modal" class="auth" hidden>
+    <div class="auth-card glass death-card" role="dialog" aria-modal="true" aria-labelledby="entry-title">
+      <h2 id="entry-title">🧠 Chuẩn bị vào thế giới</h2>
+      <p id="entry-sub" class="death-sub">Chọn nghề và quyết định có dùng bản sao lưu 15% trọng số tốt nhất của riêng bạn (nếu đã từng chơi thử nghề đó) hay tạo não mới hoàn toàn.</p>
+      <div id="entry-continue-row" class="death-actions" hidden>
+        <button id="entry-continue" type="button" class="primary">Tiếp tục nhân vật đang sống</button>
+      </div>
+      <div id="entry-skills" class="skill-grid" role="radiogroup" aria-label="Chọn nghề trước khi vào"></div>
+      <p class="skill-hint" id="entry-skill-hint"></p>
+      <div id="entry-model-row" class="skill-hint">
+        <label style="flex-direction:row;align-items:center;gap:8px;margin:6px 0"><input id="entry-use-saved" type="radio" name="entry-model" value="saved" style="min-height:auto;width:auto"> <span id="entry-saved-label">Dùng bản sao lưu 15% cũ</span></label>
+        <label style="flex-direction:row;align-items:center;gap:8px;margin:6px 0"><input id="entry-use-fresh" type="radio" name="entry-model" value="fresh" checked style="min-height:auto;width:auto"> <span>Tạo não mới hoàn toàn (không cần bản cũ)</span></label>
+      </div>
+      <p id="entry-warn" class="auth-hint" style="color:#f0c27a" hidden></p>
+      <p id="entry-error" class="auth-error" role="alert"></p>
+      <div class="death-actions">
+        <a class="duel-link" href="/duel.html" title="Chơi chế độ Đấu Làng 1v1 trên bản đồ Thung Lũng Đôi">⚔️ Đấu Làng 1v1</a>
+        <button id="entry-start" type="button" class="primary">Vào thế giới</button>
+      </div>
+    </div>
+  </div>
   <div id="loading" class="loading-msg">Đang tải mô hình 3D Bờ Hồ Trăng Sương…</div>
 
   <div class="hud-tl glass">
@@ -265,6 +312,10 @@
       <p class="death-sub">Nếu bạn không làm gì, nhân vật tự sống lại với nghề cũ sau khoảng 2,4 giờ trong game. Sống lại thì nhân vật bắt đầu lại từ đầu: đồ đạc, nhà và trí nhớ RL đều mất. Ngày đầu được hỗ trợ người mới 🌱: đủ xu mua ô đất rẻ nhất, không bị thuế xếp hạng, chợ mua đúng giá gốc. Chọn nghề cho đời mới:</p>
       <div id="death-skills" class="skill-grid" role="radiogroup" aria-label="Nghề cho nhân vật mới"></div>
       <p class="skill-hint" id="death-skill-hint"></p>
+      <div id="death-model-row" class="skill-hint">
+        <label style="display:block;margin:6px 0"><input id="death-use-saved" type="radio" name="death-model" value="saved"> <span id="death-saved-label">Dùng bản sao lưu 15% tốt nhất của bạn</span></label>
+        <label style="display:block;margin:6px 0"><input id="death-use-fresh" type="radio" name="death-model" value="fresh" checked> Tạo não mới hoàn toàn (không dùng bản cũ)</label>
+      </div>
       <p id="death-error" class="auth-error" role="alert"></p>
       <div class="death-actions">
         <button id="death-later" type="button">Để sau, xem tiếp</button>
@@ -274,6 +325,12 @@
   </div>
   <div id="toast" class="toast glass" role="status" aria-live="polite" hidden></div>
   <div id="hover-tip" class="hover-tip glass" hidden></div>
+  <div id="fpv-vignette" class="fpv-vignette" hidden aria-hidden="true"></div>
+  <div id="fpv-dot" class="fpv-dot" hidden aria-hidden="true"></div>
+  <div id="fpv-compass" class="fpv-compass glass" hidden aria-label="La bàn góc nhìn thứ nhất">
+    <canvas id="fpv-compass-canvas" width="260" height="30"></canvas>
+    <div id="fpv-caption" class="fpv-caption"></div>
+  </div>
 
   <div class="hud-tr">
     <span id="net-pill" class="glass cam-pill net-pill" role="status" aria-live="polite">Đang kết nối…</span>
@@ -281,10 +338,16 @@
       <span id="view-label">Camera tự do</span>
       <button id="unlock-cam" class="cam-unlock" type="button" title="Mở khóa camera (WASD / Esc)" hidden>×</button>
     </div>
+    <a class="duel-link" href="/duel.html" title="Chuyển sang chế độ Đấu Làng 1v1 (20 phút)">⚔️ Đấu Làng 1v1</a>
+    <button id="fpv-toggle" type="button" aria-pressed="false" title="Chuyển giữa góc nhìn thứ nhất và góc nhìn trên cao (phím V)">👁 Góc nhìn thứ 1</button>
     <button id="speed" aria-pressed="false">1×</button>
+    <button id="clinic-toggle" type="button" aria-expanded="false">🏥 Trạm xá</button>
     <button id="board-toggle" type="button" aria-expanded="false">📋 Ủy thác</button>
+    <a href="./forest.html" style="font:inherit;font-size:12.5px;color:#f3ead6;text-decoration:none;background:rgba(28,44,36,0.84);border:1px solid rgba(124,152,130,0.55);border-radius:8px;padding:6px 10px;min-height:34px;display:inline-flex;align-items:center">🌲 Rừng Ánh Sáng</a>
     <button id="rank-toggle" type="button" aria-expanded="false">🏆 Xếp hạng</button>
     <button id="drawer-toggle" type="button" aria-expanded="false">RL &amp; Cài đặt</button>
+    <button id="switch-map" type="button">Chọn bản đồ</button>
+    <button id="char-menu" type="button" title="Mở menu chọn nghề hoặc làm lại nhân vật" hidden>🔄 Đổi nghề</button>
     <button id="logout" type="button" hidden>Đăng xuất</button>
   </div>
 
@@ -354,17 +417,32 @@
     <ul id="board-history" class="order-hist"></ul>
   </aside>
 
+  <aside class="rank-panel glass" id="clinic-panel" aria-label="Trạm xá và tình hình dịch bệnh" hidden>
+    <h3>🏥 Trạm Xá &amp; Dịch Bệnh</h3>
+    <p class="rank-rules" style="margin:0 0 6px;padding-left:0">Nhà của <strong>🌿 Thầy thuốc bậc Thợ cả+</strong> là Trạm xá. Người mắc dịch bệnh (thể lực tối đa 70, chậm 15%, 2 ngày không chữa mất 1 mạng) có thể tự chữa bằng 3 thảo dược (0,5 ngày) hoặc gửi yêu cầu tới Trạm xá: <strong>2 thảo dược + 7 xu</strong> (hoặc trả toàn bộ bằng xu), chữa 30 giây.</p>
+    <h4>🏥 Trạm xá đang mở (<span id="clinic-open-count">0</span>)</h4>
+    <div id="clinic-open-list" class="order-list"></div>
+    <h4>🤒 Người đang mắc bệnh (<span id="clinic-sick-count">0</span>)</h4>
+    <div id="clinic-sick-list" class="order-list"></div>
+    <h4>📋 Yêu cầu khám chữa (<span id="clinic-req-count">0</span>)</h4>
+    <div id="clinic-req-list" class="order-list"></div>
+  </aside>
+
   <aside class="rank-panel glass" id="rank-panel" aria-label="Bảng xếp hạng xu và chợ trung tâm" hidden>
-    <h3>🏆 Bảng xếp hạng tài sản (xu + nhà)</h3>
+    <h3>🏆 Bảng xếp hạng tài sản</h3>
+    <p class="rebirth-top" id="rebirth-top"></p>
     <div id="rank-list"></div>
     <ul class="rank-rules">
-      <li>Tài sản = xu + giá trị nhà (tiền đất, xu và vật liệu đã bỏ vào từng cấp nhà, nhà phụ).</li>
-      <li><strong>Nửa trên</strong> (mỗi sáng): nhận 1 thức ăn + 1 nước từ kho trung tâm, mua ở chợ rẻ hơn 20%.</li>
-      <li><strong>Nửa dưới</strong> (mỗi sáng): nộp 10% số xu làm thuế (xu bị hủy), mua ở chợ đắt hơn 10%.</li>
+      <li>Tài sản = xu + giá trị nhà (tiền đất, xu và vật liệu đã bỏ vào từng cấp nhà, nhà phụ). Huy hiệu cạnh tên là bậc nghề.</li>
+      <li><strong>Top 3</strong> (mỗi sáng): thưởng 6 / 4 / 2 xu. <strong>Tiến bộ nhất</strong> (tài sản tăng nhiều nhất từ sáng hôm trước): 4 xu. Giải trả từ Quỹ làng, quỹ hết thì thôi.</li>
+      <li><strong>Nửa trên</strong>: mua ở chợ rẻ hơn 10%. <strong>Nửa dưới</strong>: nộp 5% số xu vào Quỹ làng mỗi sáng. Người mới được miễn xếp hạng 3 ngày đầu.</li>
     </ul>
     <h4>🔁 Chuỗi chuyển sinh</h4>
     <div id="rebirth-list"></div>
     <p class="rank-rules">Xếp theo 🏅 số lần chuyển sinh cao nhất từng đạt. 🔁 là chuỗi đang chạy (chỉ hiện khi có). Chết thì chuỗi chạy lại từ 0, kỷ lục vẫn được giữ.</p>
+    <h4>🎖 Giỏi nhất từng nghề</h4>
+    <div id="trade-best"></div>
+    <p class="rank-rules">Mang về đúng món nghề mình thì được điểm thành thạo (nước / gỗ 3, thức ăn 6, cá / than 8, thảo dược 13, cổ vật / cứu người 30). 🔰 Tập sự → 🥉 Thạo việc 30 → 🥈 Lành nghề 120 → 🥇 Thợ cả 400 (mở đặc quyền) → 👑 Bậc thầy 1000. Chết hay chuyển sinh thì tính lại từ đầu.</p>
     <h4>🪙 Chợ trung tâm · kho chung</h4>
     <table class="market-table">
       <thead><tr><th>Đồ</th><th>Trong kho</th><th>Chợ trả</th><th>Giá mua</th></tr></thead>
@@ -401,6 +479,17 @@
         </select>
       </label>
       <button id="trigger-incident" type="button">Kích hoạt biến cố</button>
+      <label>Thiên tai lớn
+        <select id="disaster-select">
+          <option value="plague">🤒 Dịch Bệnh</option>
+          <option value="winter">❄️ Mùa Đông Khắc Nghiệt</option>
+          <option value="blight">🥀 Mất Mùa</option>
+          <option value="wildfire">🔥 Cháy Rừng</option>
+          <option value="flood">🌊 Lũ Lụt</option>
+          <option value="clear">Xoá mọi thiên tai</option>
+        </select>
+      </label>
+      <button id="trigger-disaster" type="button">Kích hoạt thiên tai</button>
       <button id="beacon-btn" type="button">Cắm biển cảnh báo</button>
       <button id="restart" type="button" data-admin>Ván mới</button>
       <button id="reset-rl" type="button" data-admin>Reset RL</button>
