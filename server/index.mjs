@@ -19,7 +19,7 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer } from 'ws';
@@ -45,6 +45,7 @@ if (!ADMIN_KEY) {
 // URL prefix -> folder on disk. Only these folders are ever served.
 const MOUNTS = [
   ['/shared/', resolve(ROOT, 'shared')],
+  ['/assets/', resolve(ROOT, 'assets')],
   ['/', resolve(ROOT, 'client')],
 ];
 
@@ -205,7 +206,7 @@ async function readJsonBody(req, limit = 2048) {
   }
 }
 
-const publicUser = user => {
+const publicUser = (user, room) => {
   if (!user.isAdmin) room.recordPlayerModels();
   const agent = user.isAdmin ? null : room.state.npcs.find(n => n.ownerId === user.id) || null;
   return {
@@ -219,13 +220,13 @@ const publicUser = user => {
   };
 };
 
-async function handleApi(req, res, path) {
+async function handleApi(req, res, path, room) {
   if (path === '/api/skills' && req.method === 'GET') {
     return sendJson(res, 200, { skillCounts: room.skillCounts() });
   }
   if (path === '/api/me' && req.method === 'GET') {
     const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
-    return user ? sendJson(res, 200, { user: publicUser(user) }) : sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+    return user ? sendJson(res, 200, { user: publicUser(user, room) }) : sendJson(res, 401, { error: 'Chưa đăng nhập.' });
   }
 
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
@@ -247,7 +248,7 @@ async function handleApi(req, res, path) {
       const replace = body?.mode === 'new';
       room.ensureAgent(user, skill, { useSaved, replace });
     }
-    return sendJson(res, 200, { user: publicUser(user) });
+    return sendJson(res, 200, { user: publicUser(user, room) });
   }
 
   if (path === '/api/register' || path === '/api/login') {
@@ -275,7 +276,7 @@ async function handleApi(req, res, path) {
     if (path === '/api/register') room.ensureAgent(user, body?.skill);
     const { token, maxAge } = await accounts.createSession(user.id);
     console.log(`[accounts] ${path === '/api/register' ? 'Tạo tài khoản' : 'Đăng nhập'}: ${user.name} (#${user.id})`);
-    return sendJson(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(req, token, maxAge) });
+    return sendJson(res, 200, { user: publicUser(user, room) }, { 'Set-Cookie': sessionCookie(req, token, maxAge) });
   }
 
   return sendJson(res, 404, { error: 'Not found' });
@@ -301,7 +302,9 @@ const failedByIp = new AttemptLimiter({ max: 40, windowMs: 15 * 60_000 });
 const registerLimiter = new AttemptLimiter({ max: 30, windowMs: 60 * 60_000 });
 
 const room = new Room({ saveFile: SAVE_FILE });
-await room.start();
+const valleyRoom = new Room({saveFile: join(dirname(SAVE_FILE),"valley","world.json"), mapId: "valley"});
+const selectRoom = req => new URL(req.url,"http://localhost").searchParams.get("map")==="valley" ? valleyRoom : room;
+await Promise.all([room.start(),valleyRoom.start()]);
 
 const LOG_REQUESTS = process.env.LOG_REQUESTS === '1';
 
@@ -310,7 +313,7 @@ const server = createServer((req, res) => {
   if (LOG_REQUESTS) res.on('finish', () => console.log(`[http] ${req.method} ${req.url} → ${res.statusCode}`));
   if (path === '/healthz') return sendText(res, 200, `ok ${room.players.size}`);
   if (path.startsWith('/api/')) {
-    handleApi(req, res, path).catch(error => {
+    handleApi(req, res, path, selectRoom(req)).catch(error => {
       if (error instanceof AuthError) return sendJson(res, error.status, { error: error.message });
       console.error('[api]', error);
       if (!res.headersSent) sendJson(res, 500, { error: 'Lỗi máy chủ.' });
@@ -333,6 +336,7 @@ function refuseUpgrade(socket, status) {
 }
 
 server.on('upgrade', (req, socket, head) => {
+  const room = selectRoom(req);
   if (new URL(req.url, 'http://x').pathname !== '/ws' || !originAllowed(req)) {
     console.log(`[ws] Từ chối: sai đường dẫn hoặc origin (${req.headers.origin || 'không có origin'})`);
     return refuseUpgrade(socket, '403 Forbidden');
@@ -350,7 +354,8 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
-wss.on('connection', ws => {
+wss.on('connection', (ws,req) => {
+  const room = selectRoom(req);
   let joined = false;
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
@@ -412,7 +417,7 @@ async function shutdown() {
   console.log('\n[server] Đang tắt, lưu thế giới…');
   clearInterval(heartbeat);
   for (const ws of wss.clients) ws.close(1001, 'server restart');
-  await room.stop();
+  await Promise.all([room.stop(),valleyRoom.stop()]);
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 2000).unref();
 }

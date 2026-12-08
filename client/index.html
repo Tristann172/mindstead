@@ -210,9 +210,21 @@
     .touch{display:block;bottom:108px;left:8px}
     .map-panel{left:8px;bottom:auto;top:104px;width:190px}
   }
+  #map-picker .auth-card{width:min(530px,92vw)}
+  .map-options{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .map-options button{padding:0 0 12px;overflow:hidden;text-align:left;font-size:15px}
+  .map-options img{display:block;width:100%;height:clamp(85px,19vh,150px);object-fit:cover;margin-bottom:10px}
+  .map-options span{padding:0 10px}
 </style>
 </head>
 <body>
+  <div id="map-picker" class="auth">
+    <form class="auth-card glass" aria-labelledby="map-title">
+      <h2 id="map-title">Chọn bản đồ sinh tồn</h2>
+      <div class="map-options"><button type="button" data-map="lake"><img src="./map-previews/lake.jpg" alt=""><span>Bờ Hồ Trăng Sương</span></button>
+      <button type="button" data-map="valley"><img src="./map-previews/valley.jpg" alt=""><span>Thung lũng ven suối</span></button></div>
+    </form>
+  </div>
 <div class="viewport">
   <canvas id="scene" aria-label="Bản đồ sinh tồn 3D 5 vùng địa hình với các NPC tự học bằng Reinforcement Learning"></canvas>
   <div id="auth" class="auth" hidden>
@@ -312,8 +324,10 @@
     <button id="speed" aria-pressed="false">1×</button>
     <button id="clinic-toggle" type="button" aria-expanded="false">🏥 Trạm xá</button>
     <button id="board-toggle" type="button" aria-expanded="false">📋 Ủy thác</button>
+    <a href="./forest.html" style="font:inherit;font-size:12.5px;color:#f3ead6;text-decoration:none;background:rgba(28,44,36,0.84);border:1px solid rgba(124,152,130,0.55);border-radius:8px;padding:6px 10px;min-height:34px;display:inline-flex;align-items:center">🌲 Rừng Ánh Sáng</a>
     <button id="rank-toggle" type="button" aria-expanded="false">🏆 Xếp hạng</button>
     <button id="drawer-toggle" type="button" aria-expanded="false">RL &amp; Cài đặt</button>
+    <button id="switch-map" type="button">Chọn bản đồ</button>
     <button id="char-menu" type="button" title="Mở menu chọn nghề hoặc làm lại nhân vật" hidden>🔄 Đổi nghề</button>
     <button id="logout" type="button" hidden>Đăng xuất</button>
   </div>

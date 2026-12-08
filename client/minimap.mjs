@@ -1,11 +1,11 @@
 // Top-down map of the world drawn on a 2D canvas: a small corner map and a large map view.
 // The ground (biomes, lakes, trees and rocks) is drawn once; everything that moves is drawn each update.
 import {
-  BIOMES, WORLD_RADIUS, NODES, HOUSE_PLOTS, PLOT_SIZE, HAZARDS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, WOLF_DENS,
+  BIOMES, WORLD_RADIUS, NODES, plotsAt, floodBounds, PLOT_SIZE, HAZARDS, firesAt, marketAt, noticeBoardAt, WOLF_DENS, VALLEY_BOUNDS, isValleyRiver,
   canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel, house2Level, isDisasterActive, isWildfireNode, canRunClinic,
 } from '../shared/sim.mjs';
 
-const SPAN = WORLD_RADIUS + 4; // world units from the centre to the map edge
+let SPAN = WORLD_RADIUS + 4; // world units from the centre to the map edge
 const BIOME_RGB = {
   lake_camp: [96, 128, 84], deep_forest: [52, 92, 58], rocky_gorge: [128, 118, 104],
   reed_marsh: [108, 136, 92], ancient_ruins: [150, 136, 98],
@@ -19,7 +19,7 @@ const toWorld = (p, size) => (p / size) * 2 * SPAN - SPAN;
 
 let ground = null;
 const lakeMasks = {};
-function buildGround(size = 320) {
+function buildGround(state, size = 320) {
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const g = c.getContext('2d');
@@ -34,10 +34,10 @@ function buildGround(size = 320) {
     for (let i = 0; i < size; i++) {
       const x = toWorld(i + 0.5, size), z = toWorld(j + 0.5, size);
       const k = (j * size + i) * 4;
-      if (x * x + z * z > WORLD_RADIUS * WORLD_RADIUS) { img.data[k + 3] = 0; continue; }
-      const lake = lakeAt(x, z);
+      if (state.mapId === "valley" ? x<=VALLEY_BOUNDS.minX || x>=VALLEY_BOUNDS.maxX || z<=VALLEY_BOUNDS.minZ || z>=VALLEY_BOUNDS.maxZ : x * x + z * z > WORLD_RADIUS * WORLD_RADIUS) { img.data[k + 3] = 0; continue; }
+      const lake = lakeAt(x, z,state);
       let r, gg, b;
-      if (lake) {
+      if (lake || (state.mapId==="valley" && isValleyRiver(x,z))) {
         [r, gg, b] = [64, 132, 168];
         const mk = masks[lake];
         if (mk) { mk.img.data[k] = 120; mk.img.data[k + 1] = 116; mk.img.data[k + 2] = 40; mk.img.data[k + 3] = 235; }
@@ -45,7 +45,7 @@ function buildGround(size = 320) {
         [r, gg, b] = BIOME_RGB[getBiomeAt(x, z).id] || [96, 128, 84];
         const shade = 1 + 0.05 * Math.sin(x * 0.9 + z * 0.6) * Math.sin(z * 0.7 - x * 0.3);
         r *= shade; gg *= shade; b *= shade;
-        if (!canWalk(x, z, null)) { r *= 0.55; gg *= 0.62; b *= 0.55; } // trees, rocks, cliffs
+        if (!canWalk(x, z,{mapId:state.mapId})) { r *= 0.55; gg *= 0.62; b *= 0.55; } // trees, rocks, cliffs
       }
       img.data[k] = r; img.data[k + 1] = gg; img.data[k + 2] = b; img.data[k + 3] = 255;
     }
@@ -59,7 +59,10 @@ function buildGround(size = 320) {
  * Draws the map. `opts`: { me (own character id), watched (id the camera follows), view {x, z, yaw}, big (labels) }.
  */
 export function drawMap(canvas, state, opts = {}) {
-  if (!ground) ground = buildGround();
+  if (!ground) {
+    SPAN = state.mapId === "valley" ? 106 : WORLD_RADIUS+4;
+    ground = buildGround(state);
+  }
   const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
   const css = canvas.clientWidth || canvas.width;
   if (canvas.width !== Math.round(css * dpr)) { canvas.width = canvas.height = Math.round(css * dpr); }
@@ -75,7 +78,7 @@ export function drawMap(canvas, state, opts = {}) {
   for (const id of Object.keys(LAKE_NODE)) if (isPolluted(state, id) && lakeMasks[id]) g.drawImage(lakeMasks[id], 0, 0, size, size);
   // World edge.
   g.strokeStyle = 'rgba(240,215,160,0.5)'; g.lineWidth = Math.max(1, size / 220);
-  g.beginPath(); g.arc(px(0), px(0), WORLD_RADIUS * unit, 0, Math.PI * 2); g.stroke();
+  g.beginPath(); if(state.mapId==="valley") g.rect(px(VALLEY_BOUNDS.minX),px(VALLEY_BOUNDS.minZ),184*unit,184*unit); else g.arc(px(0), px(0), WORLD_RADIUS * unit, 0, Math.PI * 2); g.stroke();
 
   // Danger zones.
   for (const h of HAZARDS) {
@@ -83,7 +86,7 @@ export function drawMap(canvas, state, opts = {}) {
     g.beginPath(); g.arc(px(h.x), px(h.z), hazardRadius(state, h) * unit, 0, Math.PI * 2); g.fill(); g.stroke();
   }
   // Fires.
-  for (const f of OUTPOST_FIRES) {
+  for (const f of firesAt(state)) {
     g.fillStyle = '#ffb347';
     g.beginPath(); g.arc(px(f.x), px(f.z), Math.max(2.2, unit * 1.4), 0, Math.PI * 2); g.fill();
   }
@@ -94,7 +97,7 @@ export function drawMap(canvas, state, opts = {}) {
     if (n.plotId != null) owners.set(n.plotId, { n, level: houseLevel(n) });
     if (n.plot2Id != null) owners.set(n.plot2Id, { n, level: house2Level(n) });
   }
-  for (const p of HOUSE_PLOTS) {
+  for (const p of plotsAt(state)) {
     const own = owners.get(p.id);
     const half = (PLOT_SIZE / 2) * unit;
     g.lineWidth = Math.max(1, size / 260);
@@ -115,7 +118,8 @@ export function drawMap(canvas, state, opts = {}) {
   // Flooded lowlands (Xóm Bến Nước).
   if (isDisasterActive(state, 'flood')) {
     g.fillStyle = 'rgba(42, 130, 195, 0.36)';
-    g.fillRect(px(-18), px(20), 34 * unit, 20 * unit);
+    const [left,top,right,bottom]=floodBounds(state);
+    g.fillRect(px(left),px(top),(right-left)*unit,(bottom-top)*unit);
   }
   // Resources: filled when something is left, hollow when picked clean; wildfire spots glow orange.
   for (const node of state.nodes) {
@@ -130,9 +134,11 @@ export function drawMap(canvas, state, opts = {}) {
   }
   // Centre market & notice board.
   g.fillStyle = '#ffd36b';
-  g.fillRect(px(MARKET.x) - unit, px(MARKET.z) - unit, unit * 2, unit * 2);
+  const market=marketAt(state);
+  g.fillRect(px(market.x) - unit, px(market.z) - unit, unit * 2, unit * 2);
   g.fillStyle = '#7be3d4';
-  g.fillRect(px(NOTICE_BOARD.x) - unit * 0.9, px(NOTICE_BOARD.z) - unit * 0.9, unit * 1.8, unit * 1.8);
+  const board=noticeBoardAt(state);
+  g.fillRect(px(board.x) - unit * 0.9, px(board.z) - unit * 0.9, unit * 1.8, unit * 1.8);
 
   // Rockslide: blocked road (red) or the warning before it (dashed orange).
   const rs = rockslideSite(state);

@@ -2,7 +2,7 @@
 // building plots and the houses on them (by level), the seats at the centre fire,
 // the extra fruit bushes / wood piles (they shrink as they are picked) and polluted lakes.
 import * as T from 'ben-three';
-import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, isPolluted, houseLevel, house2Level, plotPrice, centerOpen, lakeAt, canRunClinic } from '../shared/sim.mjs';
+import { plotsAt, PLOT_SIZE, NODES, VALLEY_NODES, VALLEY_PONDS, valleyWaterId, CENTER_SEATS, centerSeatsAt, centerFireAt, marketAt, noticeBoardAt, isPolluted, houseLevel, house2Level, plotPrice, centerOpen, lakeAt, canRunClinic } from '../shared/sim.mjs';
 
 const mat = (color, extra = {}) => new T.MeshStandardMaterial({ color, roughness: 0.92, ...extra });
 const M = {
@@ -511,7 +511,7 @@ function plotOutline() {
   return geo;
 }
 
-export function createHomesteads(scene, makeLabel) {
+export function createHomesteads(scene, makeLabel, floor=()=>0, valley=false) {
   const root = new T.Group();
   root.name = 'homesteads';
   scene.add(root);
@@ -537,9 +537,10 @@ export function createHomesteads(scene, makeLabel) {
     s.visible = false;
     return s;
   }
-  const plots = HOUSE_PLOTS.map(p => {
+  const layout=valley ? {mapId:"valley"} : null;
+  const plots = plotsAt(layout).map(p => {
     const g = new T.Group();
-    g.position.set(p.x, 0, p.z);
+    g.position.set(p.x, floor(p.x,p.z), p.z);
     // The door faces its hamlet courtyard (or the centre if ungrouped).
     g.rotation.y = Math.atan2((p.faceX ?? 0) - p.x, (p.faceZ ?? 0) - p.z);
     const line = new T.Mesh(outlineGeo, freeLine);
@@ -560,7 +561,8 @@ export function createHomesteads(scene, makeLabel) {
 
   // ---- the market stall: goods sold for coins pile up here (the centre store) ----
   const stall = new T.Group();
-  stall.position.set(MARKET.x, 0, MARKET.z);
+  const market=marketAt(valley ? {mapId:"valley"} : null);
+  stall.position.set(market.x, floor(market.x,market.z), market.z);
   stall.rotation.y = 0; // faces South (+z) into the Village Square
   stall.add(part(BOX, M.darkWood, 0, 0.55, 0, 2.2, 1.1, 0.8));
   stall.add(part(BOX, M.wood, 0, 1.12, 0, 2.4, 0.08, 1.0));
@@ -570,13 +572,14 @@ export function createHomesteads(scene, makeLabel) {
   const piles = pileMats.map((m, i) => { const b = part(BALL, m, -0.8 + i * 0.53, 1.25, 0.05, 0.2, 0.14, 0.2); stall.add(b); return b; });
   root.add(stall);
   const marketTag = makeLabel('🪙 Chợ trung tâm', '#f0cf6a');
-  marketTag.position.set(MARKET.x, 4.4, MARKET.z);
+  marketTag.position.set(market.x, floor(market.x,market.z)+4.4, market.z);
   marketTag.scale.set(6.2, 1.2, 1);
   root.add(marketTag);
 
   // ---- the village notice board: P2P commissions & barter + open/closed lantern ----
   const boardGroup = new T.Group();
-  boardGroup.position.set(NOTICE_BOARD.x, 0, NOTICE_BOARD.z);
+  const board=noticeBoardAt(layout);
+  boardGroup.position.set(board.x, floor(board.x,board.z), board.z);
   const nbSolid = [];
   // Stone footings & twin timber posts
   for (const x of [-0.95, 0.95]) {
@@ -625,26 +628,26 @@ export function createHomesteads(scene, makeLabel) {
   }
   root.add(boardGroup);
   const boardTag = makeLabel('📋 Bảng ủy thác · 0 đơn', '#7be3d4');
-  boardTag.position.set(NOTICE_BOARD.x, 3.85, NOTICE_BOARD.z);
+  boardTag.position.set(board.x, floor(board.x,board.z)+3.85, board.z);
   boardTag.scale.set(6.2, 1.2, 1);
   root.add(boardTag);
   let boardText = '';
 
   // ---- the seats at the centre fire ----
-  const centre = OUTPOST_FIRES.find(f => f.id === 'camp_hearth');
+  const centre = centerFireAt(layout);
   const seatFree = mat(0x8a6a48), seatUsed = mat(0xe0a24a, { emissive: 0x5a3000 });
-  const seats = CENTER_SEATS.map(s => { const m = part(CYL, seatFree, s.x, 0.22, s.z, 0.38, 0.44, 0.38); root.add(m); return m; });
-  const centreTag = makeLabel(`🔥 Trung tâm · ${CENTER_SEATS.length} chỗ`, '#ffb347');
-  centreTag.position.set(centre.x, 5.6, centre.z);
+  const seats = centerSeatsAt(layout).map(s => { const m = part(CYL, seatFree, s.x, floor(s.x,s.z)+0.22, s.z, 0.38, 0.44, 0.38); root.add(m); return m; });
+  const centreTag = makeLabel(`🔥 ${valley ? "Lửa trại bờ tây" : "Trung tâm"} · ${CENTER_SEATS.length} chỗ`, '#ffb347');
+  centreTag.position.set(centre.x, floor(centre.x,centre.z)+5.6, centre.z);
   centreTag.scale.set(7, 1.3, 1);
   root.add(centreTag);
   let centreText = '';
 
   // ---- fruit bushes, wood piles & lake fishing spot that were not in the baked model ----
   const baked = new Set(['camp_water', 'camp_food', 'camp_wood', 'deep_wood', 'camp_garden', 'forest_herbs', 'gorge_coal', 'marsh_catch', 'ruins_relics', 'marsh_water']);
-  const spots = NODES.filter(n => !baked.has(n.id) && (n.kind === 'food' || n.kind === 'wood' || n.kind === 'reeds')).map(n => {
+  const spots = (valley?VALLEY_NODES:NODES).filter(n => !baked.has(n.id) && !(valley && ["berry_ne","lake_catch"].includes(n.id)) && (n.kind === 'food' || n.kind === 'wood' || n.kind === 'reeds')).map(n => {
     const g = new T.Group();
-    g.position.set(n.x, 0, n.z);
+    g.position.set(n.x, floor(n.x,n.z), n.z);
     const items = [];
     if (n.kind === 'food') {
       for (let i = 0; i < 4; i++) { const a = i * 1.7; g.add(part(BALL, M.leaf, Math.cos(a) * 0.9, 0.55, Math.sin(a) * 0.9, 0.85, 0.65, 0.85, a)); }
@@ -684,6 +687,12 @@ export function createHomesteads(scene, makeLabel) {
     camp_water: { x0: 7, x1: 33, z0: -21, z1: 20, y: 0.2, tagX: 20, tagZ: 0 },
     marsh_water: { x0: -7, x1: 23, z0: 50, z1: 76, y: 0.18, tagX: 12, tagZ: 63 },
   };
+  if(valley) for(const pond of VALLEY_PONDS){
+    LAKE_AREAS[valleyWaterId(pond)]={
+      x0:pond.x-pond.rx*1.2,x1:pond.x+pond.rx*1.2,z0:pond.z-pond.rz*1.2,z1:pond.z+pond.rz*1.2,
+      y:1.74,tagX:pond.x,tagZ:pond.z,
+    };
+  }
   function scumTexture(id, a) {
     const W = 192, H = Math.round(W * (a.z1 - a.z0) / (a.x1 - a.x0));
     const c = document.createElement('canvas');
@@ -693,7 +702,7 @@ export function createHomesteads(scene, makeLabel) {
     for (let j = 0; j < H; j++) {
       for (let i = 0; i < W; i++) {
         const x = a.x0 + ((i + 0.5) / W) * (a.x1 - a.x0), z = a.z0 + ((j + 0.5) / H) * (a.z1 - a.z0);
-        if (lakeAt(x, z) !== id) continue;
+        if (lakeAt(x, z, valley?{mapId:"valley"}:null) !== id) continue;
         const n = Math.sin(x * 1.3 + z * 0.7) * Math.sin(z * 1.1 - x * 0.4) + 0.35 * Math.sin(x * 3.7 + z * 2.9);
         const k = (j * W + i) * 4;
         img.data[k] = 92 + 30 * n; img.data[k + 1] = 96 + 22 * n; img.data[k + 2] = 34 + 8 * n;
@@ -705,7 +714,7 @@ export function createHomesteads(scene, makeLabel) {
     tex.colorSpace = T.SRGBColorSpace;
     return tex;
   }
-  const dirty = NODES.filter(n => n.kind === 'water' && LAKE_AREAS[n.id]).map(n => {
+  const dirty = (valley?VALLEY_NODES:NODES).filter(n => n.kind === 'water' && LAKE_AREAS[n.id]).map(n => {
     const a = LAKE_AREAS[n.id];
     const g = new T.Group();
     const disc = new T.Mesh(new T.PlaneGeometry(a.x1 - a.x0, a.z1 - a.z0), new T.MeshBasicMaterial({ map: scumTexture(n.id, a), transparent: true, opacity: 0.85, depthWrite: false }));
@@ -716,7 +725,7 @@ export function createHomesteads(scene, makeLabel) {
     tag.scale.set(13, 2.4, 1);
     // A warning post at the drawing spot, where characters come for water.
     const post = makeLabel('☣ Nước bẩn · không lấy được', '#c6d23a');
-    post.position.set(n.x, 3.2, n.z);
+    post.position.set(n.x, floor(n.x,n.z)+3.2, n.z);
     post.scale.set(7, 1.3, 1);
     g.add(disc, tag, post);
     g.visible = false;
@@ -754,7 +763,7 @@ export function createHomesteads(scene, makeLabel) {
       pl.clinicSign.visible = isClinic;
       // Owned: owner and level (plus clinic badge for master healers); free: its price.
       const text = owner ? (own.second ? `${owner.name} · nhà phụ cấp ${level}` : isClinic ? `🏥 Trạm xá · ${owner.name} · cấp ${level}` : level ? `${owner.name} · nhà cấp ${level}` : `${owner.name} · đất đã mua`)
-        : `Ô ${pl.p.id + 1} · 🪙 ${plotPrice(pl.p.id)}`;
+        : `Ô ${pl.p.id + 1} · 🪙 ${plotPrice(pl.p.id,state)}`;
       if (text !== pl.tagText) {
         if (pl.tag) { pl.g.remove(pl.tag); pl.tag.material.map.dispose(); pl.tag.material.dispose(); pl.tag = null; }
         if (text) {
@@ -772,7 +781,7 @@ export function createHomesteads(scene, makeLabel) {
       if (taken) used++;
       m.material = taken ? seatUsed : seatFree;
     });
-    const text = centerOpen(state) ? `🔥 Trung tâm · ${used}/${CENTER_SEATS.length} chỗ` : `🔒 Trung tâm đóng cửa · mở lại ngày ${state.day + 1}`;
+    const text = centerOpen(state) ? `🔥 ${valley ? "Lửa trại bờ tây" : "Trung tâm"} · ${used}/${CENTER_SEATS.length} chỗ` : `🔒 Trung tâm đóng cửa · mở lại ngày ${state.day + 1}`;
     if (text !== centreText) {
       const fresh = makeLabel(text, !centerOpen(state) || used >= CENTER_SEATS.length ? '#ff6a4a' : '#ffb347');
       centreTag.material.map.dispose();

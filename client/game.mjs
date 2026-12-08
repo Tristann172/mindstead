@@ -3,17 +3,17 @@ import {
   gameClock, describeState, rollingAverageReward, hazardRadius, currentQRow, currentStateKey,
   ambientTemp, houseLevel, capacityOf, HOUSE_LEVELS, N_FEATURES, isPolluted, NODES,
   leaderboard, sellPrice, buyPrice, STOCK_KEYS, STOCK_NAMES, MARKET_CAP, CENTER_SEATS,
-  POTION, SEAT_RENT, HOUSE_TAX, SECOND_HOUSE, SECOND_HOUSE_LEVELS, SECOND_HOUSE_MAX, house2Level, REBIRTH, rebirthBoard, MARKET_DECAY, RANK_RULES, centerOpen, seatRent, NOTICE_BOARD,
+  POTION, SEAT_RENT, HOUSE_TAX, SECOND_HOUSE, SECOND_HOUSE_LEVELS, SECOND_HOUSE_MAX, house2Level, REBIRTH, rebirthBoard, MARKET_DECAY, RANK_RULES, centerOpen, seatRent, noticeBoardAt,
   rockslideSite, forecastText, forecastIn, wolvesOut, CRAFT_COSTS, cheapestFreePlot, TORCH, DAY_SECONDS,
   SKILL_INFO, isNewcomer, SPOIL_RATES, ECONOMY, skillsOn, formatCoins, coinsOf,
   MASTERY, masteryRank, PERKS, RECIPES, canCraft, SKILL_KEYS,
-  DISASTER_DEFS, isDisasterActive, canRunClinic, tripRationsCap, TRIP_RATIONS, HOUSE_PLOTS, CLINIC_RULES,
+  DISASTER_DEFS, isDisasterActive, canRunClinic, tripRationsCap, TRIP_RATIONS, plotsAt, CLINIC_RULES,
 } from '../shared/sim.mjs';
 import { drawMap, mapToWorld, MAP_LEGEND } from './minimap.mjs';
 import { SPEED_STEPS, FEEDBACK_DELTA } from '../shared/commands.mjs';
 import { createWorld } from './world.mjs';
 import { createSession, isOfflineMode } from './session.mjs';
-import { ensureLoggedIn, chooseEntrySetup, currentUser, logout, buildSkillPicker, PLAYER_SKILLS } from './auth.mjs';
+import { setAuthMap, ensureLoggedIn, chooseEntrySetup, currentUser, logout, buildSkillPicker, PLAYER_SKILLS } from './auth.mjs';
 
 const $ = selector => document.querySelector(selector);
 const keys = new Set();
@@ -35,7 +35,16 @@ const canWatch = id => Boolean(sessionRef) && (sessionRef.isAdmin || (sessionRef
 
 // Start loading the 3D scene right away (it loads behind the login screen).
 let worldReady = false;
+const mapId = await new Promise(resolve => {
+  for (const button of document.querySelectorAll('[data-map]')) {
+    button.onclick = () => resolve(button.dataset.map);
+  }
+});
+$('#map-picker').hidden = true;
+loadingEl.textContent = mapId === 'valley' ? 'Đang tải Thung lũng ven suối…' : 'Đang tải Bờ Hồ Trăng Sương…';
+$('#switch-map').onclick = () => { sessionRef?.save?.(true); location.reload(); };
 const worldPromise = createWorld($('#scene'), {
+  mapId,
   onSelectNpc: id => {
     const npc = state && findNpc(id);
     if (!npc) return;
@@ -51,6 +60,7 @@ const worldPromise = createWorld($('#scene'), {
 
 // Online: you must be logged in before joining the shared world.
 if (online) {
+  setAuthMap(mapId);
   const user = await ensureLoggedIn({ onShow: () => { loadingEl.hidden = true; } });
   await chooseEntrySetup(user, { onShow: () => { loadingEl.hidden = true; } });
   if (!worldReady) {
@@ -59,7 +69,7 @@ if (online) {
   }
 }
 
-const session = createSession();
+const session = createSession(mapId);
 sessionRef = session;
 session.onStatus(status => {
   if (status.needLogin) {
@@ -400,7 +410,7 @@ function renderClinic() {
   setTextIfChanged(clinicOpenCountEl, 'clinicOpenCount', String(clinics.length));
   const openHtml = clinics.length
     ? clinics.map(doc => {
-      const p = HOUSE_PLOTS[doc.plotId];
+      const p = plotsAt(state)[doc.plotId];
       const rank = MASTERY.ranks[masteryRank(doc)];
       const busy = reqs.find(r => r.accepted && r.doctorId === doc.id);
       return `<div class="order-card"><div class="order-head"><span>🏥 <strong>${escapeHtml(doc.name)}</strong> (${rank.icon} ${rank.name})</span><button type="button" data-focus-plot="${doc.plotId}">📍 Ô ${doc.plotId + 1}</button></div><div class="order-meta">${p?.hamlet || ''} · Thảo dược trong kho: 🌿${doc.stock?.herbs ?? 0}${busy ? ` · Đang chữa cho ${escapeHtml(busy.patientName)} (${Math.min(100, Math.round((100 * (busy.progress || 0)) / CLINIC_RULES.treatSeconds))}%)` : ' · Sẵn sàng'}</div></div>`;
@@ -800,7 +810,7 @@ function renderAlerts(hudNpc) {
     forecast: f ? `${f.type}:${f.site?.name || ''}` : '',
     incident: state.incident?.type || 'none',
     disasters: dActive.join('|'),
-    dirty: NODES.filter(n => n.kind === 'water' && isPolluted(state, n.id)).map(n => n.id),
+    dirty: state.nodes.filter(n => n.kind === 'water' && isPolluted(state, n.id)).map(n => n.id),
     wolves: out,
     bitten: own?.bittenAt || 0,
     sick: Boolean(own?.sick),
@@ -812,7 +822,7 @@ function renderAlerts(hudNpc) {
       toast(`Biến cố: ${state.incident.name}${rs ? ` tại ${rs.name}` : ''}!`, true);
     }
     if (now.disasters && now.disasters !== seen.disasters) toast(`Thiên tai: ${dActive.join(' · ')}!`, true);
-    for (const id of now.dirty) if (!seen.dirty.includes(id)) toast(`☣ ${NODES.find(n => n.id === id)?.name} bị ô nhiễm! Phải lấy nước ở hồ khác.`, true);
+    for (const id of now.dirty) if (!seen.dirty.includes(id)) toast(`☣ ${state.nodes.find(n => n.id === id)?.name} bị ô nhiễm! Phải lấy nước ở hồ khác.`, true);
     if (now.wolves && !seen.wolves) toast('🐺 Sói bắt đầu đi săn ở các vùng hoang. Ai đi một mình, không có đuốc, dễ bị tấn công.');
     if (now.bitten && now.bitten !== seen.bitten && own) toast(`🐺 ${own.name} bị sói tấn công!`, true);
     if (now.sick && !seen.sick && own) toast(`🤒 ${own.name} bị mắc dịch bệnh! Cần 3 thảo dược tự chữa hoặc Trạm xá Thầy thuốc.`, true);
@@ -972,7 +982,7 @@ function renderUi() {
   const hudNpc = findNpc(lockedNpcId) || findNpc(session.myAgentId) || findNpc(selectedNpcId) || state.npcs[0];
   const s = hudNpc.stock || {};
   const temp = Math.round(ambientTemp(state, hudNpc.currentBiome || 'lake_camp'));
-  const dirty = NODES.filter(n => n.kind === 'water' && isPolluted(state, n.id)).map(n => n.name);
+  const dirty = state.nodes.filter(n => n.kind === 'water' && isPolluted(state, n.id)).map(n => n.name);
   const disastersNow = Object.entries(DISASTER_DEFS).filter(([k]) => isDisasterActive(state, k)).map(([, d]) => `${d.icon} ${d.name}`);
   const sickTag = hudNpc.sick ? ' · 🤒 Đang bệnh' : '';
   setTextIfChanged(dayLabelEl, 'day', `Ngày ${state.day} · ${gameClock(state.time)} · 🌡${temp}°C${disastersNow.length ? ` · ${disastersNow.join(' · ')}` : ''}${dirty.length ? ` · ☣ ${dirty.join(', ')}` : ''}${sickTag}`);
@@ -1209,7 +1219,7 @@ clinicPanelEl.addEventListener('click', e => {
   }
   const plotBtn = e.target.closest('[data-focus-plot]');
   if (plotBtn) {
-    const p = HOUSE_PLOTS[Number(plotBtn.dataset.focusPlot)];
+    const p = plotsAt(state)[Number(plotBtn.dataset.focusPlot)];
     if (p) {
       lockedNpcId = null;
       clearBiomePressed();
@@ -1232,7 +1242,8 @@ clinicPanelEl.addEventListener('click', e => {
 $('#board-focus').addEventListener('click', () => {
   lockedNpcId = null;
   clearBiomePressed();
-  world.setCameraTarget({ mode: 'point', x: NOTICE_BOARD.x, z: NOTICE_BOARD.z });
+  const board=noticeBoardAt(state);
+  world.setCameraTarget({ mode: 'point', x: board.x, z: board.z });
   updateCamHeader('Camera tự do · Bảng ủy thác');
   renderUi();
 });

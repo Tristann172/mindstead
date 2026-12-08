@@ -14,8 +14,8 @@ export function isOfflineMode() {
   return globalThis.__MINDSTEAD_OFFLINE__ === true || new URLSearchParams(location.search).has('offline') || location.protocol === 'file:';
 }
 
-export function createSession() {
-  return isOfflineMode() ? new LocalSession() : new RemoteSession(new URLSearchParams(location.search));
+export function createSession(mapId = "lake") {
+  return isOfflineMode() ? new LocalSession(mapId) : new RemoteSession(new URLSearchParams(location.search), mapId);
 }
 
 class BaseSession {
@@ -50,21 +50,22 @@ class BaseSession {
 // ---------------------------------------------------------------------------
 
 class LocalSession extends BaseSession {
-  static SAVE_KEY = 'ben-suong-survival-v6';
+  
 
-  constructor() {
+  constructor(mapId) {
     super();
+    this.saveKey = mapId === 'valley' ? 'mindstead-valley-v6' : 'ben-suong-survival-v6';
     this.mode = 'local';
     this.isAdmin = true;
-    this.state = LocalSession.load();
+    this.state = this.load(mapId);
     this.saveTimer = 0;
     this.ready = Promise.resolve();
     this.status = { online: false, players: 1, text: 'Chơi đơn (ngoại tuyến)' };
   }
 
-  static load() {
+  load(mapId) {
     try {
-      const data = JSON.parse(localStorage.getItem(LocalSession.SAVE_KEY));
+      const data = JSON.parse(localStorage.getItem(this.saveKey));
       if (data?.version === 6 && data.state) {
         const hydrated = hydrateGame(data.state, false);
         if (hydrated) return hydrated;
@@ -72,18 +73,19 @@ class LocalSession extends BaseSession {
     } catch {
       /* A fresh game still works when browser storage is unavailable. */
     }
-    return createGame(false);
+    return createGame(false, mapId);
   }
 
-  save() {
+  save(immediate = false) {
     const persist = () => {
       try {
-        localStorage.setItem(LocalSession.SAVE_KEY, JSON.stringify({ version: 6, state: saveableState(this.state) }));
+        localStorage.setItem(this.saveKey, JSON.stringify({ version: 6, state: saveableState(this.state) }));
       } catch {
         /* Storage can be disabled in private browsing. */
       }
     };
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(persist, { timeout: 1000 });
+    if (immediate) persist();
+    else if (typeof requestIdleCallback === 'function') requestIdleCallback(persist, { timeout: 1000 });
     else setTimeout(persist, 0);
   }
 
@@ -106,7 +108,7 @@ class LocalSession extends BaseSession {
     this.state = result.state;
     if (cmd.type === 'restart') {
       try {
-        localStorage.removeItem(LocalSession.SAVE_KEY);
+        localStorage.removeItem(this.saveKey);
       } catch {}
     }
     return { ok: result.ok, message: result.message };
@@ -116,10 +118,13 @@ class LocalSession extends BaseSession {
 // ---------------------------------------------------------------------------
 
 class RemoteSession extends BaseSession {
-  constructor(params) {
+  constructor(params, mapId) {
     super();
     this.mode = 'remote';
     this.url = params.get('server') || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+    const endpoint = new URL(this.url, location.href);
+    endpoint.searchParams.set("map",mapId);
+    this.url = endpoint.href;
     this.adminKey = RemoteSession.takeAdminKey(params);
     this.socket = null;
     this.retryMs = 1000;

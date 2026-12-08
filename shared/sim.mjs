@@ -55,6 +55,17 @@ export const HOUSE_PLOTS = HAMLET_GROUPS.flatMap(g =>
   g.coords.map(([x, z]) => ({ x, z, hamlet: g.hamlet, faceX: g.faceX, faceZ: g.faceZ }))
 ).map((p, id) => ({ id, ...p }));
 
+const valleyHamlets = [
+  {hamlet:'Xóm Chợ', faceZ:-33, x:[25,32,39], z:[-38,-28]},
+  {hamlet:'Xóm Bến Nước', faceZ:18.5, x:[45,52,59], z:[14,23]},
+  {hamlet:'Xóm Đồi Tây', faceZ:-22.5, x:[-52,-45,-38], z:[-26,-19]},
+  {hamlet:'Xóm Rừng Nam', faceZ:60, x:[-64,-57,-50], z:[55,65]},
+];
+export const VALLEY_PLOTS=valleyHamlets.flatMap(({hamlet,faceZ,x,z})=>
+  z.flatMap(row=>x.map(column=>({hamlet,faceX:column,faceZ,x:column,z:row})))
+).map((plot,id)=>({id,...plot}));
+export const plotsAt = state => state?.mapId==='valley' ? VALLEY_PLOTS : HOUSE_PLOTS;
+
 // Resource spots. `rate` = how much grows back per game day (continuously); an empty spot gives nothing.
 // Water spots are lakes: they never run dry (except in a drought) but can get polluted.
 export const NODES = [
@@ -82,6 +93,134 @@ export const NODES = [
   { id: 'lake_catch', name: 'Bến câu Bờ Hồ', x: 10.4, z: 9.6, kind: 'reeds', alsoFood: true, onlySkill: 'reeds', maximum: 4, amount: 4, rate: 1.0, biomeId: 'lake_camp' },
   { id: 'ruins_relics', name: 'Hạt giống & Cổ vật', x: 62.0, z: -9.0, kind: 'relic', maximum: 8, amount: 8, rate: 2, biomeId: 'ancient_ruins' },
 ];
+const valleyRidge=(x,z,cx,cz,w,d)=>Math.exp(-(((x-cx)/w)**2)-((z-cz)/d)**2);
+const valleyCenter=z=>6.1*Math.sin(z*.043)+3.2*Math.sin(z*.085)+0.28*z;
+const valleyWidth=z=>4.3+0.95*Math.cos(z*.086)+0.34*Math.sin(z*.2);
+
+const valleyClamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const valleySmooth=(a,b,x)=>{const t=valleyClamp((x-a)/(b-a),0,1);return t*t*(3-2*t);};
+const valleyClearings=[
+  [17,-15,13,12,1.75],[24,14,15,15,1.80],[-16,-17,13,13,1.72],
+  [-20,18,16,12,1.88],[15,38,13,13,1.76],
+];
+function valleyHeight(x,z){
+  const crossValley=Math.abs(x-valleyCenter(z));
+  const distance=crossValley-valleyWidth(z);
+  const meadow=1.61+.41*Math.cos(z*.038)+.22*Math.sin(x*.079+z*.064);
+  const shoulders=3.1*valleySmooth(19,65,crossValley)
+    +4.4*valleyRidge(x,z,-76,5,35,62)+5.2*valleyRidge(x,z,76,-17,36,59)
+    +6.9*valleyRidge(x,z,-42,-103,54,42)+7.8*valleyRidge(x,z,63,105,49,44);
+  let grade=meadow+shoulders;
+  for(const [cx,cz,rx,rz,level] of valleyClearings){
+    const influence=valleyRidge(x,z,cx,cz,rx,rz)*.76;
+    grade+=(level-grade)*influence;
+  }
+  const bank=-.48+(grade+.48)*valleySmooth(-2.25,5.20,distance);
+  const channel=Math.pow(1-valleySmooth(.1,valleyWidth(z)*.89,crossValley),1.55);
+  const basins=.44+.23*Math.sin(z*.145)+.15*Math.cos(z*.27);
+  return bank-channel*basins+.047*Math.sin(x*.24+z*.16)*valleySmooth(0,7,distance);
+}
+
+
+export const VALLEY_BOUNDS = { minX: -92, maxX: 92, minZ: -90, maxZ: 94 };
+export const VALLEY_PONDS = [
+  { id: 'east_fish_north', name: 'Hồ cá Bờ Sậy', x: -44, z: -39, rx: 10.4, rz: 7.5, dockAngle: .94, willow: false },
+  { id: 'east_fish_south', name: 'Hồ cá Bờ Liễu', x: 52, z: 43, rx: 14.6, rz: 10.5, dockAngle: .97, willow: true },
+];
+export const VALLEY_MINES = [
+  { id: 'west_mine_north', name: 'Hầm than Đồi Xám', x: -51, z: 41, angle: .89, moss: false },
+  { id: 'west_mine_south', name: 'Hầm mỏ Đá Rêu', x: 49, z: -42, angle: 2.24, moss: true },
+];
+function pondRadius(pond, angle) {
+  return 1+.06*Math.cos(angle*3+.8)+(pond.willow?.10*Math.sin(angle*2+.5):.045*Math.sin(angle*2));
+}
+export function valleyPondPoint(pond, angle, radius=1) {
+  const rim=pondRadius(pond,angle)*radius;
+  return {x:pond.x+Math.cos(angle)*pond.rx*rim,z:pond.z+Math.sin(angle)*pond.rz*rim};
+}
+export function valleyPondDistance(pond,x,z) {
+  const dx=(x-pond.x)/pond.rx,dz=(z-pond.z)/pond.rz;
+  return Math.hypot(dx,dz)/pondRadius(pond,Math.atan2(dz,dx));
+}
+export function valleyMinePoint(mine,forward,side=0) {
+  const c=Math.cos(mine.angle),s=Math.sin(mine.angle);
+  return {x:mine.x+forward*c-side*s,z:mine.z+forward*s+side*c};
+}
+export const valleyWaterPoint = pond => valleyPondPoint(pond,pond.dockAngle-.23,1.21);
+export const valleyWaterId = pond => pond.willow ? 'marsh_water' : 'camp_water';
+export const valleyPondAt = (x,z) => VALLEY_PONDS.find(pond =>
+  Math.abs(x-pond.x)<pond.rx*1.17 && Math.abs(z-pond.z)<pond.rz*1.17 && valleyPondDistance(pond,x,z)<1);
+export function valleyPondBed(base, x, z) {
+  for (const pond of VALLEY_PONDS) {
+    const distance=valleyPondDistance(pond,x,z);
+    if(distance<1.75){
+      const shelf=-.85+2.55*valleySmooth(.45,1,distance)+.8*valleySmooth(1,1.26,distance);
+      return shelf+(base-2.50)*valleySmooth(1.20,1.75,distance);
+    }
+  }
+  return base;
+}
+const valleyPlotPads=valleyHamlets.map(({x,z,faceZ})=>({
+  x:x[1], z:faceZ, halfWidth:(x[2]-x[0])/2+3.1, halfDepth:(z[1]-z[0])/2+3.1,
+  height:valleyHeight(x[1],faceZ),
+}));
+export const insideValleyHousing = (x,z,margin=0) => valleyPlotPads.some(pad=>
+  Math.abs(x-pad.x)<=pad.halfWidth+margin && Math.abs(z-pad.z)<=pad.halfDepth+margin);
+export function valleyPlotGround(base,x,z){
+  for(const plot of valleyPlotPads){
+    const distance=Math.max(Math.abs(x-plot.x)-plot.halfWidth,Math.abs(z-plot.z)-plot.halfDepth);
+    if(distance<3) return plot.height+(base-plot.height)*valleySmooth(0,3,distance);
+  }
+  return base;
+}
+export function valleyGround(x,z) {
+  const u=x, mid=valleyCenter(-4.25), t=(u-mid+9.65)/19.3;
+  if(Math.abs(z+4.25)<1.55 && t>=0 && t<=1)
+    return valleyHeight(mid-9.65,-4.25)*(1-t)+valleyHeight(mid+9.65,-4.25)*t+.1+.88*Math.sin(Math.PI*t);
+  return valleyPlotGround(valleyPondBed(valleyHeight(u,z),u,z),x,z);
+}
+export function isValleyRiver(x,z) {
+  return Math.abs(x-valleyCenter(z))<valleyWidth(z) && Math.abs(z+4.25)>1.4;
+}
+const valleyStations = [
+  ['camp_food', 'Bụi mâm xôi sau nhà bờ tây', -15.5, 25.4, 'food'],
+  ['berry_ne', 'Bụi việt quất sườn đông', 34, -6, 'food'],
+  ['deep_wood', 'Bãi gỗ rơi Rừng Bắc', -25, -45, 'wood'],
+  ['camp_wood', 'Bãi củi gần xưởng', 28.8, 24.2, 'wood'],
+  ['lake_catch', 'Nơm cá ở khúc suối phía bắc', -10.78, -31, 'reeds'],
+  ['marsh_catch', 'Bãi lau và vó phía nam', 11.14, 66, 'reeds'],
+  ['forest_herbs', 'Cụm nấm sát rừng bờ tây', -24.4, -16.6, 'herbs'],
+  ['east_herbs', 'Bụi thuốc tím bên sườn đông', 43.3, -24.5, 'herbs'],
+  ['ruins_relics', 'Bệ đá rêu ở rìa rừng nam', -32, 56, 'relic'],
+  ['east_relic', 'Chân cổng vỡ trên sườn đông bắc', 63, -53, 'relic'],
+];
+
+export const VALLEY_NODES = NODES.filter(node=>node.kind!=='coal' && node.kind!=='water').map(node => ({...node}));
+for (const [id,name,u,z,kind] of valleyStations) {
+  let node=VALLEY_NODES.find(n=>n.id===id);
+  if(!node){node={...NODES.find(n=>n.kind===kind),id};VALLEY_NODES.push(node);}
+  Object.assign(node,{name,x:u,z});
+}
+Object.assign(VALLEY_NODES.find(n=>n.kind==='garden'),{x:22.4,z:-18.35});
+for(const node of VALLEY_NODES){
+  if(isValleyRiver(node.x,node.z)){
+    const mid=valleyCenter(node.z);
+    node.x=mid+Math.sign(node.x-mid || 1)*(valleyWidth(node.z)+.65);
+  }
+}
+
+Object.assign(VALLEY_NODES.find(node=>node.id==='berry_se'),{x:68,z:39});
+Object.assign(VALLEY_NODES.find(node=>node.id==='wood_nw'),{x:-58,z:-32});
+for (const pond of VALLEY_PONDS) {
+  const id=valleyWaterId(pond);
+  VALLEY_NODES.push({...NODES.find(node=>node.id===id), ...valleyWaterPoint(pond), name:pond.name+' · Lấy nước'});
+  VALLEY_NODES.push({...NODES.find(node => node.id==='marsh_catch'),
+    id:pond.id, name:pond.name, ...valleyPondPoint(pond,pond.dockAngle,1.24), maximum:18, amount:18, rate:5});
+}
+for (const mine of VALLEY_MINES) {
+  VALLEY_NODES.push({...NODES.find(node => node.id==='gorge_coal'),
+    id:mine.id, name:mine.name, ...valleyMinePoint(mine,mine.moss?2.7:2.2), maximum:22, amount:22, rate:4});
+}
 export const WATER_NODE_IDS = NODES.filter(n => n.kind === 'water').map(n => n.id);
 
 export const HAZARDS = [
@@ -139,10 +278,30 @@ function inEastLake(x, z) {
 
 /** The market stall at the north front of the Village Square: characters sell goods for coins here. */
 export const MARKET = { x: 0, z: -5.8, name: 'Chợ trung tâm' };
+const valleyMarket = {...MARKET, x: 17, z: -10};
+export const marketAt = state => state?.mapId==='valley' ? valleyMarket : MARKET;
 /** Notice board at the south gateway of the Village Square: P2P commissions & barter orders. */
 export const NOTICE_BOARD = { x: 0.4, z: 7.6, name: 'Bảng ủy thác' };
 
+const valleyBoard = {...NOTICE_BOARD,x:-16,z:-4.7};
+export const noticeBoardAt = state => state?.mapId==='valley' ? valleyBoard : NOTICE_BOARD;
+const valleyHearth = {...OUTPOST_FIRES[0],x:-28,z:24};
+export const centerFireAt = state => state?.mapId==='valley' ? valleyHearth : OUTPOST_FIRES[0];
+export const firesAt = state => state?.mapId==='valley' ? valleyFires : OUTPOST_FIRES;
+
 export function canWalk(x, z, state = null) {
+  if(state?.mapId==="valley"){
+    const rs=rockslideSite(state);
+    const {minX,maxX,minZ,maxZ}=VALLEY_BOUNDS;
+    if(x<=minX+.5 || x>=maxX-.5 || z<=minZ+.5 || z>=maxZ-.5 || valleyPondAt(x,z)) return false;
+    for (const mine of VALLEY_MINES) {
+      const dx=x-mine.x,dz=z-mine.z;
+      const forward=dx*Math.cos(mine.angle)+dz*Math.sin(mine.angle);
+      const side=-dx*Math.sin(mine.angle)+dz*Math.cos(mine.angle);
+      if(forward>-8 && forward<1 && Math.abs(side)<5.7 && (forward<-2.8 || Math.abs(side)>1.45)) return false;
+    }
+    return !isValleyRiver(x,z) && !(rs && Math.hypot(x-rs.x,z-rs.z)<rs.radius);
+  }
   if (x * x + z * z > WORLD_RADIUS * WORLD_RADIUS) return false;
   for (let i = 0; i < GROVES.length; i++) {
     const g = GROVES[i];
@@ -201,7 +360,11 @@ function inPolygon(poly, x, z) {
   return inside;
 }
 /** Which lake's open water covers this point ('camp_water' / 'marsh_water'), or null. Used for drawing. */
-export function lakeAt(x, z) {
+export function lakeAt(x, z, state) {
+  if(state?.mapId==="valley"){
+    const pond=valleyPondAt(x,z);
+    return pond ? valleyWaterId(pond) : null;
+  }
   if (inEastLake(x, z)) return 'camp_water';
   if (x > -7 && x < 23 && z > 50 && z < 76 && inPolygon(MARSH_OUTLINE, x, z)) return 'marsh_water';
   return null;
@@ -252,7 +415,7 @@ export function getTerrainAt(x, z, state = null) {
 
 // ---------- free navigation: A* on a grid over the whole map ----------
 const NAV_CELL = 2;
-const NAV_HALF = WORLD_RADIUS + 2;
+const NAV_HALF = 106; // Fits both the lake and the longer valley.
 const NAV_N = Math.ceil((2 * NAV_HALF) / NAV_CELL);
 const NAV_STATIC = new Uint8Array(NAV_N * NAV_N);
 for (let iz = 0; iz < NAV_N; iz++) {
@@ -260,12 +423,26 @@ for (let iz = 0; iz < NAV_N; iz++) {
     NAV_STATIC[iz * NAV_N + ix] = canWalk(-NAV_HALF + (ix + 0.5) * NAV_CELL, -NAV_HALF + (iz + 0.5) * NAV_CELL, null) ? 1 : 0;
   }
 }
+const valleyLayout={mapId:"valley"};
+const valleyGrid=NAV_STATIC.map((_,i)=>canWalk(-NAV_HALF+(i%NAV_N+.5)*NAV_CELL,-NAV_HALF+(Math.floor(i/NAV_N)+.5)*NAV_CELL,valleyLayout)?1:0);
 const navG = new Float64Array(NAV_N * NAV_N);
 const navPrev = new Int32Array(NAV_N * NAV_N);
 const navStamp = new Uint32Array(NAV_N * NAV_N);
 let navRun = 0;
 const cellOf = v => Math.max(0, Math.min(NAV_N - 1, Math.floor((v + NAV_HALF) / NAV_CELL)));
 const cellCenter = i => -NAV_HALF + (i + 0.5) * NAV_CELL;
+// Check narrow bridge approaches once when building the static grid.
+const valleyEdges=new Uint16Array(valleyGrid.length);
+for(let z=1;z<NAV_N-1;z++) for(let x=1;x<NAV_N-1;x++){
+  const index=z*NAV_N+x;
+  if(!valleyGrid[index]) continue;
+  for(let dz=-1;dz<=1;dz++) for(let dx=-1;dx<=1;dx++){
+    if(!dx && !dz || !valleyGrid[(z+dz)*NAV_N+x+dx]) continue;
+    if(lineWalkable(cellCenter(x),cellCenter(z),cellCenter(x+dx),cellCenter(z+dz),valleyLayout,12)){
+      valleyEdges[index]|=1<<((dz+1)*3+dx+1);
+    }
+  }
+}
 
 function lineWalkable(ax, az, bx, bz, state, steps = 8) {
   for (let i = 1; i < steps; i++) {
@@ -302,7 +479,7 @@ function cellExtra(state, x, z) {
 
 /** A straight segment is fine if it stays walkable and out of danger zones. */
 function segmentSafe(state, ax, az, bx, bz) {
-  const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 1.2));
+  const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / (state?.mapId==="valley" ? .14 : 1.2)));
   for (let i = 1; i <= steps; i++) {
     const t = i / steps, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
     if (!canWalk(x, z, state) || cellExtra(state, x, z) > 0) return false;
@@ -332,13 +509,13 @@ function heapPop() {
   return top;
 }
 
-function nearestOpenCell(x, z) {
+function nearestOpenCell(x, z, grid) {
   const cx = cellOf(x), cz = cellOf(z);
   for (let r = 0; r < 6; r++) {
     for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
       const ix = cx + dx, iz = cz + dz;
       if (ix < 0 || iz < 0 || ix >= NAV_N || iz >= NAV_N) continue;
-      if (NAV_STATIC[iz * NAV_N + ix]) return iz * NAV_N + ix;
+      if (grid[iz * NAV_N + ix]) return iz * NAV_N + ix;
     }
   }
   return cz * NAV_N + cx;
@@ -350,7 +527,8 @@ function nearestOpenCell(x, z) {
  */
 export function findPath(state, fromX, fromZ, toX, toZ, seed = 0) {
   if (segmentSafe(state, fromX, fromZ, toX, toZ)) return [{ x: toX, z: toZ }];
-  const start = nearestOpenCell(fromX, fromZ), goal = nearestOpenCell(toX, toZ);
+  const grid = state?.mapId==="valley" ? valleyGrid : NAV_STATIC;
+  const start = nearestOpenCell(fromX, fromZ, grid), goal = nearestOpenCell(toX, toZ, grid);
   if (start === goal) return [{ x: toX, z: toZ }];
   navRun++;
   heapIdx.length = 0; heapF.length = 0;
@@ -369,8 +547,9 @@ export function findPath(state, fromX, fromZ, toX, toZ, seed = 0) {
       const nx = cx + dx, nz = cz + dz;
       if (nx < 0 || nz < 0 || nx >= NAV_N || nz >= NAV_N) continue;
       const ni = nz * NAV_N + nx;
-      if (!NAV_STATIC[ni]) continue;
-      if (dx && dz && (!NAV_STATIC[cz * NAV_N + nx] || !NAV_STATIC[nz * NAV_N + cx])) continue; // no corner cutting
+      if (!grid[ni]) continue;
+      if (dx && dz && (!grid[cz * NAV_N + nx] || !grid[nz * NAV_N + cx])) continue; // no corner cutting
+      if(grid===valleyGrid && !(valleyEdges[cur] & (1<<((dz+1)*3+dx+1)))) continue;
       const extra = cellExtra(state, cellCenter(nx), cellCenter(nz));
       if (extra === Infinity) continue;
       const noise = (((nx * 73856093) ^ (nz * 19349663) ^ seedMix) >>> 0) / 4294967296;
@@ -519,8 +698,12 @@ export const isRegrowthNode = (state, nodeId) => {
   const zone = WILDFIRE_ZONES.find(z => z.id === wf.zone);
   return Boolean(zone?.nodes.includes(nodeId));
 };
-export const isFloodPlot = plotId => plotId != null && HOUSE_PLOTS[plotId]?.hamlet === FLOOD_HAMLET;
-export const inFloodZone = (x, z) => x >= -18 && x <= 16 && z >= 20 && z <= 40;
+export const isFloodPlot = (plotId,state) => plotId != null && plotsAt(state)[plotId]?.hamlet === FLOOD_HAMLET;
+export const floodBounds = state => state?.mapId==='valley' ? [41,10,63,27] : [-18,20,16,40];
+export const inFloodZone = (x,z,state) => {
+  const [left,top,right,bottom]=floodBounds(state);
+  return x>=left && x<=right && z>=top && z<=bottom;
+};
 export function disasterPace(state) {
   const alive = (state?.npcs || []).filter(n => !n.dead);
   if (!alive.length) return 1;
@@ -756,7 +939,7 @@ export const capacityOf = npc => ECONOMY.baseCapacity + ECONOMY.capacityPerLevel
 const nextHouse = npc => HOUSE_LEVELS[houseLevel(npc)] || null;
 const canAfford = (stock, cost) => Object.entries(cost).every(([k, v]) => (stock[k] || 0) >= v);
 const spend = (stock, cost) => { for (const [k, v] of Object.entries(cost)) stock[k] = Math.max(0, (stock[k] || 0) - v); };
-export const plotOf = (state, npc) => (npc.plotId == null ? null : HOUSE_PLOTS[npc.plotId] || null);
+export const plotOf = (state, npc) => (npc.plotId == null ? null : plotsAt(state)[npc.plotId] || null);
 /** The house door: faces its hamlet courtyard (or the centre if ungrouped). */
 const housePos = plot => {
   const fx = (plot.faceX ?? 0) - plot.x, fz = (plot.faceZ ?? 0) - plot.z;
@@ -770,15 +953,15 @@ const takenPlots = state => {
   return t;
 };
 /** The character's houses: its main one (any level, even a bare plot) and its second one (level 1-3). */
-const ownHouses = npc => {
+const ownHouses = (state,npc) => {
   const out = [];
-  if (npc.plotId != null && HOUSE_PLOTS[npc.plotId]) out.push({ plot: HOUSE_PLOTS[npc.plotId], level: houseLevel(npc), main: true });
-  if (npc.plot2Id != null && HOUSE_PLOTS[npc.plot2Id]) out.push({ plot: HOUSE_PLOTS[npc.plot2Id], level: house2Level(npc), main: false });
+  if (npc.plotId != null && plotsAt(state)[npc.plotId]) out.push({ plot: plotsAt(state)[npc.plotId], level: houseLevel(npc), main: true });
+  if (npc.plot2Id != null && plotsAt(state)[npc.plot2Id]) out.push({ plot: plotsAt(state)[npc.plot2Id], level: house2Level(npc), main: false });
   return out;
 };
-const nearestOwnHouse = (npc, builtOnly) => {
+const nearestOwnHouse = (state,npc, builtOnly) => {
   let best = null, bestD = Infinity;
-  for (const h of ownHouses(npc)) {
+  for (const h of ownHouses(state,npc)) {
     if (builtOnly && h.level < 1) continue;
     const d = Math.hypot(npc.x - h.plot.x, npc.z - h.plot.z);
     if (d < bestD) { bestD = d; best = h; }
@@ -786,14 +969,14 @@ const nearestOwnHouse = (npc, builtOnly) => {
   return best;
 };
 /** The built house the character is standing in, if any. */
-const houseHere = npc => ownHouses(npc).find(h => h.level >= 1 && Math.hypot(npc.x - h.plot.x, npc.z - h.plot.z) < 3.2) || null;
-const atHouse = (state, npc) => Boolean(houseHere(npc));
+const houseHere = (state,npc) => ownHouses(state,npc).find(h => h.level >= 1 && Math.hypot(npc.x - h.plot.x, npc.z - h.plot.z) < 3.2) || null;
+const atHouse = (state, npc) => Boolean(houseHere(state,npc));
 
 /** Gives a free plot (no charge) to a house from an old save that had none. */
 function claimPlot(state, npc) {
   if (npc.plotId != null) return plotOf(state, npc);
   const taken = takenPlots(state);
-  const free = HOUSE_PLOTS.filter(p => !taken.has(p.id));
+  const free = plotsAt(state).filter(p => !taken.has(p.id));
   if (!free.length) return null;
   const plot = free[Math.floor(Math.random() * free.length)];
   npc.plotId = plot.id;
@@ -876,19 +1059,25 @@ export const MERCHANT = { above: 0.5, share: 0.2, pay: 0.75 };
 // ---------- plots: price by how good the routes from there are ----------
 const ROUTE_KINDS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relic'];
 /** From each plot: distance to the nearest spot of every kind of resource. */
-const PLOT_ROUTES = HOUSE_PLOTS.map(p => Object.fromEntries(ROUTE_KINDS.map(k => [k,
-  Math.min(...NODES.filter(n => n.kind === k).map(n => Math.hypot(n.x - p.x, n.z - p.z)))])));
-const PLOT_TRIPS = HOUSE_PLOTS.map((p, i) => ROUTE_KINDS.reduce((a, k) => a + PLOT_ROUTES[i][k], 0) + Math.hypot(p.x - MARKET.x, p.z - MARKET.z));
-const TRIP_MIN = Math.min(...PLOT_TRIPS), TRIP_MAX = Math.max(...PLOT_TRIPS);
-/** Plot prices: 20 coins for the plot with the shortest routes to everything, 6 for the worst. */
-export const PLOT_PRICES = PLOT_TRIPS.map(t => Math.round(6 + (14 * (TRIP_MAX - t)) / (TRIP_MAX - TRIP_MIN)));
-export const plotPrice = id => PLOT_PRICES[id] ?? 10;
+function plotEconomy(plots,nodes,market){
+  const routes=plots.map(p=>Object.fromEntries(ROUTE_KINDS.map(kind=>[kind,
+    Math.min(...nodes.filter(n=>n.kind===kind).map(n=>Math.hypot(n.x-p.x,n.z-p.z)))])));
+  const trips=plots.map(p=>ROUTE_KINDS.reduce((sum,kind)=>sum+routes[p.id][kind],0)+Math.hypot(p.x-market.x,p.z-market.z));
+  const shortest=Math.min(...trips),longest=Math.max(...trips);
+  const prices=trips.map(trip=>Math.round(6+14*(longest-trip)/(longest-shortest)));
+  return {routes,prices};
+}
+const lakePlotEconomy=plotEconomy(HOUSE_PLOTS,NODES,MARKET);
+const valleyPlotEconomy=plotEconomy(VALLEY_PLOTS,VALLEY_NODES,valleyMarket);
+const plotEconomyAt = state => state?.mapId==='valley' ? valleyPlotEconomy : lakePlotEconomy;
+export const PLOT_PRICES = lakePlotEconomy.prices;
+export const plotPrice = (id,state) => plotEconomyAt(state).prices[id] ?? 10;
 /** Coins the character is saving up for: its plot, then its next house level. */
 const savingsGoal = (state, npc) => (npc.plotId == null ? cheapestFreePlot(state) : nextHouse(npc)?.coins || 0);
 export const cheapestFreePlot = state => {
   const taken = takenPlots(state);
   let best = Infinity;
-  for (const p of HOUSE_PLOTS) if (!taken.has(p.id)) best = Math.min(best, plotPrice(p.id));
+  for (const p of plotsAt(state)) if (!taken.has(p.id)) best = Math.min(best, plotPrice(p.id,state));
   return best;
 };
 /**
@@ -911,9 +1100,9 @@ function plotUses(state, npc) {
 function bestPlot(state, npc, budget) {
   const taken = takenPlots(state);
   let best = null, bestScore = Infinity;
-  for (const p of HOUSE_PLOTS) {
-    if (taken.has(p.id) || plotPrice(p.id) > budget) continue;
-    const score = plotTrip(state, npc, p.id) + plotPrice(p.id) * PLOT_CHOICE.priceWeight + Math.random() * 2;
+  for (const p of plotsAt(state)) {
+    if (taken.has(p.id) || plotPrice(p.id,state) > budget) continue;
+    const score = plotTrip(state, npc, p.id) + plotPrice(p.id,state) * PLOT_CHOICE.priceWeight + Math.random() * 2;
     if (score < bestScore) { bestScore = score; best = p; }
   }
   return best;
@@ -932,8 +1121,9 @@ export function houseWorth(npc) {
 }
 
 /** Worth of a fully built estate (main house 4, second house 3) on plots of average price. */
-function estateWorth() {
-  const avg = HOUSE_PLOTS.reduce((a, p) => a + plotPrice(p.id), 0) / HOUSE_PLOTS.length;
+function estateWorth(state) {
+  const prices=plotEconomyAt(state).prices;
+  const avg=prices.reduce((sum,price)=>sum+price,0)/prices.length;
   return houseWorth({ plotPaid: avg, shelter: 100, plot2Id: 0, plot2Paid: avg, house2Level: SECOND_HOUSE_MAX });
 }
 
@@ -966,16 +1156,17 @@ export const resaleCoins = value => Math.round(value * HOUSE_RESALE.share);
 function plotTrip(state, npc, plotId) {
   const uses = plotUses(state, npc);
   const total = ROUTE_KINDS.reduce((a, k) => a + 1 + (uses[k] || 0), 0) + 2;
-  const p = HOUSE_PLOTS[plotId];
-  let trip = 2 * Math.hypot(p.x - MARKET.x, p.z - MARKET.z);
-  for (const k of ROUTE_KINDS) trip += PLOT_ROUTES[plotId][k] * (1 + (uses[k] || 0));
+  const p = plotsAt(state)[plotId];
+  const market = marketAt(state);
+  let trip = 2 * Math.hypot(p.x - market.x, p.z - market.z);
+  for (const k of ROUTE_KINDS) trip += plotEconomyAt(state).routes[plotId][k] * (1 + (uses[k] || 0));
   return trip / total;
 }
 /** Shortest average trip among free plots within the budget. */
 function bestFreeTrip(state, npc, budget) {
   const taken = takenPlots(state);
   let best = Infinity;
-  for (const p of HOUSE_PLOTS) if (!taken.has(p.id) && plotPrice(p.id) <= budget) best = Math.min(best, plotTrip(state, npc, p.id));
+  for (const p of plotsAt(state)) if (!taken.has(p.id) && plotPrice(p.id,state) <= budget) best = Math.min(best, plotTrip(state, npc, p.id));
   return best;
 }
 /** 'sell_second' / 'sell_main' when that house sits in a bad spot (the second house first: the main one goes last). */
@@ -1226,6 +1417,8 @@ export const CENTER_SEATS = [
   { x: -3.65, z: 1.0 }, { x: -3.55, z: 3.35 }, { x: -2.15, z: 4.65 },
   { x: 0.25, z: 4.6 }, { x: 1.6, z: 3.25 }, { x: 1.75, z: 1.1 }, { x: 0.55, z: -0.45 },
 ];
+const valleySeats=CENTER_SEATS.map(({x,z})=>({x:x+valleyHearth.x+1,z:z+valleyHearth.z-2}));
+export const centerSeatsAt = state => state?.mapId==='valley' ? valleySeats : CENTER_SEATS;
 const seatTaken = (state, i, except) => state.npcs.some(n => n !== except && !n.dead && n.seat === i);
 const freeSeat = (state, npc) => (centerOpen(state) ? CENTER_SEATS.findIndex((_, i) => !seatTaken(state, i, npc)) : -1);
 export const centerSeatsFree = state => (centerOpen(state) ? CENTER_SEATS.filter((_, i) => !seatTaken(state, i, null)).length : 0);
@@ -1822,7 +2015,7 @@ export function featuresOf(state, npc) {
     const lead = (DISASTER_DEFS[type]?.warnDays || 0.5) * DAY_SECONDS;
     return fc ? 0.5 * (1 - Math.min(1, Math.max(0, fc.in) / Math.max(1, lead))) : 0;
   };
-  const floodRisk = isDisasterActive(state, 'flood') && (inFloodZone(npc.x, npc.z) || isFloodPlot(npc.plotId) || isFloodPlot(npc.plot2Id)) ? 1 : 0;
+  const floodRisk = isDisasterActive(state, 'flood') && (inFloodZone(npc.x, npc.z,state) || isFloodPlot(npc.plotId,state) || isFloodPlot(npc.plot2Id,state)) ? 1 : 0;
   const sickUrgency = npc.sick ? Math.max(0, Math.min(1, 1 - npc.sick.remaining / PLAGUE_RULES.fatalAfter)) : 0;
   const clinicWait = canRunClinic(state, npc) && Boolean(findClinicWorkForDoctor(state, npc)) ? 1 : 0;
   const needClinic = npc.sick && !npc.sick.selfCureLeft && Boolean(activeClinicRequestForPatient(state, npc.id)) ? 1 : 0;
@@ -2296,7 +2489,7 @@ export function rebirthNpc(state, npc) {
  * learned (one that died comes back with no memory).
  */
 export function startNewRound(prev, { keepMemory = false } = {}) {
-  const next = createGame(false);
+  const next = createGame(false, prev.mapId);
   next.nextNpcId = prev.nextNpcId;
   if (prev.bestModel) next.bestModel = prev.bestModel;
   for (const npc of next.npcs) {
@@ -2315,8 +2508,9 @@ export function startNewRound(prev, { keepMemory = false } = {}) {
   return next;
 }
 
-export function createGame(controlled = false) {
+export function createGame(controlled = false, mapId = "lake") {
   return {
+    mapId,
     time: 85,
     day: 1,
     priority: 'balanced',
@@ -2334,20 +2528,20 @@ export function createGame(controlled = false) {
     nextClinicId: 1,
     wolves: makeWolves(),
     beacons: [],
-    nodes: NODES.map(n => ({ ...n })),
+    nodes: (mapId==="valley"?VALLEY_NODES:NODES).map(n => ({ ...n })),
     market: newMarket(),
     noticeBoard: newNoticeBoard(),
     bank: { coins: FUND_START, funded: true },
     ranking: { day: 0, top: [], bottom: [] },
     nextNpcId: FIRST_PLAYER_NPC_ID,
-    npcs: NAMES.map((name, i) => makeNpc({ id: i, name, skill: SKILLS[i], look: i % LOOK_COUNT, x: SPAWN[i][0], z: SPAWN[i][1] })),
+    npcs: NAMES.map((name, i) => makeNpc({ id: i, name, skill: SKILLS[i], look: i % LOOK_COUNT, x: mapId==="valley" && !canWalk(...SPAWN[i],{mapId}) ? valleyCenter(SPAWN[i][1])+valleyWidth(SPAWN[i][1])+2 : SPAWN[i][0], z: SPAWN[i][1] })),
     log: ['Ngày 1 · Mô hình 3D 5 vùng khởi động với Reinforcement Learning cho từng nhân vật.'],
   };
 }
 
 export function hydrateGame(saved, defaultControlled = false) {
   if (!saved || !Array.isArray(saved.npcs) || saved.npcs.length < OLD_VILLAGER_COUNT) return null;
-  const fresh = createGame(defaultControlled);
+  const fresh = createGame(defaultControlled, saved.mapId);
   // A saved network is reloaded; anything else (e.g. an old Q-table) starts a fresh network.
   const restoreRl = (name, old) => {
     const fresh = createAgentMemory(name);
@@ -2369,13 +2563,13 @@ export function hydrateGame(saved, defaultControlled = false) {
     return {
       stock,
       shelter: Number.isFinite(old?.shelter) ? Math.min(100, Math.round(old.shelter / 25) * 25) : 0,
-      plotId: Number.isInteger(old?.plotId) && HOUSE_PLOTS[old.plotId] ? old.plotId : null,
-      plot2Id: Number.isInteger(old?.plot2Id) && HOUSE_PLOTS[old.plot2Id] ? old.plot2Id : null,
+      plotId: Number.isInteger(old?.plotId) && plotsAt(fresh)[old.plotId] ? old.plotId : null,
+      plot2Id: Number.isInteger(old?.plot2Id) && plotsAt(fresh)[old.plot2Id] ? old.plot2Id : null,
       house2Level: Number.isInteger(old?.house2Level) ? Math.max(0, Math.min(SECOND_HOUSE_MAX, old.house2Level)) : 0,
       rebirths: Number.isInteger(old?.rebirths) && old.rebirths > 0 ? old.rebirths : 0,
       bestRebirths: Math.max(Number.isInteger(old?.bestRebirths) ? old.bestRebirths : 0, Number.isInteger(old?.rebirths) ? old.rebirths : 0),
       // Saves from before the legacy existed: each rebirth counts as one fully built estate on an average plot.
-      rebirthWorth: !(old?.rebirths > 0) ? 0 : Number.isFinite(old.rebirthWorth) && old.rebirthWorth > 0 ? old.rebirthWorth : old.rebirths * estateWorth(),
+      rebirthWorth: !(old?.rebirths > 0) ? 0 : Number.isFinite(old.rebirthWorth) && old.rebirthWorth > 0 ? old.rebirthWorth : old.rebirths * estateWorth(fresh),
       hasGarden: old?.hasGarden === true,
       hasHearth: old?.hasHearth === true,
       hasBag: old?.hasBag === true,
@@ -2420,6 +2614,25 @@ export function hydrateGame(saved, defaultControlled = false) {
       ...players,
     ],
   };
+  if(hydrated.mapId==='valley'){
+    for(const npc of hydrated.npcs){
+      if(npc.rest?.at==='house'){
+        const plot=plotsAt(hydrated)[npc.rest.plotId];
+        npc.rest=plot ? {...npc.rest,...housePos(plot)} : null;
+      }
+      if(npc.rest?.at==='seat' && valleySeats[npc.seat]) Object.assign(npc.rest,valleySeats[npc.seat]);
+      if(npc.rest?.at==='outside' && !canWalk(npc.rest.x,npc.rest.z,{mapId:'valley'})) npc.rest={at:'outside',...rimSpot(hydrated,npc)};
+      if(!canWalk(npc.spawnX,npc.spawnZ,{mapId:'valley'})){
+        const spawn=playerSpawn(hydrated,npc.id);
+        npc.spawnX=spawn.x;
+        npc.spawnZ=spawn.z;
+      }
+      if(!canWalk(npc.x,npc.z,{mapId:'valley'})){
+        npc.x=npc.spawnX;
+        npc.z=npc.spawnZ;
+      }
+    }
+  }
   // Drop the old shared-camp fields.
   for (const k of ['stock', 'shelter', 'gardenReady', 'stoneHearth', 'toolBonus', 'nextIncidentIndex']) delete hydrated[k];
   hydrated.pollution = saved.pollution && typeof saved.pollution === 'object' ? { ...saved.pollution } : {};
@@ -2617,9 +2830,13 @@ export function resetRL(state) {
 const OUTER_FIRES = OUTPOST_FIRES.filter(f => f.id !== 'camp_hearth');
 const CENTER_FIRE = OUTPOST_FIRES.find(f => f.id === 'camp_hearth');
 
-function nearestOuterFire(npc) {
+export const VALLEY_CAMP_FIRE = {id:"valley_camp", x:1.6,z:78.5,radius:5.5,warmthRate:12,biomeId:"reed_marsh"};
+const valleyOuterFires = [...OUTER_FIRES,VALLEY_CAMP_FIRE];
+const valleyFires = [valleyHearth,...valleyOuterFires];
+const outerFires = state => state.mapId==="valley" ? valleyOuterFires : OUTER_FIRES;
+function nearestOuterFire(state,npc) {
   let best = OUTER_FIRES[0], bestD = Infinity;
-  for (const spot of OUTER_FIRES) {
+  for (const spot of outerFires(state)) {
     const d = Math.hypot(npc.x - spot.x, npc.z - spot.z);
     if (d < bestD) { bestD = d; best = spot; }
   }
@@ -2628,10 +2845,11 @@ function nearestOuterFire(npc) {
 
 /** A spot of its own on the edge of the centre (a small fire there): for characters without a house or a seat. */
 function rimSpot(state, npc) {
+  const fire=centerFireAt(state);
   for (let k = 0; k < 16; k++) {
     const a = npc.id * 2.39996 + k * 0.45;
     const r = 11 + (k % 3) * 1.5;
-    const x = CENTER_FIRE.x + Math.cos(a) * r, z = CENTER_FIRE.z + Math.sin(a) * r;
+    const x = fire.x + Math.cos(a) * r, z = fire.z + Math.sin(a) * r;
     if (canWalk(x, z, state)) return { x, z };
   }
   return { x: -8, z: 8 };
@@ -2639,7 +2857,7 @@ function rimSpot(state, npc) {
 
 /** Where the character keeps its stock: its house, or a spot on the edge of the centre until it has one. */
 function homeSpot(state, npc) {
-  const h = nearestOwnHouse(npc, false);
+  const h = nearestOwnHouse(state,npc, false);
   return h ? housePos(h.plot) : rimSpot(state, npc);
 }
 
@@ -2813,7 +3031,7 @@ export function triggerDisaster(state, type, opts = {}) {
     d.active.flood = { remaining: def.durationDays * DAY_SECONDS };
     const victims = [];
     for (const n of state.npcs) {
-      if (n.dead || (!isFloodPlot(n.plotId) && !isFloodPlot(n.plot2Id))) continue;
+      if (n.dead || (!isFloodPlot(n.plotId,state) && !isFloodPlot(n.plot2Id,state))) continue;
       let lostAny = false;
       for (const k of ['water', 'food', 'wood']) {
         const have = n.stock?.[k] || 0;
@@ -2984,15 +3202,15 @@ function chooseRest(state, npc) {
     const docPlot = doc ? plotOf(state, doc) : null;
     if (docPlot) return { at: 'clinic', reqId: clinicReq.id, doctorId: doc.id, ...housePos(docPlot) };
   }
-  const fire = nearestOuterFire(npc);
-  const house = nearestOwnHouse(npc, true);
+  const fire = nearestOuterFire(state,npc);
+  const house = nearestOwnHouse(state,npc, true);
   if (house) return { at: 'house', plotId: house.plot.id, ...housePos(house.plot) };
   // A seat at the centre costs rent (only on open days); without the coins, a small fire on the edge.
   // Rent is only worth it with coins to spare beyond what it saves for, or when chilled / in a storm.
   const seat = freeSeat(state, npc);
   const urgent = npc.warmth < 35 || state.incident.type === 'storm' || isDisasterActive(state, 'winter');
   const spareCoins = (npc.coins || 0) - seatRent(state) - (urgent ? 0 : savingsGoal(state, npc));
-  if (seat >= 0 && (npc.coins || 0) >= seatRent(state) && spareCoins >= 0) { npc.seat = seat; return { at: 'seat', paid: false, ...CENTER_SEATS[seat] }; }
+  if (seat >= 0 && (npc.coins || 0) >= seatRent(state) && spareCoins >= 0) { npc.seat = seat; return { at: 'seat', paid: false, ...centerSeatsAt(state)[seat] }; }
   if (dist(npc, fire) < 26) return { at: 'fire', fireId: fire.id, ...personalTarget(state, npc, fire, 2.3) };
   return { at: 'outside', ...rimSpot(state, npc) };
 }
@@ -3171,7 +3389,7 @@ function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
   const desiredHeading = Math.atan2(steerZ, steerX);
   const prevX = npc.x, prevZ = npc.z;
   const sickMult = npc.sick ? PLAGUE_RULES.slowMult : 1;
-  const floodMult = isDisasterActive(state, 'flood') && inFloodZone(npc.x, npc.z) && !(skillsOn(state) && npc.skill === 'reeds') ? DISASTER_DEFS.flood.slowMult : 1;
+  const floodMult = isDisasterActive(state, 'flood') && inFloodZone(npc.x, npc.z,state) && !(skillsOn(state) && npc.skill === 'reeds') ? DISASTER_DEFS.flood.slowMult : 1;
   const baseSpeed = 3.6 * terrain.speedMult * sickMult * floodMult * (state.incident.type === 'fog' ? 0.88 : 1) * (npc.energy < 20 ? 0.72 : 1) * forwardYield;
 
   let targetHeading = desiredHeading;
@@ -3385,7 +3603,7 @@ function sittingFire(state, npc) {
   if (rest.at === 'seat') return { rate: CENTER_FIRE.warmthRate, own: true, fuelMult: 1 };
   // No house and no seat: a small fire of its own on the edge of the camp, weaker and hungrier for wood.
   if (rest.at === 'outside') return { rate: CENTER_FIRE.warmthRate * 0.6, own: true, fuelMult: 1.3 };
-  const house = rest.at === 'house' ? houseHere(npc) : null;
+  const house = rest.at === 'house' ? houseHere(state,npc) : null;
   if (house) {
     const hearth = house.main && npc.hasHearth;
     return {
@@ -3395,7 +3613,7 @@ function sittingFire(state, npc) {
     };
   }
   if (rest.at === 'fire') {
-    const f = OUTER_FIRES.find(o => o.id === rest.fireId);
+    const f = outerFires(state).find(o => o.id === rest.fireId);
     const winterFire = isDisasterActive(state, 'winter') ? DISASTER_DEFS.winter.outpostFireMult : 1;
     if (f && dist(npc, f) <= f.radius + 2.5) return { rate: f.warmthRate * ECONOMY.outpostFireMult * winterFire, own: false };
   }
@@ -3486,7 +3704,7 @@ function stepNpc(state, npc, dt) {
       // The sun warms, but only up to a point.
       if (npc.warmth < ECONOMY.sunWarmthCap) npc.warmth = Math.min(ECONOMY.sunWarmthCap, npc.warmth + dt * change);
     } else {
-      if (home) change *= 1 - 0.2 * houseHere(npc).level; // walls keep the cold out
+      if (home) change *= 1 - 0.2 * houseHere(state,npc).level; // walls keep the cold out
       else if (terrain.biome.id === 'lake_camp') change *= ECONOMY.campChill;
       if (storm && !home) change -= ECONOMY.stormChill;
       npc.warmth = clamp(npc.warmth + dt * change);
@@ -3620,9 +3838,9 @@ function stepNpc(state, npc, dt) {
   const plot = plotOf(state, npc);
   const target = node ? personalTarget(state, npc, node)
     : npc.task === 'eat_drink_rest' ? npc.rest
-    : npc.task === 'trade' ? personalTarget(state, npc, MARKET, 1.7)
-    : npc.task === 'notice_board' ? personalTarget(state, npc, NOTICE_BOARD, 1.8)
-    : npc.task === 'build_or_garden' && npc.plotTarget != null ? housePos(HOUSE_PLOTS[npc.plotTarget])
+    : npc.task === 'trade' ? personalTarget(state, npc, marketAt(state), 1.7)
+    : npc.task === 'notice_board' ? personalTarget(state, npc, noticeBoardAt(state), 1.8)
+    : npc.task === 'build_or_garden' && npc.plotTarget != null ? housePos(plotsAt(state)[npc.plotTarget])
     : homeSpot(state, npc);
   if (!move(state, npc, target, dt, terrain, npc.rest?.at === 'seat' && !node ? 0.6 : 1.15)) {
     npc.phase = 'walk';
@@ -3637,8 +3855,8 @@ function stepNpc(state, npc, dt) {
 
   npc.phase = 'work';
   npc.moveSpeed = 0;
-  const restFire = npc.rest?.at === 'fire' ? OUTER_FIRES.find(f => f.id === npc.rest.fireId) : null;
-  const lookAt = node || restFire || (npc.task === 'trade' ? MARKET : npc.task === 'notice_board' ? NOTICE_BOARD : null) || (plot && npc.task !== 'eat_drink_rest' || npc.rest?.at === 'house' ? plot : CENTER_FIRE);
+  const restFire = npc.rest?.at === 'fire' ? outerFires(state).find(f => f.id === npc.rest.fireId) : null;
+  const lookAt = node || restFire || (npc.task === 'trade' ? marketAt(state) : npc.task === 'notice_board' ? noticeBoardAt(state) : null) || (plot && npc.task !== 'eat_drink_rest' || npc.rest?.at === 'house' ? plot : centerFireAt(state));
   npc.heading = turnToward(npc.heading, Math.atan2(lookAt.z - npc.z, lookAt.x - npc.x), 4.8 * dt);
   if (!node) {
     if (npc.task === 'deliver') {
@@ -3658,9 +3876,9 @@ function stepNpc(state, npc, dt) {
     }
     if (npc.task === 'build_or_garden') {
       const plan = buildPlan(state, npc);
-      const target = npc.plotTarget != null ? HOUSE_PLOTS[npc.plotTarget] : null;
+      const target = npc.plotTarget != null ? plotsAt(state)[npc.plotTarget] : null;
       if ((plan === 'plot' || plan === 'second') && target) {
-        const price = plotPrice(target.id);
+        const price = plotPrice(target.id,state);
         const extra = plan === 'second' ? SECOND_HOUSE.coins : 0;
         if (takenPlots(state).has(target.id) || npc.coins < price + extra) { finishRLStep(state, npc, REWARDS.buildNothing, `Ô đất số ${target.id + 1} không mua được nữa`); return; }
         if (plan === 'plot') {
@@ -3843,10 +4061,10 @@ function nearestWolf(state, npc) {
 /** Whether a point is protected: near a built house or a fire. */
 function wolfSafeSpot(state, x, z) {
   if (Math.hypot(x, z) < WOLF.campSafe) return true;
-  for (const f of OUTPOST_FIRES) if (Math.hypot(x - f.x, z - f.z) < f.radius + WOLF.fireSafe) return true;
+  for (const f of firesAt(state)) if (Math.hypot(x - f.x, z - f.z) < f.radius + WOLF.fireSafe) return true;
   for (const n of state.npcs) {
     if (n.dead) continue;
-    for (const h of ownHouses(n)) {
+    for (const h of ownHouses(state,n)) {
       if (h.level < 1) continue;
       const pos = housePos(h.plot);
       if (Math.hypot(x - pos.x, z - pos.z) < WOLF.houseSafe) return true;
@@ -4052,13 +4270,13 @@ export function stepGame(state, dt) {
   if (state.controlled) {
     const player = state.npcs[0];
     player.currentBiome = getBiomeAt(player.x, player.z).id;
-    if (dist(player, { x: 0, z: 2 }) < 8.5) {
+    if (dist(player, state.mapId==='valley' ? valleyHearth : {x:0,z:2}) < 8.5) {
       if (player.thirst < 45 && player.stock.water > 0) { player.stock.water--; player.thirst = clamp(player.thirst + 62); }
       if (player.hunger < 45 && player.stock.food > 0) { player.stock.food--; player.hunger = clamp(player.hunger + 64); }
       if (player.energy < 35) player.energy = clamp(player.energy + dt * 8);
       player.warmth = clamp(player.warmth + dt * 16);
     } else {
-      const fireSpot = OUTPOST_FIRES.find(f => dist(player, f) <= f.radius + 1.5);
+      const fireSpot = firesAt(state).find(f => dist(player, f) <= f.radius + 1.5);
       if (fireSpot) player.warmth = clamp(player.warmth + dt * fireSpot.warmthRate);
       else if (state.incident.type === 'storm') player.warmth = clamp(player.warmth - dt * 2.6);
     }

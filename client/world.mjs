@@ -1,6 +1,6 @@
 import * as T from 'ben-three';
 import {
-  BIOMES, NODES, DAY_SECONDS, daylightAt, HAZARDS, ROCKSLIDE_BLOCK, hazardRadius, rockslideSite,
+  BIOMES, NODES, VALLEY_NODES, centerFireAt, OUTPOST_FIRES, VALLEY_CAMP_FIRE, VALLEY_MINES, valleyGround, DAY_SECONDS, daylightAt, HAZARDS, ROCKSLIDE_BLOCK, hazardRadius, rockslideSite,
   FORECAST_LEAD, forecastIn, WOLF_DENS, LOOK_COUNT, FIRST_PLAYER_NPC_ID,
 } from '../shared/sim.mjs';
 import { ease } from './motion.mjs';
@@ -22,14 +22,83 @@ const RIG_JOINTS = new Set([
   'Water bucket',
 ]);
 
-async function loadGlbBuffer() {
-  if (typeof globalThis.__LAKE_GLB_B64__ === 'string') {
-    const packed = Uint8Array.from(atob(globalThis.__LAKE_GLB_B64__), c => c.charCodeAt(0));
+async function loadGlbBuffer(valley = false) {
+  const packedModel = valley ? globalThis.__VALLEY_GLB_B64__ : globalThis.__LAKE_GLB_B64__;
+  if (typeof packedModel === 'string') {
+    const packed = Uint8Array.from(atob(packedModel), c => c.charCodeAt(0));
     return await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   }
-  const res = await fetch('./model/bo-ho-trang-suong.glb');
+  const res = await fetch(valley?'./model/thung-lung-mindstead.glb':'./model/bo-ho-trang-suong.glb');
   if (!res.ok) throw new Error(`Không tải được mô hình 3D (${res.status})`);
   return await res.arrayBuffer();
+}
+
+async function addValley(scene){
+  const data=await loadGlbBuffer(true);
+  const jsonLength=new DataView(data).getUint32(12,true);
+  const doc=JSON.parse(new TextDecoder().decode(new Uint8Array(data,20,jsonLength)));
+  function readAttribute(id){
+    const a=doc.accessors[id],v=doc.bufferViews[a.bufferView];
+    const type={5121:Uint8Array,5123:Uint16Array,5125:Uint32Array,5126:Float32Array}[a.componentType];
+    const dimensions={SCALAR:1,VEC3:3,VEC4:4}[a.type];
+    return new T.BufferAttribute(new type(data,28+jsonLength+v.byteOffset,a.count*dimensions),dimensions,a.normalized===true);
+  }
+  const materials=doc.materials.map(mat=>new T.MeshStandardMaterial({
+    vertexColors:true,
+    roughness:mat.pbrMetallicRoughness.roughnessFactor,
+    emissive:mat.emissiveFactor?new T.Color().fromArray(mat.emissiveFactor):0,
+    side:mat.doubleSided?T.DoubleSide:T.FrontSide,
+    transparent:mat.alphaMode==='BLEND',
+    depthWrite:mat.alphaMode!=='BLEND',
+    flatShading:mat.alphaMode!=='BLEND',
+  }));
+  const shapes=doc.meshes.map(mesh=>mesh.primitives.map(primitive=>{
+    const geo=new T.BufferGeometry();
+    for(const [semantic,name] of [['POSITION','position'],['NORMAL','normal'],['COLOR_0','color']]){
+      geo.setAttribute(name,readAttribute(primitive.attributes[semantic]));
+    }
+    geo.setIndex(readAttribute(primitive.indices));
+    return [geo,materials[primitive.material]];
+  }));
+  const v=new T.Vector3(),q=new T.Quaternion(),s=new T.Vector3(),matrix=new T.Matrix4();
+  function readNode(index){
+    const n=doc.nodes[index];
+    const group=new T.Group();
+    group.name=n.name;
+    if(n.translation)group.position.fromArray(n.translation);
+    if(n.rotation)group.quaternion.fromArray(n.rotation);
+    if(n.scale)group.scale.fromArray(n.scale);
+    if(n.mesh!==undefined)for(const [geometry,material] of shapes[n.mesh]){
+      const mesh=new T.Mesh(geometry,material);
+      mesh.castShadow=!material.transparent;
+      mesh.receiveShadow=true;
+      if(material.transparent)mesh.renderOrder=3;
+      group.add(mesh);
+    }
+    if(n.extras?.treeInstancing){
+      const batches=new Map();
+      for(const childId of n.children){
+        const child=doc.nodes[childId];
+        if(!batches.has(child.mesh))batches.set(child.mesh,[]);
+        batches.get(child.mesh).push(child);
+      }
+      for(const [mesh,children] of batches)for(const [geometry,material] of shapes[mesh]){
+        const batch=new T.InstancedMesh(geometry,material,children.length);
+        children.forEach((entry,i)=>{
+          v.fromArray(entry.translation);q.fromArray(entry.rotation);s.fromArray(entry.scale);
+          batch.setMatrixAt(i,matrix.compose(v,q,s));
+        });
+        batch.castShadow=batch.receiveShadow=true;
+        group.add(batch);
+      }
+    }else for(const child of n.children??[]){
+      if(!doc.nodes[child].extras?.previewOnly) group.add(readNode(child));
+    }
+    return group;
+  }
+  const map=readNode(doc.scenes[doc.scene].nodes[0]);
+  scene.add(map);
+
 }
 
 function bakeActorRig(root, jointMat) {
@@ -128,6 +197,9 @@ export async function createWorld(canvas, options = {}) {
   const base = 28 + jsonLen;
 
   const scene = new T.Scene();
+  const valley = options.mapId==="valley";
+  const floor = valley ? valleyGround : ()=>0;
+  if(valley) await addValley(scene);
   scene.background = new T.Color(0xc3c2cf);
   scene.fog = new T.Fog(0xd0cdcb, 95, 245);
 
@@ -176,8 +248,9 @@ export async function createWorld(canvas, options = {}) {
       enabled: true,
     });
   }
-  addLocalLight('camp_fire', 'Bếp lửa', -1, 1.05, 2.0, 0xff8d32, 26, 12);
-  addLocalLight('camp_lantern', 'Trại vải, giường và đèn', -3.9, 2.18, 1.5, 0xffbd62, 7, 7);
+  const hearth=centerFireAt(options);
+  addLocalLight('camp_fire', 'Bếp lửa', hearth.x, 1.05, hearth.z, 0xff8d32, 26, 12);
+  if(!valley) addLocalLight('camp_lantern', 'Trại vải, giường và đèn', -3.9, 2.18, 1.5, 0xffbd62, 7, 7);
   addLocalLight('forest_fire', 'Rừng sâu phía Bắc', 0, 1.2, -58, 0xff993d, 20, 14);
   addLocalLight('gorge_brazier', 'Bãi đá và khe gió phía Tây', -58, 1.3, 0, 0xffa347, 22, 15);
   addLocalLight('marsh_lantern', 'Đầm lầy lau sậy phía Nam', -2.38, 1.95, 56, 0xffbc58, 18, 14);
@@ -280,7 +353,7 @@ export async function createWorld(canvas, options = {}) {
       rockslideGroup.add(rig(i, rockslideParts));
       continue;
     }
-    visit(i, identityMat);
+    if(!valley) visit(i, identityMat);
   }
 
   const tick = { value: 0 };
@@ -565,10 +638,10 @@ export async function createWorld(canvas, options = {}) {
   };
   const nodeRingGeo = new T.RingGeometry(1.55, 1.82, 28);
   const markersById = new Map(
-    NODES.filter(n => n.kind !== 'garden').map(node => {
+    (valley?VALLEY_NODES:NODES).filter(n => n.kind !== 'garden').map(node => {
       const ring = new T.Mesh(nodeRingGeo, new T.MeshBasicMaterial({ color: ringColors[node.kind] || 0xf3d28b, side: T.DoubleSide, transparent: true, opacity: 0.72 }));
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(node.x, 0.09, node.z);
+      ring.position.set(node.x, floor(node.x,node.z)+0.09, node.z);
       scene.add(ring);
       return [node.id, ring];
     })
@@ -628,7 +701,7 @@ export async function createWorld(canvas, options = {}) {
   const unitRing = new T.RingGeometry(0.93, 1, 48);
   function makeZone(x, z, color, label) {
     const g = new T.Group();
-    g.position.set(x, 0, z);
+    g.position.set(x, floor(x,z), z);
     const disc = new T.Mesh(unitDisc, new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.16, depthWrite: false, side: T.DoubleSide }));
     disc.rotation.x = -Math.PI / 2; disc.position.y = 0.11;
     const ring = new T.Mesh(unitRing, new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false, side: T.DoubleSide }));
@@ -756,8 +829,15 @@ export async function createWorld(canvas, options = {}) {
     return g;
   }
 
+  if(valley){
+    for(const fire of OUTPOST_FIRES.slice(1)) makeSmallFire().position.set(fire.x,floor(fire.x,fire.z),fire.z);
+    addLocalLight("valley_camp","Lửa trại",VALLEY_CAMP_FIRE.x,1.1,VALLEY_CAMP_FIRE.z,0xff993d,22,12);
+    for(const mine of VALLEY_MINES) addLocalLight(mine.id,mine.name,mine.x,2.18,mine.z,0xffb552,7,6);
+    for(const light of LIGHT_INVENTORY) light.y+=floor(light.x,light.z);
+  }
+
   // Plots & houses, centre seats, extra fruit bushes / wood piles, polluted lakes.
-  const homesteads = createHomesteads(scene, makeLabel);
+  const homesteads = createHomesteads(scene, makeLabel, floor, valley);
 
   // Graves for characters that died (hidden body, small stone marker where they fell).
   const graveGeo = new T.BoxGeometry(0.7, 1.0, 0.22);
@@ -861,9 +941,9 @@ export async function createWorld(canvas, options = {}) {
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
     const panSpeed = Math.max(15, camDist * 0.72) * dt;
-    focus.x = Math.max(-92, Math.min(92, focus.x + (fwdX * nf + rightX * nr) * panSpeed));
-    focus.z = Math.max(-88, Math.min(88, focus.z + (fwdZ * nf + rightZ * nr) * panSpeed));
-    focus.y = 1.45;
+    focus.x = Math.max(valley?-96:-92, Math.min(valley?96:92, focus.x + (fwdX * nf + rightX * nr) * panSpeed));
+    focus.z = Math.max(-88, Math.min(valley?95:88, focus.z + (fwdZ * nf + rightZ * nr) * panSpeed));
+    focus.y = floor(focus.x,focus.z)+1.45;
   }
 
   function render(state, dt) {
@@ -891,7 +971,7 @@ export async function createWorld(canvas, options = {}) {
     const rs = rockslideSite(state);
     rockslideHolder.visible = Boolean(rs);
     if (rs) {
-      rockslideHolder.position.set(rs.x, 0, rs.z);
+      rockslideHolder.position.set(rs.x, floor(rs.x,rs.z), rs.z);
       rockslideHolder.scale.setScalar(rs.radius / ROCKSLIDE_BLOCK.radius);
       rockslideHolder.rotation.y = ((rs.x * 0.37 + rs.z * 0.11) % 6.283);
     }
@@ -906,7 +986,7 @@ export async function createWorld(canvas, options = {}) {
     }
     rockslideZone.group.visible = Boolean(rs);
     if (rs) {
-      rockslideZone.group.position.set(rs.x, 0, rs.z);
+      rockslideZone.group.position.set(rs.x, floor(rs.x,rs.z), rs.z);
       relabel(rockslideZone, `⛔ Đá lở · ${rs.name}`, '#ff3b2a');
       const r = rs.radius + 1;
       rockslideZone.disc.scale.setScalar(r);
@@ -921,7 +1001,7 @@ export async function createWorld(canvas, options = {}) {
     const warnSite = forecast?.type === 'rockslide' ? forecast.site : null;
     rockWarnZone.group.visible = Boolean(warnSite);
     if (warnSite) {
-      rockWarnZone.group.position.set(warnSite.x, 0, warnSite.z);
+      rockWarnZone.group.position.set(warnSite.x, floor(warnSite.x,warnSite.z), warnSite.z);
       relabel(rockWarnZone, `⚠ Sắp đá lở · ${warnSite.name}`, '#ffa22a');
       const r = warnSite.radius + 1;
       rockWarnZone.disc.scale.setScalar(r);
@@ -948,7 +1028,7 @@ export async function createWorld(canvas, options = {}) {
       const m = getBeaconMesh(i);
       const b = state.beacons[i];
       m.visible = true;
-      m.position.set(b.x, 0, b.z);
+      m.position.set(b.x, floor(b.x,b.z), b.z);
     }
 
     for (let i = 0; i < leaves.length; i++) {
@@ -965,7 +1045,7 @@ export async function createWorld(canvas, options = {}) {
       if (!npc.dead) continue;
       const g = getGrave(graves++);
       g.visible = true;
-      g.position.set(npc.x, 0, npc.z);
+      g.position.set(npc.x, floor(npc.x,npc.z), npc.z);
     }
     for (let i = graves; i < gravePool.length; i++) gravePool[i].visible = false;
     for (let i = 0; i < state.npcs.length; i++) {
@@ -984,8 +1064,8 @@ export async function createWorld(canvas, options = {}) {
         visual.fire.visible = smallFire;
         if (smallFire) {
           // Between the character's spot and the centre, so it does not move when the character turns.
-          const dx = -restSpot.x, dz = 3 - restSpot.z, d = Math.hypot(dx, dz) || 1;
-          visual.fire.position.set(restSpot.x + (dx / d) * 1.1, 0, restSpot.z + (dz / d) * 1.1);
+          const dx = (valley ? hearth.x : 0) - restSpot.x, dz = (valley ? hearth.z : 3) - restSpot.z, d = Math.hypot(dx, dz) || 1;
+          visual.fire.position.set(restSpot.x + (dx / d) * 1.1, floor(restSpot.x,restSpot.z), restSpot.z + (dz / d) * 1.1);
           visual.fire.userData.flame.scale.set(1, 0.8 + 0.3 * Math.sin(elapsed * 11 + npc.id * 1.7), 1);
         }
       }
@@ -994,7 +1074,7 @@ export async function createWorld(canvas, options = {}) {
         if (!visual.torch) visual.torch = makeTorch();
         const h = npc.heading, t = visual.torch;
         t.visible = true;
-        t.position.set(npc.x + Math.cos(h) * 0.25 - Math.sin(h) * 0.42, 1.25, npc.z + Math.sin(h) * 0.25 + Math.cos(h) * 0.42);
+        t.position.set(npc.x + Math.cos(h) * 0.25 - Math.sin(h) * 0.42, floor(npc.x,npc.z)+1.25, npc.z + Math.sin(h) * 0.25 + Math.cos(h) * 0.42);
         t.userData.flame.scale.set(1, 0.85 + 0.25 * Math.sin(elapsed * 13 + npc.id), 1);
       }
       const motion = state.finished ? 'idle' : npc.phase;
@@ -1016,8 +1096,8 @@ export async function createWorld(canvas, options = {}) {
       root.position.z = npc.z;
       root.rotation.set(0, -npc.heading, 0);
       visual.placed = true;
-      root.position.y = ease(root.position.y, 0.08 + (actuallyMoving ? Math.abs(cycle) * 0.04 * moveFactor : working && !resting ? 0.008 * reach : 0), 10, dt);
-      hitbox.position.set(root.position.x, 1.25, root.position.z);
+      root.position.y = ease(root.position.y, floor(root.position.x,root.position.z)+0.08 + (actuallyMoving ? Math.abs(cycle) * 0.04 * moveFactor : working && !resting ? 0.008 * reach : 0), 10, dt);
+      hitbox.position.set(root.position.x, root.position.y+1.25, root.position.z);
       if (joints.Chest) joints.Chest.position.y = ease(joints.Chest.position.y, actuallyMoving ? 0.13 * Math.abs(cycle) * moveFactor : 0.08 * cycle, 6, dt);
       limb('Chest', actuallyMoving ? -0.055 * moveFactor : working && !resting ? -0.085 : 0.012 * cycle);
       limb('Head', actuallyMoving ? 0.025 * cycle * moveFactor : working ? -0.035 : 0.018 * cycle);
@@ -1050,7 +1130,7 @@ export async function createWorld(canvas, options = {}) {
       const den = WOLF_DENS[w.den] || WOLF_DENS[0];
       v.root.visible = w.mode !== 'den' || Math.hypot(w.x - den.x, w.z - den.z) > 1.5;
       if (!v.root.visible) { v.root.position.y = -60; continue; }
-      v.root.position.set(w.x, 0, w.z);
+      v.root.position.set(w.x, floor(w.x,w.z), w.z);
       v.root.rotation.set(0, -w.heading, 0);
       const speed = w.moveSpeed || 0;
       v.phase += dt * (speed > 0.1 ? 3 + speed * 2.2 : 1.2);
@@ -1063,7 +1143,7 @@ export async function createWorld(canvas, options = {}) {
     // Camera follow / free-pan target & lock ring
     const ownVisual = ownNpcId != null ? visuals.get(ownNpcId) : null;
     ownRing.visible = Boolean(ownVisual);
-    if (ownVisual) ownRing.position.set(ownVisual.root.position.x, 0.085, ownVisual.root.position.z);
+    if (ownVisual) ownRing.position.set(ownVisual.root.position.x, ownVisual.root.position.y+0.085, ownVisual.root.position.z);
 
     const lockedId = cameraTarget.mode === 'npc' ? cameraTarget.id : null;
     const lockedNpc = lockedId != null ? state.npcs.find(n => n.id === lockedId) || null : null;
@@ -1075,11 +1155,11 @@ export async function createWorld(canvas, options = {}) {
       } else {
         focus.x += (lockedNpc.x - focus.x) * follow;
         focus.z += (lockedNpc.z - focus.z) * follow;
-        focus.y += (1.45 - focus.y) * follow;
+        focus.y += (floor(focus.x,focus.z)+1.45 - focus.y) * follow;
       }
       const lockedVisual = visuals.get(lockedId);
       selectRing.visible = true;
-      selectRing.position.set(lockedVisual ? lockedVisual.root.position.x : lockedNpc.x, 0.09, lockedVisual ? lockedVisual.root.position.z : lockedNpc.z);
+      selectRing.position.set(lockedVisual ? lockedVisual.root.position.x : lockedNpc.x, floor(lockedNpc.x,lockedNpc.z)+0.09, lockedVisual ? lockedVisual.root.position.z : lockedNpc.z);
       selectRing.material.opacity = 0.7 + 0.25 * Math.sin(elapsed * 4.5);
     } else {
       selectRing.visible = false;
@@ -1087,7 +1167,7 @@ export async function createWorld(canvas, options = {}) {
         const follow = 1 - Math.exp(-7 * Math.max(0, dt));
         focus.x += (biomeFlyGoal.x - focus.x) * follow;
         focus.z += (biomeFlyGoal.z - focus.z) * follow;
-        focus.y += (1.45 - focus.y) * follow;
+        focus.y += (floor(focus.x,focus.z)+1.45 - focus.y) * follow;
         if (Math.hypot(biomeFlyGoal.x - focus.x, biomeFlyGoal.z - focus.z) < 0.25) biomeFlyGoal = null;
       }
       snapNextFrame = false;

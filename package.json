@@ -11,6 +11,7 @@
     "start": "node server/index.mjs",
     "dev": "node --watch-path=server --watch-path=shared server/index.mjs",
     "build:model": "node tools/lake-model/build.mjs",
+    "build:forest": "node tools/forest-model/build.mjs",
     "build:play": "node tools/build-play.mjs",
     "build:exe": "node tools/build-exe.mjs",
     "build": "npm run build:model && npm run build:play",
