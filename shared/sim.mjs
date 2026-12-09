@@ -226,6 +226,11 @@ for (const mine of VALLEY_MINES) {
   VALLEY_NODES.push({...NODES.find(node => node.id==='gorge_coal'),
     id:mine.id, name:mine.name, ...valleyMinePoint(mine,mine.moss?2.7:2.2), maximum:22, amount:22, rate:4});
 }
+// A water stop on the west bank of the stream, between the hearth and the market: the ponds alone were ~60 m
+// from the centre, and in test runs thirst was the second killer after the night cold. Running water: never polluted.
+// (Appended last: the client draws state.nodes by index.)
+VALLEY_NODES.push({ ...NODES.find(n => n.id === 'camp_water'), id: 'river_water', name: 'Bến suối giữa làng',
+  x: Math.round((valleyCenter(10) - valleyWidth(10) - .65) * 100) / 100, z: 10 });
 export const WATER_NODE_IDS = NODES.filter(n => n.kind === 'water').map(n => n.id);
 
 export const HAZARDS = [
@@ -376,7 +381,28 @@ export function lakeAt(x, z, state) {
   return null;
 }
 
-export function getBiomeAt(x, z) {
+/**
+ * Valley tuning (see tools/map-check.mjs and docs): the valley used to inherit the lake's five biome circles,
+ * which landed its outer hamlets in the cold "gorge" / "ruins" zones by accident. Instead the valley is mild
+ * meadow (biome id lake_camp, so the AI's inputs keep their meaning) with small harsh spots at its themed places.
+ * `biomes: false` restores the old behaviour (kept for comparisons); tripFatigueScale stretches the "far trip"
+ * distance because the valley is about 1.6x bigger on foot.
+ */
+export const VALLEY_TUNING = { biomes: true, tripFatigueScale: 1.6, shelterRadius: 30 };
+export const VALLEY_BIOMES = [
+  { ...BIOMES[1], name: 'Rừng Bắc Thung Lũng', shortName: 'Rừng Bắc', x: -25, z: -50, radius: 18 },
+  { ...BIOMES[2], name: 'Đồi Xám (hầm than)', shortName: 'Đồi Xám', x: -51, z: 41, radius: 12 },
+  { ...BIOMES[2], name: 'Đá Rêu (hầm mỏ)', shortName: 'Đá Rêu', x: 49, z: -42, radius: 12 },
+  { ...BIOMES[3], name: 'Bãi lau phía nam', shortName: 'Bãi Lau', x: 4, z: 74, radius: 14 },
+  { ...BIOMES[4], name: 'Cổng vỡ sườn đông bắc', shortName: 'Cổng Vỡ', x: 63, z: -53, radius: 10 },
+  { ...BIOMES[4], name: 'Bệ đá rêu rừng nam', shortName: 'Bệ Đá', x: -32, z: 56, radius: 10 },
+];
+const VALLEY_MEADOW = { ...BIOMES[0], name: 'Thung Lũng Mindstead', shortName: 'Thung Lũng' };
+export function getBiomeAt(x, z, state = null) {
+  if (state?.mapId === 'valley' && VALLEY_TUNING.biomes) {
+    for (const b of VALLEY_BIOMES) if ((x - b.x) ** 2 + (z - b.z) ** 2 <= b.radius * b.radius) return b;
+    return VALLEY_MEADOW;
+  }
   let best = BIOMES[0], bestDSq = Infinity;
   for (let i = 0; i < BIOMES.length; i++) {
     const b = BIOMES[i];
@@ -388,8 +414,16 @@ export function getBiomeAt(x, z) {
   return best;
 }
 
+/** The sheltered centre, where the cold bites less: the lake's camp biome; in the valley, near the hearth or the market. */
+export function shelteredAt(state, x, z) {
+  if (state?.mapId === 'valley' && VALLEY_TUNING.biomes) {
+    const r = VALLEY_TUNING.shelterRadius;
+    return [valleyHearth, valleyMarket].some(p => (x - p.x) ** 2 + (z - p.z) ** 2 <= r * r);
+  }
+  return getBiomeAt(x, z, state).id === 'lake_camp';
+}
 export function getTerrainAt(x, z, state = null) {
-  const biome = getBiomeAt(x, z);
+  const biome = getBiomeAt(x, z, state);
   let speedMult = biome.speedMult;
   const energyMult = biome.energyMult;
   let hazard = null;
@@ -1077,17 +1111,27 @@ export const MERCHANT = { above: 0.5, share: 0.2, pay: 0.75, relicKeep: 2, relic
 // ---------- plots: price by how good the routes from there are ----------
 const ROUTE_KINDS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relic'];
 /** From each plot: distance to the nearest spot of every kind of resource. */
-function plotEconomy(plots,nodes,market){
-  const routes=plots.map(p=>Object.fromEntries(ROUTE_KINDS.map(kind=>[kind,
-    Math.min(...nodes.filter(n=>n.kind===kind).map(n=>Math.hypot(n.x-p.x,n.z-p.z)))])));
-  const trips=plots.map(p=>ROUTE_KINDS.reduce((sum,kind)=>sum+routes[p.id][kind],0)+Math.hypot(p.x-market.x,p.z-market.z));
+const straight=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+/** Length of the walk from a to b along the path a character would take (the valley's river and ponds make detours). */
+function walkLength(state,a,b){
+  let d=0,x=a.x,z=a.z;
+  for(const p of findPath(state,a.x,a.z,b.x,b.z)){d+=Math.hypot(p.x-x,p.z-z);x=p.x;z=p.z;}
+  return d;
+}
+function plotEconomy(plots,nodes,market,distance=straight){
+  const routes=plots.map(p=>({...Object.fromEntries(ROUTE_KINDS.map(kind=>[kind,
+    Math.min(...nodes.filter(n=>n.kind===kind).map(n=>distance(p,n)))])),market:distance(p,market)}));
+  const trips=plots.map(p=>ROUTE_KINDS.reduce((sum,kind)=>sum+routes[p.id][kind],0)+routes[p.id].market);
   const shortest=Math.min(...trips),longest=Math.max(...trips);
   const prices=trips.map(trip=>Math.round(6+14*(longest-trip)/(longest-shortest)));
   return {routes,prices};
 }
 const lakePlotEconomy=plotEconomy(HOUSE_PLOTS,NODES,MARKET);
-const valleyPlotEconomy=plotEconomy(VALLEY_PLOTS,VALLEY_NODES,valleyMarket);
-const plotEconomyAt = state => state?.mapId==='valley' ? valleyPlotEconomy : lakePlotEconomy;
+// The valley prices plots by real walking distance; worked out on first use (a few hundred path searches).
+let valleyPlotEconomy=null;
+const plotEconomyAt = state => state?.mapId==='valley'
+  ? (valleyPlotEconomy ??= plotEconomy(VALLEY_PLOTS,VALLEY_NODES,valleyMarket,(a,b)=>walkLength({mapId:'valley'},a,b)))
+  : lakePlotEconomy;
 export const PLOT_PRICES = lakePlotEconomy.prices;
 export const plotPrice = (id,state) => plotEconomyAt(state).prices[id] ?? 10;
 /** Coins the character is saving up for: its plot, then its next house level. */
@@ -1176,9 +1220,9 @@ function plotTrip(state, npc, plotId) {
   const uses = plotUses(state, npc);
   const total = ROUTE_KINDS.reduce((a, k) => a + 1 + (uses[k] || 0), 0) + 2;
   const p = plotsAt(state)[plotId];
-  const market = marketAt(state);
-  let trip = 2 * Math.hypot(p.x - market.x, p.z - market.z);
-  for (const k of ROUTE_KINDS) trip += plotEconomyAt(state).routes[plotId][k] * (1 + (uses[k] || 0));
+  const routes = plotEconomyAt(state).routes[plotId];
+  let trip = 2 * routes.market;
+  for (const k of ROUTE_KINDS) trip += routes[k] * (1 + (uses[k] || 0));
   return trip / total;
 }
 /** Shortest average trip among free plots within the budget. */
@@ -2004,7 +2048,7 @@ export function featuresOf(state, npc) {
   for (const k of STOCK_ORDER) f.push(cap((npc.stock?.[k] ?? 0) / capacity));
   f.push(cap(fuelUnits(npc.stock || {}) / 20), houseLevel(npc) / 4, npc.hasGarden ? 1 : 0, npc.hasHearth ? 1 : 0);
   f.push(Math.min(1, Math.hypot(npc.x, npc.z) / 90));
-  onehot(BIOME_IDS, npc.currentBiome || getBiomeAt(npc.x, npc.z).id);
+  onehot(BIOME_IDS, npc.currentBiome || getBiomeAt(npc.x, npc.z, state).id);
   f.push(npc.carry ? 1 : 0);
   f.push(state.npcs.some(o => canBeRescued(state, npc, o, 35)) ? 1 : 0);
   f.push(getTerrainAt(npc.x, npc.z, state).hazard ? 1 : 0);
@@ -2523,6 +2567,7 @@ export function rebirthNpc(state, npc) {
  */
 export function startNewRound(prev, { keepMemory = false } = {}) {
   const next = createGame(false, prev.mapId);
+  if (prev.calm) next.calm = true; // làng tập sự vẫn là làng tập sự
   next.nextNpcId = prev.nextNpcId;
   if (prev.bestModel) next.bestModel = prev.bestModel;
   for (const npc of next.npcs) {
@@ -2817,7 +2862,7 @@ export function toggleBeacon(state, x, z, label = 'Biển cảnh báo') {
     return false;
   }
   if (state.beacons.length >= 6) state.beacons.shift();
-  const biome = getBiomeAt(x, z);
+  const biome = getBiomeAt(x, z, state);
   state.beacons.push({ id: `b_${Date.now()}`, x, z, radius: 8.0, biomeId: biome.id, label });
   log(state, `Đặt ${label} tại ${biome.name}.`);
   for (const n of state.npcs) n.path = [];
@@ -2872,7 +2917,14 @@ const OUTER_FIRES = OUTPOST_FIRES.filter(f => f.id !== 'camp_hearth');
 const CENTER_FIRE = OUTPOST_FIRES.find(f => f.id === 'camp_hearth');
 
 export const VALLEY_CAMP_FIRE = {id:"valley_camp", x:1.6,z:78.5,radius:5.5,warmthRate:12,biomeId:"reed_marsh"};
-const valleyOuterFires = [...OUTER_FIRES,VALLEY_CAMP_FIRE];
+/** Two small free fires in the courtyards of the far hamlets: the east ones were 93–111 m from the hearth,
+ *  so tired walkers froze on the way back at night. East: between Xóm Bến Nước and Xóm Đồng Liễu;
+ *  west: between Xóm Đồi Tây and Xóm Rìa Thông. */
+export const VALLEY_HAMLET_FIRES = [
+  { id: 'east_hamlet_fire', name: 'Lửa xóm Đông', x: 56, z: 21, radius: 4.5, warmthRate: 12, biomeId: 'lake_camp' },
+  { id: 'west_hamlet_fire', name: 'Lửa xóm Tây', x: -57, z: -21, radius: 4.5, warmthRate: 12, biomeId: 'lake_camp' },
+];
+const valleyOuterFires = [...OUTER_FIRES,VALLEY_CAMP_FIRE,...VALLEY_HAMLET_FIRES];
 const valleyFires = [valleyHearth,...valleyOuterFires];
 const outerFires = state => state.mapId==="valley" ? valleyOuterFires : OUTER_FIRES;
 function nearestOuterFire(state,npc) {
@@ -3139,6 +3191,7 @@ function stepDisasters(state, dt) {
     }
   }
   if (d.weatherCooldown > 0) d.weatherCooldown = Math.max(0, d.weatherCooldown - dt);
+  if (state.calm) return; // làng tập sự: thiên tai đang có vẫn hết dần, nhưng không có thiên tai mới
   // Major weather disasters (winter, blight, wildfire) do not overlap or chain back-to-back; plague runs on its own schedule.
   const weatherBusy = Boolean(d.active.winter || d.active.blight || (d.active.wildfire && d.active.wildfire.remaining > 0) || (d.weatherCooldown || 0) > 0);
   const drought = state.incident?.type === 'drought';
@@ -3388,6 +3441,31 @@ function rayClear(state, x, z, angle, stride) {
     canWalk(x + fx * d3, z + fz * d3, state);
 }
 
+/** Where the NPC is looking (for the first-person camera): a point it faces while working. */
+function setLook(npc, x, z) {
+  npc.lookX = Math.round(x * 100) / 100;
+  npc.lookZ = Math.round(z * 100) / 100;
+}
+
+const LOOK_AHEAD = 4.5;
+
+/** While walking: a point about LOOK_AHEAD ahead along the planned path (smoother than the steering heading). */
+function setLookAhead(npc, target) {
+  let px = npc.x, pz = npc.z, left = LOOK_AHEAD;
+  for (const pt of [...npc.path, target]) {
+    const seg = Math.hypot(pt.x - px, pt.z - pz);
+    if (seg >= left) {
+      const k = left / seg;
+      setLook(npc, px + (pt.x - px) * k, pz + (pt.z - pz) * k);
+      return;
+    }
+    left -= seg;
+    px = pt.x;
+    pz = pt.z;
+  }
+  setLook(npc, px, pz);
+}
+
 function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
   const dx = target.x - npc.x, dz = target.z - npc.z;
   const gap = Math.hypot(dx, dz);
@@ -3403,6 +3481,7 @@ function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
   }
   while (npc.path.length > 1 && Math.hypot(npc.path[0].x - npc.x, npc.path[0].z - npc.z) < 1.2) npc.path.shift();
   const nextPt = npc.path[0] || target;
+  setLookAhead(npc, target);
   const wx = nextPt.x - npc.x, wz = nextPt.z - npc.z, wGap = Math.hypot(wx, wz);
   if (wGap < 0.02) {
     if (npc.path.length > 1) npc.path.shift();
@@ -3509,7 +3588,7 @@ function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
   npc.tripDist = (npc.tripDist || 0) + walked;
   const easy = String(npc.task).startsWith('assist:') && hasPerk(state, npc, 'support') ? 0.5 : 1;
   const bagMult = npc.hasBag ? TRIP_RATIONS.bagFatigueMult : 1;
-  const tripCost = easy * bagMult * walked * ECONOMY.tripFatigue * Math.min(ECONOMY.tripFatigueMax, npc.tripDist / ECONOMY.tripFatigueRange);
+  const tripCost = easy * bagMult * walked * ECONOMY.tripFatigue * Math.min(ECONOMY.tripFatigueMax, npc.tripDist / (ECONOMY.tripFatigueRange * (state.mapId === 'valley' ? VALLEY_TUNING.tripFatigueScale : 1)));
   npc.energy = clampEnergy(npc, npc.energy - (dt * 0.085 + tripCost) * terrain.energyMult);
   return Math.hypot(target.x - npc.x, target.z - npc.z) < arriveDist;
 }
@@ -3774,7 +3853,7 @@ function stepNpc(state, npc, dt) {
       if (npc.warmth < ECONOMY.sunWarmthCap) npc.warmth = Math.min(ECONOMY.sunWarmthCap, npc.warmth + dt * change);
     } else {
       if (home) change *= 1 - 0.2 * houseHere(state,npc).level; // walls keep the cold out
-      else if (terrain.biome.id === 'lake_camp') change *= ECONOMY.campChill;
+      else if (shelteredAt(state, npc.x, npc.z)) change *= ECONOMY.campChill;
       if (storm && !home) change -= ECONOMY.stormChill;
       npc.warmth = clamp(npc.warmth + dt * change);
     }
@@ -3869,6 +3948,7 @@ function stepNpc(state, npc, dt) {
     }
     npc.phase = 'work'; npc.moveSpeed = 0;
     npc.heading = turnToward(npc.heading, Math.atan2(patient.z - npc.z, patient.x - npc.x), 4.8 * dt);
+    setLook(npc, patient.x, patient.z);
     req.progress = (req.progress || 0) + dt;
     npc.activity = `Chữa bệnh cho ${patient.name} (${Math.min(100, Math.round((100 * req.progress) / CLINIC_RULES.treatSeconds))}%)`;
     if (req.progress >= CLINIC_RULES.treatSeconds) {
@@ -3886,6 +3966,7 @@ function stepNpc(state, npc, dt) {
     npc.phase = 'work';
     npc.moveSpeed = 0;
     npc.heading = turnToward(npc.heading, Math.atan2(ally.z - npc.z, ally.x - npc.x), 4.8 * dt);
+    setLook(npc, ally.x, ally.z);
     ally.energy = clampEnergy(ally, ally.energy + 30); ally.warmth = clamp(ally.warmth + 22);
     // Rescuing no longer burns rare herbs; trained rescuers don't spend food either.
     if (!(skillsOn(state) && npc.skill === 'support') && npc.stock.food > 0) npc.stock.food--;
@@ -3928,6 +4009,7 @@ function stepNpc(state, npc, dt) {
   const restFire = npc.rest?.at === 'fire' ? outerFires(state).find(f => f.id === npc.rest.fireId) : null;
   const lookAt = node || restFire || (npc.task === 'trade' ? marketAt(state) : npc.task === 'notice_board' ? noticeBoardAt(state) : null) || (plot && npc.task !== 'eat_drink_rest' || npc.rest?.at === 'house' ? plot : centerFireAt(state));
   npc.heading = turnToward(npc.heading, Math.atan2(lookAt.z - npc.z, lookAt.x - npc.x), 4.8 * dt);
+  setLook(npc, lookAt.x, lookAt.z);
   if (!node) {
     if (npc.task === 'deliver') {
       const r = performDelivery(state, npc);
@@ -4155,6 +4237,7 @@ function wolfSafeSpot(state, x, z) {
 
 /** A wolf only goes for a character that is alone, without a torch, out in its territory. */
 function wolfCanHunt(state, w, prey) {
+  if (state.calm) return false; // làng tập sự (hướng dẫn): sói chỉ đi dạo, không săn
   if (!prey || prey.dead || prey.torch > 0) return false;
   const den = WOLF_DENS[w.den];
   if (Math.hypot(prey.x - den.x, prey.z - den.z) > WOLF.range + 6) return false;
@@ -4202,7 +4285,7 @@ function wolfBite(state, w, prey) {
   const lost = prey.carry ? ', rơi mất đồ đang mang' : '';
   prey.carry = null; prey.carryAmount = 0;
   prey.bittenAt = worldClock(state);
-  log(state, `🐺 Sói tấn công ${prey.name} ở ${getBiomeAt(prey.x, prey.z).name}${lost}!`);
+  log(state, `🐺 Sói tấn công ${prey.name} ở ${getBiomeAt(prey.x, prey.z, state).name}${lost}!`);
   if (!(prey.id === 0 && state.controlled)) finishRLStep(state, prey, REWARDS.wolfBite, 'Bị sói tấn công khi đi một mình');
   w.mode = 'roam'; w.target = null; w.cooldown = WOLF.cooldown;
   w.wander = { x: WOLF_DENS[w.den].x, z: WOLF_DENS[w.den].z };
@@ -4257,7 +4340,7 @@ function stepWolves(state, dt) {
 function preparedFor(state, npc, type) {
   if (type === 'storm') return houseLevel(npc) >= 1 ? fuelUnits(npc.stock) >= 2 : (npc.coins || 0) >= SEAT_RENT.night && centerOpen(state);
   if (type === 'drought') return npc.stock.water >= 4;
-  if (type === 'fog') return (npc.currentBiome || getBiomeAt(npc.x, npc.z).id) === 'lake_camp';
+  if (type === 'fog') return shelteredAt(state, npc.x, npc.z);
   return null;
 }
 
@@ -4280,7 +4363,7 @@ export function stepGame(state, dt) {
         npc.pendingReason = `Vượt qua ${INCIDENT_DEFS[survived]?.name || 'biến cố'}`;
       }
     }
-  } else {
+  } else if (!state.calm) { // làng tập sự: không tự có biến cố (hướng dẫn tự bật biến cố mẫu)
     state.incident.cooldown -= dt;
     // Signs come first: the next incident is picked early and announced (random, never the same twice in a row).
     if (!state.forecast && state.incident.cooldown <= FORECAST_LEAD) {
@@ -4349,7 +4432,7 @@ export function stepGame(state, dt) {
 
   if (state.controlled) {
     const player = state.npcs[0];
-    player.currentBiome = getBiomeAt(player.x, player.z).id;
+    player.currentBiome = getBiomeAt(player.x, player.z, state).id;
     if (dist(player, state.mapId==='valley' ? valleyHearth : {x:0,z:2}) < 8.5) {
       if (player.thirst < 45 && player.stock.water > 0) { player.stock.water--; player.thirst = clamp(player.thirst + 62); }
       if (player.hunger < 45 && player.stock.food > 0) { player.stock.food--; player.hunger = clamp(player.hunger + 64); }

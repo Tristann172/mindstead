@@ -244,8 +244,175 @@
     margin-top: 6px; font-size: 12px; color: #b9ebd9;
   }
   .brain-end-note[hidden] { display: none; }
+  .end-progress-box {
+    margin: 10px 0 8px; padding: 11px 13px; border-radius: 11px;
+    background: rgba(16, 28, 22, 0.82);
+    border: 1px solid rgba(70, 226, 194, 0.32);
+    text-align: left;
+  }
+  .end-progress-box.levelup {
+    background: linear-gradient(135deg, rgba(243, 193, 75, 0.22), rgba(46, 196, 166, 0.16));
+    border-color: #ffe07a;
+    box-shadow: 0 0 22px rgba(243, 193, 75, 0.28);
+  }
+  .end-progress-box[hidden] { display: none; }
+  .end-prog-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    font-size: 13px; font-weight: 700; color: #fff4d6;
+  }
+  .end-levelup-tag {
+    display: inline-block; padding: 2px 9px; border-radius: 99px;
+    background: linear-gradient(135deg, #ffe078, #f0a42b);
+    color: #201302; font-size: 11.5px; font-weight: 800;
+  }
+  .end-xp-bar {
+    height: 9px; border-radius: 99px; overflow: hidden; margin: 7px 0 5px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+  .end-xp-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #2ec4a6, #ffe078);
+    transition: width 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .end-prog-meta {
+    display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    font-size: 11.5px; color: #c4d9c9; font-variant-numeric: tabular-nums;
+  }
+  .end-awards-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 6px;
+  }
+  .end-awards-grid[hidden] { display: none; }
+  .end-awards-col {
+    padding: 8px 10px; border-radius: 10px;
+    background: rgba(14, 24, 19, 0.72);
+    border: 1px solid rgba(255, 244, 214, 0.12);
+    text-align: left;
+  }
+  .end-awards-col h4 { margin: 0 0 6px; font-size: 12px; font-weight: 700; }
+  .award-list { display: flex; flex-wrap: wrap; gap: 5px; }
+  .award-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 8px; border-radius: 99px;
+    background: rgba(255, 224, 128, 0.14);
+    border: 1px solid rgba(255, 224, 128, 0.36);
+    color: #ffefc2; font-size: 11px; font-weight: 700;
+  }
+  .rank-pill {
+    display: inline-block; padding: 2px 7px; border-radius: 99px;
+    background: rgba(244, 206, 144, 0.14);
+    border: 1px solid rgba(244, 206, 144, 0.32);
+    color: #ffe8b2; font-size: 11px; font-weight: 700;
+  }
+  .streak-pill {
+    display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 99px;
+    background: rgba(255, 118, 64, 0.22);
+    border: 1px solid rgba(255, 146, 98, 0.45);
+    color: #ffd0b8; font-size: 11px; font-weight: 700;
+  }
+  .helper-brain-box {
+    margin-top: 12px; padding: 12px 13px; border-radius: 12px;
+    background: rgba(11, 19, 15, 0.68);
+    border: 1px solid rgba(255, 244, 214, 0.14);
+  }
+  .helper-brain-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .helper-brain-summary {
+    font-size: 12.5px; color: #e2eee5; line-height: 1.45; margin: 0 0 8px;
+  }
+  .helper-chart-wrap {
+    margin: 8px 0 10px; padding: 8px 10px; border-radius: 9px;
+    background: rgba(16, 28, 22, 0.78);
+    border: 1px solid rgba(255, 244, 214, 0.1);
+  }
+  .helper-chart-wrap[hidden] { display: none; }
+  canvas#helper-brain-chart {
+    width: 100%; height: 130px; display: block;
+  }
+  .how-learns-list {
+    margin: 6px 0 0; padding-left: 18px;
+    font-size: 12px; color: #cadccd; line-height: 1.5;
+  }
+  .how-learns-list li { margin-bottom: 4px; }
 
   /* ---- Hero Manager Brain Lobby & HUD ---- */
+  .brain-hero-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    padding: 13px 15px; border-radius: 13px; margin-bottom: 10px;
+    background: linear-gradient(135deg, rgba(46, 196, 166, 0.18), rgba(244, 198, 108, 0.11));
+    border: 1px solid rgba(70, 226, 194, 0.36);
+  }
+  .brain-rank-left { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 220px; }
+  .brain-rank-badge {
+    width: 48px; height: 48px; border-radius: 14px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 24px;
+    background: rgba(11, 22, 18, 0.72);
+    border: 1px solid rgba(255, 232, 168, 0.38);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  }
+  .brain-rank-info { flex: 1; min-width: 0; }
+  .brain-rank-title {
+    font-size: 15px; font-weight: 800; color: #fff4d6;
+    display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  }
+  .brain-rank-sub { font-size: 12px; color: #c7dfd2; margin-top: 2px; }
+  .brain-xp-bar {
+    height: 7px; border-radius: 99px; overflow: hidden; margin-top: 6px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+  .brain-xp-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #2ec4a6, #f4ce90);
+    transition: width 0.35s ease;
+  }
+  .brain-how-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+    margin: 8px 0 10px;
+  }
+  .brain-how-card {
+    padding: 9px 11px; border-radius: 10px;
+    background: rgba(14, 24, 19, 0.72);
+    border: 1px solid rgba(255, 244, 214, 0.12);
+    font-size: 12px; color: #cde0d1; line-height: 1.4;
+  }
+  .brain-how-card strong {
+    display: flex; align-items: center; gap: 6px;
+    color: #ffe7a8; font-size: 12.5px; margin-bottom: 3px;
+  }
+  .brain-how-step {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; border-radius: 99px;
+    background: rgba(70, 226, 194, 0.22); color: #8cf8df;
+    font-size: 11px; font-weight: 800; flex: none;
+  }
+  .brain-skills-box {
+    margin: 10px 0; padding: 10px 12px; border-radius: 11px;
+    background: rgba(11, 18, 15, 0.56);
+    border: 1px solid rgba(255, 244, 214, 0.11);
+  }
+  .brain-skill-row {
+    display: grid; grid-template-columns: 148px 1fr 44px; align-items: center; gap: 8px;
+    font-size: 12px; color: #d6e6d9; margin-top: 6px;
+  }
+  .brain-skill-bar {
+    height: 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.11); overflow: hidden;
+  }
+  .brain-skill-fill {
+    height: 100%; border-radius: 99px; transition: width 0.35s ease;
+    background: linear-gradient(90deg, #2ec4a6, #6ef2d6);
+  }
+  .brain-skill-fill.gold { background: linear-gradient(90deg, #d89b32, #ffe078); }
+  .brain-skill-fill.orange { background: linear-gradient(90deg, #d85f36, #ff9d70); }
+  .brain-skill-fill.sky { background: linear-gradient(90deg, #3395c2, #7de0ff); }
+  .train-diff-box {
+    margin-top: 8px; padding: 9px 11px; border-radius: 9px;
+    background: rgba(46, 196, 166, 0.14);
+    border: 1px solid rgba(70, 226, 194, 0.38);
+    font-size: 12px; color: #dcfff5; line-height: 1.45;
+  }
+  .train-diff-box[hidden] { display: none; }
   .brain-stats-grid {
     display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
     margin-bottom: 10px;
@@ -306,6 +473,13 @@
   }
   .auto-start-row label { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: #eafff9; }
   .auto-start-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: #2ec4a6; cursor: pointer; }
+  button.brain-pill-btn {
+    padding: 5px 11px; border-radius: 99px; font-size: 11.5px;
+    background: rgba(70, 226, 194, 0.16);
+    border: 1px solid rgba(70, 226, 194, 0.42);
+    color: #b8ffef;
+  }
+  button.brain-pill-btn:hover { background: rgba(70, 226, 194, 0.28); }
   .perk-btn .rec-tag {
     font-size: 10px; color: #6ef2d6; font-weight: 700;
   }
@@ -332,9 +506,18 @@
   .fb-btn.scold { border-color: rgba(255, 146, 122, 0.45); color: #ffd4ca; }
   .hero-ai-goal {
     font-size: 11px; color: #a7e8d8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    display: flex; align-items: center; gap: 5px;
   }
+  .learn-dot {
+    width: 7px; height: 7px; border-radius: 50%; flex: none;
+    background: #46e2c2; box-shadow: 0 0 8px #46e2c2;
+    opacity: 0.45; transition: transform 0.2s, opacity 0.2s;
+  }
+  .learn-dot.pulse { opacity: 1; transform: scale(1.65); background: #ffe47a; box-shadow: 0 0 12px #ffe47a; }
   @media (max-width: 640px) {
     .brain-stats-grid { grid-template-columns: repeat(2, 1fr); }
+    .brain-how-grid { grid-template-columns: 1fr; }
+    .brain-skill-row { grid-template-columns: 118px 1fr 38px; }
   }
 
   /* ---- Match Top Bar ---- */
@@ -403,6 +586,19 @@
   }
   .event-banner.forecast { background: rgba(68, 56, 22, 0.86); border-color: rgba(255, 222, 130, 0.5); }
   .event-banner[hidden] { display: none; }
+  .chest-banner {
+    position: fixed; top: 82px; left: 50%; transform: translateX(-50%);
+    z-index: 14;
+    padding: 6px 15px; border-radius: 999px;
+    font-size: 13px; font-weight: 800;
+    color: #211503;
+    background: linear-gradient(135deg, #ffe078, #f3a932);
+    border: 1px solid #fff4c2;
+    box-shadow: 0 6px 20px rgba(243, 180, 56, 0.42);
+    white-space: nowrap;
+  }
+  .chest-banner.shifted { top: 118px; }
+  .chest-banner[hidden] { display: none; }
 
   /* ---- Top-Right Minimap ---- */
   .minimap-wrap {
@@ -510,12 +706,83 @@
   .build-btn {
     padding: 8px 14px; font-size: 13px;
   }
+  /* ---- Drama Overlays: Danger Vignette, Center Callout & Tactical Tip ---- */
+  .danger-vignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 10;
+    background: radial-gradient(circle at 50% 50%, transparent 52%, rgba(220, 38, 28, 0.42) 100%);
+    opacity: 0;
+    transition: opacity 0.28s ease;
+  }
+  .danger-vignette.active {
+    opacity: 1;
+    animation: dangerPulse 1.15s ease-in-out infinite;
+  }
+  @keyframes dangerPulse {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
+  }
+  .callout-banner {
+    position: fixed; top: 126px; left: 50%; transform: translate(-50%, -8px);
+    z-index: 24; pointer-events: none;
+    padding: 10px 22px; border-radius: 14px;
+    text-align: center;
+    background: linear-gradient(135deg, rgba(16, 28, 22, 0.92), rgba(26, 44, 34, 0.9));
+    border: 1.5px solid rgba(255, 222, 138, 0.55);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 0 24px rgba(255, 208, 102, 0.18);
+    opacity: 0;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    max-width: min(520px, calc(100vw - 32px));
+  }
+  .callout-banner.show { opacity: 1; transform: translate(-50%, 0); }
+  .callout-banner.danger {
+    background: linear-gradient(135deg, rgba(84, 18, 16, 0.94), rgba(128, 32, 24, 0.9));
+    border-color: rgba(255, 132, 110, 0.78);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52), 0 0 28px rgba(255, 76, 56, 0.34);
+  }
+  .callout-banner.good {
+    background: linear-gradient(135deg, rgba(14, 52, 44, 0.94), rgba(24, 84, 70, 0.9));
+    border-color: rgba(112, 246, 214, 0.72);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 0 28px rgba(70, 226, 194, 0.28);
+  }
+  .callout-title {
+    font-size: 16px; font-weight: 800; color: #fff6dc; letter-spacing: 0.3px;
+  }
+  .callout-sub {
+    font-size: 12px; color: #d6eadc; margin-top: 2px;
+  }
+  .tactical-tip {
+    font-size: 12px; font-weight: 700; text-align: center;
+    padding: 5px 10px; border-radius: 9px;
+    background: rgba(255, 226, 138, 0.11);
+    border: 1px solid rgba(255, 226, 138, 0.26);
+    color: #ffe9b0;
+    transition: background 0.2s, border-color 0.2s;
+  }
+  .tactical-tip.urgent {
+    background: rgba(220, 56, 44, 0.28);
+    border-color: rgba(255, 128, 108, 0.65);
+    color: #ffe0da;
+    animation: buildGlow 1.2s ease-in-out infinite;
+  }
+  .tactical-tip.ready {
+    background: rgba(46, 196, 166, 0.2);
+    border-color: rgba(110, 242, 214, 0.55);
+    color: #d6fff5;
+  }
+  @keyframes buildGlow {
+    0%, 100% { box-shadow: 0 0 12px rgba(243, 193, 75, 0.38); }
+    50% { box-shadow: 0 0 24px rgba(243, 193, 75, 0.78); }
+  }
   .build-btn.ready {
     background: linear-gradient(135deg, #f3c14b, #d68b26);
     border-color: #ffe9a8;
     color: #1f1404;
     font-weight: 800;
-    box-shadow: 0 0 16px rgba(243, 193, 75, 0.45);
+    animation: buildGlow 1.4s ease-in-out infinite;
+  }
+  .stock-chip.flash {
+    background: rgba(255, 224, 122, 0.28);
+    border-color: rgba(255, 224, 122, 0.7);
   }
   .controls-hint {
     text-align: center; font-size: 11px; color: #a7beac;
@@ -553,7 +820,6 @@
   }
   .mini-log div { padding: 1px 0; }
   .mini-log div:first-child { color: #fff1cb; font-weight: 600; }
-
   /* Toast */
   .toast {
     position: fixed; bottom: 162px; left: 50%; transform: translateX(-50%);
@@ -598,7 +864,12 @@
 <div class="stage">
   <canvas id="view"></canvas>
 
-  <!-- FPV overlays -->
+  <!-- FPV & Drama overlays -->
+  <div id="danger-vignette" class="danger-vignette" aria-hidden="true"></div>
+  <div id="callout-banner" class="callout-banner" role="status" aria-live="polite">
+    <div id="callout-title" class="callout-title"></div>
+    <div id="callout-sub" class="callout-sub"></div>
+  </div>
   <div id="fpv-vignette" class="fpv-vignette" hidden aria-hidden="true"></div>
   <div id="fpv-dot" class="fpv-dot" hidden aria-hidden="true"></div>
   <div id="fpv-compass" class="fpv-compass glass" hidden aria-label="La bàn góc nhìn thứ nhất">
@@ -609,6 +880,7 @@
   <!-- Top-left quick actions -->
   <div id="top-left-bar" class="top-left-bar" hidden>
     <button id="fpv-btn" type="button" aria-pressed="false" title="Chuyển giữa góc nhìn thứ nhất và góc nhìn trên cao (phím V)">👁 Góc nhìn thứ 1 (V)</button>
+    <button id="mute-btn" type="button" aria-pressed="false" title="Bật/tắt âm thanh hiệu ứng (phím M)">🔊 Âm thanh</button>
     <button id="room-code-chip" type="button" hidden title="Bấm để sao chép mã phòng cho bạn bè vào xem">🔑 Mã: <strong id="hud-room-code"></strong></button>
     <button id="surrender-btn" type="button" class="warn-btn">🏳 Xin thua</button>
     <button id="back-lobby-btn" type="button" hidden>← Sảnh Đấu Làng</button>
@@ -643,8 +915,9 @@
     </div>
   </header>
 
-  <!-- Event / Forecast banner -->
+  <!-- Event / Forecast & Chest banners -->
   <div id="event-banner" class="event-banner" hidden></div>
+  <div id="chest-banner" class="chest-banner" hidden></div>
 
   <!-- Top-right minimap -->
   <aside id="minimap-wrap" class="minimap-wrap glass" hidden>
@@ -653,6 +926,7 @@
       <span>★ Thủ lĩnh</span>
       <span>🗼 Tháp</span>
       <span>✨ Đền</span>
+      <span>🎁 Rương</span>
       <span>🐺 Sói</span>
     </div>
   </aside>
@@ -691,13 +965,14 @@
         <div class="hero-ai-row">
           <button id="hero-praise-btn" type="button" class="fb-btn praise" hidden title="Khen quyết định hiện tại của AI Quản lý">👍 Khen</button>
           <button id="hero-scold-btn" type="button" class="fb-btn scold" hidden title="Nhắc AI Quản lý đổi hướng khác">👎 Nhắc</button>
-          <div id="hero-ai-goal" class="hero-ai-goal" style="flex:1">👁 Đang quan sát &amp; học theo cách bạn lái</div>
+          <div id="hero-ai-goal" class="hero-ai-goal" style="flex:1"><span id="learn-dot" class="learn-dot"></span><span id="hero-ai-goal-txt">Đang quan sát &amp; học theo cách bạn lái</span></div>
         </div>
       </div>
     </div>
 
     <!-- Stock, House Build & Tactical Actions -->
     <div class="center-panel glass">
+      <div id="tactical-tip" class="tactical-tip">⚔️ Khởi đầu: Đốn gỗ &amp; giữ Tháp canh để dẫn trước Uy tín!</div>
       <div class="stock-row">
         <span class="stock-chip" title="Nước trong kho">💧 <strong id="st-water">0</strong></span>
         <span class="stock-chip" title="Thức ăn trong kho">🍎 <strong id="st-food">0</strong></span>
@@ -778,7 +1053,7 @@
       <div id="lobby-body" hidden>
         <div class="lobby-tabs" role="tablist">
           <button type="button" class="tab-btn" role="tab" data-tab="play" aria-selected="true">⚔️ Vào trận</button>
-          <button type="button" class="tab-btn" role="tab" data-tab="brain" aria-selected="false">🧠 Não Quản lý</button>
+          <button type="button" class="tab-btn" role="tab" data-tab="brain" aria-selected="false">🧠 Bộ não AI</button>
           <button type="button" class="tab-btn" role="tab" data-tab="watch" aria-selected="false">👁 Xem trận</button>
           <button type="button" class="tab-btn" role="tab" data-tab="ladder" aria-selected="false">🏆 Bảng xếp hạng</button>
           <button type="button" class="tab-btn" role="tab" data-tab="replays" aria-selected="false">🎞 Xem lại trận</button>
@@ -834,7 +1109,7 @@
                 👥 Cho Não Quản lý tự điều phối cả 2 Phụ tá (Mộc &amp; Sen)
               </label>
             </div>
-            <span id="lobby-brain-chip" class="brain-pill">🧠 Đang tải…</span>
+            <button id="lobby-brain-chip" type="button" class="brain-pill-btn" title="Mở Phòng Huấn Luyện AI để xem cấp độ và luyện não">🧠 Đang tải…</button>
           </div>
 
           <div class="rules-strip">
@@ -853,14 +1128,73 @@
 
         <!-- Tab 1b: Manager Brain Studio -->
         <div id="tab-brain" class="tab-panel" hidden>
+          <div class="brain-hero-card">
+            <div class="brain-rank-left">
+              <div id="br-rank-icon" class="brain-rank-badge">🌱</div>
+              <div class="brain-rank-info">
+                <div class="brain-rank-title">
+                  <span id="br-rank-name">Cấp 1 · Tập sự</span>
+                  <span id="br-rank-badge-pill" class="brain-pill">0 trận kinh nghiệm</span>
+                </div>
+                <div id="br-rank-sub" class="brain-rank-sub">Não riêng của tài khoản bạn — điều khiển được cả Thủ lĩnh lẫn 2 Phụ tá.</div>
+                <div class="brain-xp-bar"><div id="br-xp-fill" class="brain-xp-fill"></div></div>
+              </div>
+            </div>
+            <button id="try-brain-btn" type="button" class="primary" title="Vào ngay 1 trận với máy để xem Não Quản lý của bạn tự thi đấu">⚔️ Thử não vào trận</button>
+          </div>
+
+          <div class="section-label" style="margin-top:4px">📖 4 cách luyện Não Quản lý của bạn</div>
+          <div class="brain-how-grid">
+            <div class="brain-how-card">
+              <strong><span class="brain-how-step">1</span> 🌿 Lấy nền từ Làng thường</strong>
+              Bấm <b>Đồng bộ</b> bên dưới để mang nghề, bậc thành thạo &amp; tốc độ học từ Làng thường sang 1v1.
+            </div>
+            <div class="brain-how-card">
+              <strong><span class="brain-how-step">2</span> ⚡ Tập nhanh với máy</strong>
+              Chọn số trận + phong cách rèn ngay tại đây để não tự đấu siêu tốc và tích luỹ kinh nghiệm.
+            </div>
+            <div class="brain-how-card">
+              <strong><span class="brain-how-step">3</span> 🎮 Lái tay làm mẫu</strong>
+              Vào trận cứ lái WASD &amp; bấm lệnh Phụ tá như thường — AI âm thầm ghi nhớ lối đánh của bạn.
+            </div>
+            <div class="brain-how-card">
+              <strong><span class="brain-how-step">4</span> 👍👎 Khen/Nhắc &amp; Sửa sai</strong>
+              Bật phím <b>[T]</b>/<b>[H]</b> cho AI tự đánh, bấm Khen/Nhắc trực tiếp; thua trận nào não tự sửa lỗi trận đó.
+            </div>
+          </div>
+
           <div class="brain-stats-grid">
             <div class="brain-stat"><small>Trận tập nhanh</small><strong id="br-trained">0</strong></div>
             <div class="brain-stat"><small>Trận thực chiến</small><strong id="br-live">0</strong></div>
             <div class="brain-stat"><small>Rút KN trận thua</small><strong id="br-losses">0</strong></div>
             <div class="brain-stat"><small>Thắng tập gần nhất</small><strong id="br-wr">—</strong></div>
           </div>
-          <p id="br-meta-line" class="brain-meta-line">Bộ não Người quản lý tự rút kinh nghiệm sau mỗi trận thua, học theo cách bạn lái Thủ lĩnh lẫn bấm lệnh cho 2 Phụ tá, và có thể tự điều phối cả đội.</p>
+          <p id="br-meta-line" class="brain-meta-line">Đang tải hồ sơ luyện não…</p>
           <div id="br-last-lesson" class="lesson-box" hidden></div>
+
+          <div class="brain-skills-box">
+            <div class="section-label" style="margin:0">🎯 Sở trường hiện tại của Não Quản lý</div>
+            <div class="brain-skill-row">
+              <span>🏠 Kinh tế &amp; Xây nhà</span>
+              <div class="brain-skill-bar"><div id="sk-econ" class="brain-skill-fill" style="width:25%"></div></div>
+              <span id="sk-econ-n" style="text-align:right;font-variant-numeric:tabular-nums">—</span>
+            </div>
+            <div class="brain-skill-row">
+              <span>🗼 Chiếm &amp; Giữ Tháp</span>
+              <div class="brain-skill-bar"><div id="sk-tower" class="brain-skill-fill sky" style="width:25%"></div></div>
+              <span id="sk-tower-n" style="text-align:right;font-variant-numeric:tabular-nums">—</span>
+            </div>
+            <div class="brain-skill-row">
+              <span>✨ Săn Cổ vật</span>
+              <div class="brain-skill-bar"><div id="sk-relic" class="brain-skill-fill gold" style="width:25%"></div></div>
+              <span id="sk-relic-n" style="text-align:right;font-variant-numeric:tabular-nums">—</span>
+            </div>
+            <div class="brain-skill-row">
+              <span>⚔️ Phòng thủ, Bẫy &amp; Lẻn</span>
+              <div class="brain-skill-bar"><div id="sk-tactic" class="brain-skill-fill orange" style="width:25%"></div></div>
+              <span id="sk-tactic-n" style="text-align:right;font-variant-numeric:tabular-nums">—</span>
+            </div>
+          </div>
 
           <div class="village-box">
             <div class="village-box-info">
@@ -871,12 +1205,12 @@
           </div>
 
           <div class="sub-panel">
-            <div class="section-label" style="margin-top:0">⚡ Tập nhanh với máy cho Người quản lý</div>
+            <div class="section-label" style="margin-top:0">⚡ Phòng Tập Nhanh Với Máy</div>
             <div class="inline-row" style="margin-bottom:8px">
               <span style="font-size:12px;color:#bdd1c0">Số trận:</span>
-              <button type="button" data-train-count="5" aria-pressed="false">5 trận</button>
-              <button type="button" data-train-count="15" aria-pressed="true">15 trận</button>
-              <button type="button" data-train-count="30" aria-pressed="false">30 trận</button>
+              <button type="button" data-train-count="5" aria-pressed="false">5 trận (nhanh)</button>
+              <button type="button" data-train-count="15" aria-pressed="true">15 trận (vừa)</button>
+              <button type="button" data-train-count="30" aria-pressed="false">30 trận (sâu)</button>
             </div>
             <div class="inline-row" style="margin-bottom:8px">
               <span style="font-size:12px;color:#bdd1c0">Đối thủ tập:</span>
@@ -899,7 +1233,23 @@
               <div id="train-progress-text" style="font-size:12px;color:#d6fff5">Đang tập…</div>
               <div class="train-bar"><div id="train-bar-fill" class="train-bar-fill"></div></div>
             </div>
+            <div id="train-diff-box" class="train-diff-box" hidden></div>
             <p id="brain-status" class="status-msg"></p>
+          </div>
+
+          <!-- Helper Brain & How Training Works (GET /api/duel/brain) -->
+          <div class="helper-brain-box">
+            <div class="helper-brain-head">
+              <strong style="color:#ffe7a8;font-size:13px">🤖 Não Phụ tá Tự quyết &amp; Cách AI học</strong>
+              <span id="helper-brain-pill" class="brain-pill">Đang kiểm tra…</span>
+            </div>
+            <p id="helper-brain-summary" class="helper-brain-summary">Đang tải tình trạng bộ não Phụ tá…</p>
+            <div id="helper-chart-wrap" class="helper-chart-wrap" hidden>
+              <div style="font-size:11.5px;color:#b8d0be;margin-bottom:4px">📊 Tỉ lệ thắng theo số trận đã học: <span style="color:#57f0cf">● Não AI</span> · <span style="color:#ffd26a">● Luật đơn giản</span></div>
+              <canvas id="helper-brain-chart" width="560" height="130"></canvas>
+            </div>
+            <div class="section-label" style="margin:6px 0 4px">💡 Cơ chế luyện bộ não (lời dễ hiểu)</div>
+            <ol id="helper-how-list" class="how-learns-list"></ol>
           </div>
         </div>
 
@@ -932,9 +1282,10 @@
                 <tr>
                   <th>#</th>
                   <th>Người chơi</th>
+                  <th>Cấp bậc</th>
                   <th class="num">Elo</th>
                   <th class="num">Thắng / Hoà / Thua</th>
-                  <th class="num">Số trận</th>
+                  <th class="num">Trận</th>
                 </tr>
               </thead>
               <tbody id="ladder-tbody"></tbody>
@@ -965,6 +1316,28 @@
         <div id="end-elo" class="elo-badge" hidden></div>
         <div id="end-brain-note" class="brain-end-note" hidden></div>
       </div>
+      <div id="end-progress-box" class="end-progress-box" hidden>
+        <div class="end-prog-head">
+          <span id="end-rank-line">Cấp 1 · Tân binh</span>
+          <span id="end-levelup-tag" class="end-levelup-tag" hidden>🎉 LÊN CẤP!</span>
+          <span id="end-xp-gain" style="color:#7df7dc">+0 KN</span>
+        </div>
+        <div class="end-xp-bar"><div id="end-xp-fill" class="end-xp-fill"></div></div>
+        <div class="end-prog-meta">
+          <span id="end-xp-nums">0 / 100 KN</span>
+          <span id="end-streak-line"></span>
+        </div>
+      </div>
+      <div id="end-awards" class="end-awards-grid" hidden>
+        <div class="end-awards-col">
+          <h4 id="end-aw-h0" style="color:#46e2c2">Danh hiệu Đội Đông</h4>
+          <div id="end-aw-0" class="award-list"></div>
+        </div>
+        <div class="end-awards-col">
+          <h4 id="end-aw-h1" style="color:#ff8b62">Danh hiệu Đội Tây</h4>
+          <div id="end-aw-1" class="award-list"></div>
+        </div>
+      </div>
       <table class="end-table">
         <thead>
           <tr><th>Chỉ số</th><th id="end-h0">Đội Đông</th><th id="end-h1">Đội Tây</th></tr>
@@ -973,6 +1346,7 @@
       </table>
       <div class="lobby-actions" style="justify-content:center">
         <button id="watch-replay-btn" type="button" hidden>🎞 Xem lại trận này</button>
+        <button id="end-train-btn" type="button">🧠 Vào Phòng Luyện AI</button>
         <button id="rematch-btn" type="button" class="primary">⚔️ Về sảnh Đấu Làng</button>
         <a class="btn-link" href="/">← Về thế giới chính</a>
       </div>

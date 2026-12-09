@@ -79,7 +79,8 @@ test('housing pads and collection sites use the valley layout in new and saved g
     assert.ok(plotPrice(plot.id,state)>=6 && plotPrice(plot.id,state)<=20);
   }
   assert.equal(state.nodes.filter(node=>node.kind==='coal').length,2);
-  assert.equal(state.nodes.filter(node=>node.kind==='water').length,2);
+  assert.equal(state.nodes.filter(node=>node.kind==='water').length,3,'two ponds + the stream stop');
+  assert.equal(state.nodes.at(-1).id,'river_water','added last so node indexes stay the same');
   for(const pond of VALLEY_PONDS){
     const id=valleyWaterId(pond);
     assert.equal(lakeAt(pond.x,pond.z,state),id);

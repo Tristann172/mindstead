@@ -13,24 +13,67 @@
   .loading-msg{position:absolute;inset:0;display:grid;place-items:center;background:#14201ce8;color:#f3ead6;font-size:15px;z-index:40}
   .loading-msg[hidden]{display:none}
 
-  .glass{background:rgba(14,24,20,0.72);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border:1px solid rgba(116,144,121,0.42);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,0.28)}
+  .glass{background:rgba(13,23,19,0.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(124,154,130,0.36);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,0.32),inset 0 1px 0 rgba(255,244,218,0.06)}
+  .drawer,.vp-body,.craft-list,.tut-menu,.menu-body{scrollbar-width:thin;scrollbar-color:rgba(154,186,162,0.45) transparent}
 
-  .hud-tl{position:absolute;top:12px;left:12px;padding:8px 12px;max-width:min(540px,calc(100vw - 260px));z-index:10;pointer-events:auto}
-  .hud-row1{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  button,select{font:inherit;font-size:12.5px;color:#f3ead6;background:rgba(28,44,36,0.84);border:1px solid rgba(124,152,130,0.55);border-radius:8px;padding:6px 10px;min-height:34px;cursor:pointer;transition:background .15s,border-color .15s}
+  button:hover{background:rgba(48,72,58,0.92);border-color:#9bb6a0}
+  button[aria-pressed=true]{background:rgba(104,82,55,0.92);border-color:#e5bf7d;color:#fff2d6}
+  button:focus-visible,select:focus-visible,.duel-link:focus-visible{outline:2px solid #f0cf96;outline-offset:2px}
+  button:focus:not(:focus-visible){outline:none}
+  .duel-link{display:inline-flex;align-items:center;gap:5px;font:600 12.5px/1 system-ui,sans-serif;color:#ffeec6;text-decoration:none;background:linear-gradient(135deg,rgba(46,142,120,0.88),rgba(34,94,86,0.92));border:1px solid rgba(114,226,198,0.62);border-radius:8px;padding:6px 11px;min-height:34px;cursor:pointer;transition:background .15s,border-color .15s}
+  .duel-link:hover{background:linear-gradient(135deg,rgba(56,170,144,0.95),rgba(42,118,108,0.96));border-color:#9ff4de}
+
+  .hud-tl{position:absolute;top:12px;left:12px;padding:7px 11px;max-width:min(440px,calc(100vw - 24px));z-index:10;pointer-events:auto;display:flex;flex-direction:column;gap:4px}
+  .hud-row1{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
   .brand{font:600 16px/1.1 'Cambria','Times New Roman',serif;color:#f4ce90;letter-spacing:0.2px}
-  .meta{font-size:12.5px;color:#c7d8cb;font-variant-numeric:tabular-nums}
-  .pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:rgba(36,56,45,0.85);border:1px solid rgba(114,144,121,0.55);font-size:12px;color:#f3ead6;font-variant-numeric:tabular-nums}
-  .pill.active{background:rgba(116,52,38,0.92);border-color:#eb9b78;color:#ffe6d6}
-  .hud-row2{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:5px;font-size:12.5px;color:#dbe6dc}
-  .hud-row2 strong{color:#f0cf96;font-weight:600}
+  .meta{font-size:12.5px;font-weight:600;color:#eef4ee;font-variant-numeric:tabular-nums}
+  .pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:rgba(34,54,43,0.86);border:1px solid rgba(114,144,121,0.48);font-size:11.5px;color:#e7efe8;font-variant-numeric:tabular-nums}
+  .pill.active{background:rgba(128,52,38,0.94);border-color:#f0a07d;color:#ffeae0}
+  .pill.net-pill{color:#b9e8c4;border-color:rgba(120,192,140,0.45);background:rgba(24,48,36,0.82)}
+  .pill.net-pill.offline{border-color:#d88068;background:rgba(98,38,32,0.88);color:#ffe0d4}
+  .pill.net-pill.tutorial{border-color:#9fe0a8;background:rgba(32,78,52,0.9);color:#e9fff0}
+  .pill.fps-pill{color:#a8beb0;font-size:11px;background:rgba(18,30,24,0.78)}
+  .hud-row2{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;color:#e5eee5;padding-top:3px;border-top:1px solid rgba(116,144,121,0.22);font-variant-numeric:tabular-nums}
+  .stock-line{letter-spacing:0.1px}
+  .hud-home-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;color:#b8cabd}
+  .hud-home-row strong{color:#f0cf96;font-weight:600}
+  .hud-home-row .dot{opacity:.45}
 
-  .hud-tr{position:absolute;top:12px;right:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;z-index:15}
-  .cam-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;font-size:12.5px;color:#f3ead6}
-  .cam-pill.locked{border-color:#e5bf7d;background:rgba(66,52,32,0.88);color:#ffe9bf}
+  .hud-tr{position:absolute;top:12px;right:12px;display:flex;flex-direction:column;align-items:flex-end;gap:6px;z-index:16;pointer-events:none}
+  .hud-tr-bar{display:inline-flex;align-items:center;gap:3px;padding:4px;border-radius:12px;pointer-events:auto}
+  .hud-btn{display:inline-flex;align-items:center;gap:5px;padding:6px 10px;min-height:32px;border-radius:8px;font-size:12.5px;font-weight:500;color:#e8f0e8;background:transparent;border:1px solid transparent;white-space:nowrap}
+  .hud-btn:hover{background:rgba(56,84,68,0.68);border-color:rgba(154,186,162,0.38);color:#fff7e4}
+  .hud-btn[aria-pressed=true]{background:rgba(110,86,52,0.92);border-color:#e5bf7d;color:#fff4dc}
+  .hud-btn:focus-visible{outline:1.5px solid rgba(240,207,150,0.85);outline-offset:0}
+  .hud-btn .hud-ic{font-size:13.5px;line-height:1}
+  .hud-badge{display:inline-flex;align-items:center;justify-content:center;padding:0 5px;min-width:17px;height:17px;border-radius:999px;font-size:10.5px;font-weight:700;background:rgba(186,68,52,0.95);color:#fff3ed;font-variant-numeric:tabular-nums}
+  .hud-btn.menu-btn{padding:6px 10px;font-size:14px;color:#f4ce90;background:rgba(58,50,34,0.62);border-color:rgba(229,191,125,0.38)}
+  .hud-btn.menu-btn:hover,.hud-btn.menu-btn[aria-expanded=true]{background:rgba(92,76,46,0.92);border-color:#f4ce90;color:#fff7e2}
+  .hud-btn .tut-count{font-size:11px;font-variant-numeric:tabular-nums;color:#f4ce90;opacity:.92}
+  .cam-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;color:#f3ead6;pointer-events:auto}
+  .cam-pill.locked{border-color:rgba(229,191,125,0.72);background:rgba(58,46,28,0.88);color:#ffefc9}
   .cam-unlock{background:none;border:none;color:#ffe4af;padding:0 2px;min-height:auto;font-size:15px;line-height:1;cursor:pointer}
   .cam-unlock[hidden]{display:none}
-  .net-pill{font-variant-numeric:tabular-nums}
-  .net-pill.offline{border-color:#c9826a;color:#ffd9c8}
+
+  .sys-menu{position:fixed;top:58px;right:12px;z-index:35;width:min(264px,calc(100vw - 24px));padding:10px;display:flex;flex-direction:column;gap:6px;background:rgba(13,24,20,0.96);border-color:rgba(229,191,125,0.48)}
+  .sys-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 6px;border-bottom:1px solid rgba(116,144,121,0.28)}
+  .sys-status{font-size:12px;color:#cde0d1;font-weight:500}
+  .sys-toggles{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+  .sys-chip{min-height:32px;padding:5px 8px;font-size:12px;border-radius:8px;background:rgba(30,48,39,0.86);border:1px solid rgba(124,152,130,0.45);color:#eef4ee}
+  .sys-chip.muted{opacity:.58;background:rgba(18,28,24,0.76);border-color:rgba(116,144,121,0.28)}
+  .sys-check{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:8px;font-size:12px;color:#c9d8cc;cursor:pointer;user-select:none;background:rgba(22,36,29,0.55);border:1px solid rgba(116,144,121,0.24)}
+  .sys-check:hover{background:rgba(38,58,48,0.72);border-color:rgba(154,186,162,0.42)}
+  .sys-check input{appearance:none;-webkit-appearance:none;width:30px;height:16px;border-radius:999px;background:rgba(14,24,20,0.9);border:1px solid rgba(124,152,130,0.55);position:relative;cursor:pointer;transition:background .15s,border-color .15s;flex-shrink:0}
+  .sys-check input::after{content:"";position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:#9eb8a5;transition:transform .15s,background .15s}
+  .sys-check input:checked{background:rgba(128,98,52,0.92);border-color:#f0cf96}
+  .sys-check input:checked::after{transform:translateX(14px);background:#fff3d4}
+  .sys-sep{height:1px;background:rgba(116,144,121,0.28);margin:2px 0}
+  .sys-item{width:100%;text-align:left;padding:7px 9px;min-height:34px;border-radius:8px;font-size:12.5px;background:rgba(26,42,34,0.72);border:1px solid rgba(116,144,121,0.3);color:#ecf3ec}
+  .sys-item:hover{background:rgba(48,72,58,0.92);border-color:rgba(229,191,125,0.58);color:#fff5dc}
+  .sys-item.danger{color:#ffcfc2;border-color:rgba(212,120,98,0.38)}
+  .sys-item.danger:hover{background:rgba(112,44,36,0.88);border-color:#eb9578;color:#fff0ea}
+
   [hidden]{display:none !important}
   button:disabled{opacity:.55;cursor:not-allowed}
 
@@ -47,32 +90,41 @@
   .auth-hint{margin:0;font-size:11.5px;color:#9fb5a5}
   .chip.mine{border-color:#9fe0a8}
   .chip.mine strong::before{content:"★ ";color:#9fe0a8}
-  .env-note{font-size:12px;color:#b7c9bb;background:rgba(28,44,36,0.6);border:1px dashed rgba(124,152,130,0.45);border-radius:8px;padding:6px 9px;margin:0 0 10px}
+  .env-note{font-size:11.5px;color:#b7c9bb;background:rgba(28,44,36,0.55);border:1px dashed rgba(124,152,130,0.38);border-radius:7px;padding:5px 8px;margin:0 0 8px}
 
-  button,select{font:inherit;font-size:12.5px;color:#f3ead6;background:rgba(28,44,36,0.84);border:1px solid rgba(124,152,130,0.55);border-radius:8px;padding:6px 10px;min-height:34px;cursor:pointer;transition:background .15s,border-color .15s}
-  button:hover{background:rgba(48,72,58,0.92);border-color:#9bb6a0}
-  button[aria-pressed=true]{background:rgba(104,82,55,0.92);border-color:#e5bf7d;color:#fff2d6}
-  button:focus-visible,select:focus-visible,.duel-link:focus-visible{outline:2px solid #f0cf96;outline-offset:2px}
-  .duel-link{display:inline-flex;align-items:center;gap:5px;font:600 12.5px/1 system-ui,sans-serif;color:#ffeec6;text-decoration:none;background:linear-gradient(135deg,rgba(46,142,120,0.88),rgba(34,94,86,0.92));border:1px solid rgba(114,226,198,0.62);border-radius:8px;padding:6px 11px;min-height:34px;cursor:pointer;transition:background .15s,border-color .15s}
-  .duel-link:hover{background:linear-gradient(135deg,rgba(56,170,144,0.95),rgba(42,118,108,0.96));border-color:#9ff4de}
+  .dock-bottom{position:absolute;left:12px;right:12px;bottom:14px;display:flex;flex-direction:column;align-items:center;gap:7px;pointer-events:none;z-index:12}
+  .hint{padding:5px 13px;border-radius:999px;font-size:12px;color:#e4efe5;background:rgba(13,23,19,0.84);border:1px solid rgba(134,168,142,0.42);pointer-events:none;text-align:center;max-width:min(90vw,640px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transform:translateY(4px);transition:opacity .28s ease,transform .28s ease}
+  .hint.visible,.hint.tut-force-show{opacity:1;transform:translateY(0)}
+  .dock-bar{display:inline-flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;padding:5px 8px;border-radius:999px;pointer-events:auto;max-width:min(96vw,780px)}
+  .dock-bar.multi{border-radius:14px;padding:6px 9px}
+  .chips{display:flex;gap:5px;flex-wrap:wrap;justify-content:center;max-width:100%}
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;min-height:32px;border-radius:999px;font-size:12.5px;background:rgba(26,42,34,0.88);border-color:rgba(124,152,130,0.45)}
+  .chip .biome-tag{font-size:11.5px;color:#a5c9b6}
+  .chip[aria-pressed=true]{background:rgba(104,82,52,0.95);border-color:#e5bf7d;color:#fff6df}
+  .chip[aria-pressed=true] .biome-tag{color:#ffe9bf;text-shadow:0 1px 2px rgba(0,0,0,0.45)}
+  .quick-fb{display:inline-flex;align-items:center;gap:6px;padding-left:8px;border-left:1px solid rgba(124,152,130,0.34);pointer-events:auto;max-width:100%}
+  .dock-bar.multi .quick-fb{border-left:none;padding-left:0;padding-top:4px;border-top:1px solid rgba(124,152,130,0.26);width:100%;justify-content:center}
+  .qfb-who{font-weight:600;font-size:12.5px;color:#9fe0a8;white-space:nowrap}
+  .qfb-act{font-size:12px;color:#d6e4d8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
+  .qfb-btn{min-height:30px;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;transition:transform .12s,background .15s,border-color .15s}
+  .qfb-btn.good{background:rgba(44,112,68,0.92);border-color:rgba(136,226,162,0.7);color:#eaffef}
+  .qfb-btn.good:hover:not(:disabled){background:rgba(56,138,84,0.98);border-color:#a8f2be}
+  .qfb-btn.bad{background:rgba(134,76,38,0.92);border-color:rgba(240,186,112,0.7);color:#fff2de}
+  .qfb-btn.bad:hover:not(:disabled){background:rgba(160,92,46,0.98);border-color:#ffd08a}
+  .qfb-btn:active:not(:disabled){transform:scale(0.95)}
+  .qfb-wait{font-size:11.5px;color:#f0c27a;font-variant-numeric:tabular-nums;white-space:nowrap;padding-right:2px}
 
-  .dock-bottom{position:absolute;left:12px;right:12px;bottom:12px;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;z-index:10}
-  .hint{padding:4px 11px;border-radius:999px;font-size:12px;color:#d6e4d8;background:rgba(14,24,20,0.68);border:1px solid rgba(116,144,121,0.34);pointer-events:none;text-align:center;max-width:92vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .dock-bar{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;padding:6px 8px;pointer-events:auto;max-width:100%}
-  .chips{display:flex;gap:5px;flex-wrap:wrap;justify-content:center}
-  .chip{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;min-height:32px;border-radius:8px;font-size:12.5px;background:rgba(29,45,37,0.85)}
-  .chip .biome-tag{font-size:11px;color:#9cc0ad}
-  .chip[aria-pressed=true]{background:rgba(104,82,55,0.95);border-color:#e5bf7d}
-  .sep{width:1px;height:20px;background:rgba(124,152,130,0.35)}
-  .map-tools{display:flex;gap:4px;flex-wrap:wrap;justify-content:center}
-  .map-tools button{padding:5px 8px;min-height:32px;min-width:32px;font-size:12px}
-  .map-tools button.zoom-btn{font-size:16px;padding:3px 9px}
-
-  .rank-panel{position:absolute;top:56px;right:12px;width:min(330px,calc(100vw - 24px));max-height:calc(100dvh - 156px);overflow-y:auto;padding:10px 12px;z-index:24;font-size:12.5px;color:#e3ece2}
-  .rank-panel[hidden]{display:none}
-  .rank-panel h3{margin:0 0 6px;font-size:14px;color:#f0cf96}
-  .rank-panel h4{margin:10px 0 4px;font-size:12.5px;color:#f0cf96}
-  .rank-row{display:grid;grid-template-columns:24px 1fr auto;gap:6px;align-items:center;padding:3px 7px;border-radius:6px;margin:2px 0;font-variant-numeric:tabular-nums}
+  .village-panel{position:absolute;top:58px;right:12px;width:min(365px,calc(100vw - 24px));max-height:calc(100dvh - 136px);display:flex;flex-direction:column;overflow:hidden;z-index:24;font-size:12.5px;color:#e3ece2}
+  .village-panel[hidden]{display:none}
+  .vp-head{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid rgba(116,144,121,0.3);background:rgba(18,32,26,0.68)}
+  .vp-tabs{display:flex;gap:4px;flex:1;min-width:0}
+  .vp-tab{flex:1;min-height:30px;padding:4px 6px;font-size:11.5px;font-weight:600;border-radius:8px;background:rgba(26,42,34,0.72);border:1px solid rgba(114,144,121,0.34);color:#c7d8cb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .vp-tab:hover{background:rgba(42,64,52,0.88);color:#fff4dc}
+  .vp-tab[aria-selected="true"]{background:rgba(104,82,52,0.94);border-color:#e5bf7d;color:#fff6df}
+  .vp-body{flex:1;overflow-y:auto;padding:10px 12px 24px}
+  .vp-pane h3{margin:0 0 6px;font-size:14px;color:#f0cf96}
+  .vp-pane h4{margin:10px 0 4px;font-size:12.5px;color:#f0cf96}
+  .rank-row{display:grid;grid-template-columns:24px 1fr auto;gap:6px;align-items:center;padding:2px 7px;border-radius:6px;margin:2px 0;font-variant-numeric:tabular-nums}
   .rank-row.top{background:rgba(66,118,74,0.32)}
   .rank-row.bottom{background:rgba(128,58,44,0.30)}
   .rank-row.me{outline:1px solid #9fe0a8}
@@ -98,7 +150,7 @@
   .order-meta{display:flex;justify-content:space-between;gap:6px;font-size:11px;color:#b2c6b6}
   .order-hist{margin:4px 0 0;padding-left:16px;font-size:11.5px;color:#cfe0d1;line-height:1.45}
   .order-hist li{margin:2px 0}
-  .drawer{position:absolute;top:56px;right:12px;width:min(410px,calc(100vw - 24px));max-height:calc(100dvh - 156px);overflow-y:auto;padding:12px;z-index:25}
+  .drawer{position:absolute;top:58px;right:12px;width:min(395px,calc(100vw - 24px));max-height:calc(100dvh - 136px);overflow-y:auto;padding:12px 12px 22px;z-index:25}
   .drawer[hidden]{display:none}
   .drawer-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
   .drawer-head h2{margin:0;font:600 16px/1.2 'Cambria','Times New Roman',serif;color:#f4ce90}
@@ -106,11 +158,19 @@
   .bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
   .bar label{display:flex;gap:5px;align-items:center;font-size:12px;color:#c9d7c9}
   .status-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-bottom:10px}
-  .npc-detail{background:rgba(28,44,36,0.82);border:1px solid rgba(112,140,118,0.45);border-radius:8px;padding:7px 9px;text-align:left;width:100%}
+  .status-grid.single{grid-template-columns:1fr}
+  .npc-detail{background:rgba(26,42,34,0.84);border:1px solid rgba(112,140,118,0.42);border-radius:9px;padding:8px 10px;text-align:left;width:100%}
   .npc-detail[aria-pressed=true]{border-color:#e5bf7d;background:rgba(70,56,36,0.68)}
   .npc-head{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
   .npc-head strong{color:#f4ce90;font-size:13px}.npc-head span{font-size:11px;color:#9fc2af}
-  .npc-detail p{margin:3px 0 0;font-size:11.5px;color:#cddacd}
+  .npc-detail p{margin:4px 0 0;font-size:11.5px;color:#cddacd}
+  .need-bars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px;margin-top:6px}
+  .need-bar-item{display:flex;flex-direction:column;gap:2px}
+  .need-bar-lbl{display:flex;justify-content:space-between;font-size:11px;color:#c7d8cb;font-variant-numeric:tabular-nums}
+  .need-bar-track{height:5px;border-radius:999px;background:rgba(10,18,14,0.78);overflow:hidden}
+  .need-bar-fill{height:100%;border-radius:999px;background:#7fd896;transition:width .25s ease}
+  .need-bar-fill.mid{background:#e8ba62}
+  .need-bar-fill.low{background:#e8735c}
   .inspector{background:rgba(20,33,27,0.82);border:1px solid rgba(102,130,108,0.45);border-radius:8px;padding:10px}
   .insp-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
   .insp-top h3{margin:0;font:600 14.5px/1.2 'Cambria','Times New Roman',serif;color:#f4ce90}
@@ -155,18 +215,27 @@
   .death-sub{margin:0;font-size:12.5px;color:#c7d8cb;line-height:1.5}
   .death-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:2px}
   .death-actions button.primary{min-height:40px;padding:0 18px;font-weight:600;background:rgba(104,82,55,0.95);border-color:#e5bf7d;color:#fff2d6}
-  .toast{position:absolute;bottom:104px;left:50%;transform:translateX(-50%);z-index:28;padding:8px 14px;font-size:13px;color:#fff2d6;max-width:min(560px,92vw);text-align:center;pointer-events:none;transition:opacity .3s}
+  .toast{position:absolute;bottom:142px;left:50%;transform:translateX(-50%);z-index:28;padding:8px 14px;font-size:13px;color:#fff2d6;max-width:min(560px,92vw);text-align:center;pointer-events:none;transition:opacity .3s}
   .toast.bad{border-color:#e0735f}
   .hover-tip{position:fixed;z-index:35;pointer-events:none;padding:5px 9px;font-size:12px;line-height:1.35;max-width:260px;color:#f3ead6}
   .hover-tip strong{color:#f4ce90}
   .hover-tip small{color:#b9cbbd}
 
-  .map-panel{position:absolute;left:12px;bottom:96px;width:244px;padding:8px;z-index:11;font-size:12px}
+  .map-panel{position:absolute;left:12px;bottom:14px;width:214px;padding:7px;z-index:11;font-size:12px}
+  .map-panel.min{width:auto}
   .map-panel-head{display:flex;gap:4px;align-items:center}
-  .map-panel-head button{min-height:28px;padding:3px 8px;font-size:12px}
-  .map-panel-head .cam-unlock{margin-left:auto;font-size:18px;padding:0 6px}
+  .map-panel-head button{min-height:26px;padding:2px 8px;font-size:11.5px}
+  .map-panel-head .cam-unlock{margin-left:auto;font-size:17px;padding:0 6px}
   .map-panel-body{margin-top:6px}
   .map-panel.min .map-panel-body{display:none}
+  .minimap-wrap{position:relative}
+  .map-zoom-float{position:absolute;top:6px;right:6px;display:flex;flex-direction:column;gap:3px;z-index:2}
+  .map-zoom-float .zoom-btn{min-width:24px;min-height:24px;padding:0;border-radius:6px;font-size:14px;line-height:1;background:rgba(14,24,20,0.82);border-color:rgba(140,170,146,0.52);color:#f3ead6}
+  .map-zoom-float .zoom-btn:hover{background:rgba(46,70,56,0.95);border-color:#e5bf7d}
+  .map-tools{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;margin-top:6px}
+  .map-tools button{grid-column:span 2;padding:3px 4px;min-height:24px;min-width:0;font-size:10.5px;border-radius:6px;background:rgba(24,38,31,0.82);border-color:rgba(116,144,121,0.38);text-align:center}
+  .map-tools button:nth-child(n+4){grid-column:span 3}
+  .map-tools button[aria-pressed=true]{background:rgba(104,82,52,0.95);border-color:#e5bf7d}
   .map-panel canvas,.bigmap canvas{position:static;inset:auto;height:auto;touch-action:manipulation;display:block;width:100%;aspect-ratio:1;border-radius:8px;background:#1b2a22}
   #minimap{cursor:zoom-in}
   .craft-owner{margin:0 0 5px;color:#9fd8b4;font-weight:600}
@@ -207,33 +276,202 @@
   .fpv-compass canvas{position:static;inset:auto;width:260px;height:30px;display:block;cursor:default;pointer-events:none}
   .fpv-caption{font-size:11.5px;color:#f0dfbd;white-space:nowrap;max-width:min(360px,80vw);overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 2px rgba(0,0,0,0.6)}
 
+  .tut-toggle-btn{border-color:rgba(240,207,150,0.68);background:rgba(48,66,48,0.9);color:#fff0cf;font-weight:600}
+  .tut-toggle-btn:hover{background:rgba(68,90,62,0.96);border-color:#ffd78a}
+  .tut-toggle-btn.has-pending{box-shadow:0 0 0 2px rgba(244,206,144,0.34);animation:tut-btn-glow 2.4s ease-in-out infinite}
+  @keyframes tut-btn-glow{0%,100%{box-shadow:0 0 0 2px rgba(244,206,144,0.22)}50%{box-shadow:0 0 0 4px rgba(244,206,144,0.52),0 0 12px rgba(244,206,144,0.35)}}
+
+  .tut-ring{position:fixed;z-index:32;pointer-events:none;border:2.5px solid #ffd886;border-radius:11px;box-shadow:0 0 0 3px rgba(255,216,134,0.32),0 0 20px rgba(255,204,102,0.68),inset 0 0 10px rgba(255,222,148,0.22);animation:tut-ring-pulse 1.5s ease-in-out infinite}
+  @keyframes tut-ring-pulse{0%,100%{box-shadow:0 0 0 3px rgba(255,216,134,0.28),0 0 16px rgba(255,204,102,0.55),inset 0 0 8px rgba(255,222,148,0.18)}50%{box-shadow:0 0 0 6px rgba(255,216,134,0.48),0 0 26px rgba(255,204,102,0.88),inset 0 0 14px rgba(255,222,148,0.32)}}
+
+  .tut-arrow{position:fixed;z-index:33;pointer-events:none;width:32px;height:32px;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.65))}
+  .tut-arrow[data-dir="up"]{animation:tut-bob-up 0.9s ease-in-out infinite}
+  .tut-arrow[data-dir="down"]{animation:tut-bob-down 0.9s ease-in-out infinite}
+  .tut-arrow[data-dir="left"]{animation:tut-bob-left 0.9s ease-in-out infinite}
+  .tut-arrow[data-dir="right"]{animation:tut-bob-right 0.9s ease-in-out infinite}
+  @keyframes tut-bob-up{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+  @keyframes tut-bob-down{0%,100%{transform:translateY(0)}50%{transform:translateY(7px)}}
+  @keyframes tut-bob-left{0%,100%{transform:translateX(0)}50%{transform:translateX(-7px)}}
+  @keyframes tut-bob-right{0%,100%{transform:translateX(0)}50%{transform:translateX(7px)}}
+
+  .tut-card{position:fixed;z-index:34;width:min(350px,calc(100vw - 24px));padding:12px 14px 13px;background:rgba(15,27,22,0.94);border:1.5px solid rgba(240,207,150,0.68);box-shadow:0 12px 34px rgba(0,0,0,0.52),0 0 0 1px rgba(244,206,144,0.15) inset;display:flex;flex-direction:column;gap:8px;transition:left .18s ease,top .18s ease}
+  .tut-card.centered{left:50%;top:50%;transform:translate(-50%,-50%);transition:none}
+  .tut-card.congrats{border-color:#9fe0a8;box-shadow:0 14px 38px rgba(0,0,0,0.56),0 0 24px rgba(159,224,168,0.28)}
+  .tut-head{display:flex;align-items:center;gap:6px}
+  .tut-chapter{font-size:12px;font-weight:600;color:#f0cf96;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tut-step-badge{font-size:11px;font-variant-numeric:tabular-nums;color:#c7d8cb;background:rgba(36,56,45,0.85);border:1px solid rgba(114,144,121,0.45);border-radius:999px;padding:1px 7px;white-space:nowrap}
+  .tut-close{background:none;border:none;color:#d6e4d8;padding:0 4px;min-height:24px;font-size:17px;line-height:1;cursor:pointer}
+  .tut-close:hover{background:rgba(116,144,121,0.22);color:#fff2d6}
+  .tut-progress-track{height:4px;border-radius:999px;background:rgba(255,255,255,0.1);overflow:hidden}
+  .tut-progress-fill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#9fe0a8,#f4ce90);transition:width .25s ease}
+  .tut-flash{font-size:12px;font-weight:600;color:#eaffef;background:rgba(44,114,68,0.88);border:1px solid rgba(146,232,172,0.75);border-radius:7px;padding:4px 9px}
+  .tut-flash.pop{animation:tut-flash-pop .25s ease-out}
+  @keyframes tut-flash-pop{0%{transform:scale(0.94);opacity:0.4}100%{transform:scale(1);opacity:1}}
+  .tut-intro{margin:0;padding:6px 9px;border-left:2.5px solid #e5bf7d;border-radius:0 7px 7px 0;background:rgba(244,206,144,0.1);font-size:12px;color:#ebd9b5;line-height:1.45}
+  .tut-title{margin:0;font:600 15.5px/1.25 'Cambria','Times New Roman',serif;color:#f6d498}
+  .tut-text{margin:0;font-size:13px;color:#e6efe7;line-height:1.48}
+  .tut-action-hint{margin:0;font-size:11.5px;color:#a7dfb0;line-height:1.35}
+  .tut-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px}
+  .tut-foot-right{display:flex;align-items:center;gap:6px;margin-left:auto}
+  .tut-foot button{min-height:31px;padding:4px 10px;font-size:12px}
+  .tut-foot button.primary{background:rgba(116,90,54,0.96);border-color:#f0cf96;color:#fff5dc;font-weight:600}
+  .tut-foot button.primary:hover{background:rgba(138,108,64,0.98);border-color:#ffe3a8}
+  .tut-foot button.ghost{background:rgba(24,38,31,0.78);color:#c7d8cb}
+
+  .tut-menu{position:fixed;z-index:36;width:min(320px,calc(100vw - 24px));max-height:calc(100dvh - 84px);overflow-y:auto;padding:11px 12px;background:rgba(14,25,21,0.96);border:1.5px solid rgba(240,207,150,0.58);display:flex;flex-direction:column;gap:8px}
+  .tut-menu-head{display:flex;align-items:center;gap:8px}
+  .tut-menu-head h3{margin:0;font:600 15px/1.2 'Cambria','Times New Roman',serif;color:#f4ce90;flex:1}
+  .tut-menu-sub{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:#c7d8cb}
+  .tut-menu-resume{width:100%;background:rgba(46,104,68,0.92);border-color:#9fe0a8;color:#eefff2;font-weight:600}
+  .tut-menu-resume:hover{background:rgba(58,128,84,0.96)}
+  .tut-menu-list{display:flex;flex-direction:column;gap:5px}
+  .tut-ch-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:7px 9px;min-height:36px;background:rgba(28,44,36,0.85);border:1px solid rgba(114,144,121,0.45);border-radius:8px}
+  .tut-ch-btn:hover{background:rgba(44,68,54,0.94);border-color:#e5bf7d}
+  .tut-ch-btn.active{border-color:#f4ce90;background:rgba(82,66,38,0.76)}
+  .tut-ch-btn.done{border-color:rgba(136,214,154,0.55)}
+  .tut-ch-name{font-size:12.5px;color:#f3ead6;font-weight:500}
+  .tut-ch-stat{font-size:11px;font-variant-numeric:tabular-nums;color:#c7d8cb;background:rgba(16,28,23,0.75);border:1px solid rgba(114,144,121,0.4);border-radius:999px;padding:1px 7px;white-space:nowrap}
+  .tut-ch-stat.complete{color:#b6f5c2;border-color:rgba(146,232,172,0.62);background:rgba(36,88,54,0.68)}
+  .tut-menu-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:6px;border-top:1px solid rgba(116,144,121,0.3)}
+  .tut-menu-foot button{min-height:30px;padding:4px 10px;font-size:12px}
+  .tut-menu-foot #tut-menu-reset{color:#ffd9c8;border-color:rgba(208,132,108,0.5);margin-left:auto}
+  .tut-menu-foot #tut-menu-reset:hover{background:rgba(116,52,38,0.82);border-color:#eb9b78}
+  .tut-menu-foot .tut-home-btn{color:#fff2d6;border-color:rgba(229,191,125,0.62);background:rgba(82,66,38,0.85)}
+  .tut-menu-foot .tut-home-btn:hover{background:rgba(108,86,48,0.94);border-color:#f4ce90}
+
+  .menu-overlay{position:fixed;inset:0;z-index:45;display:grid;place-items:center;padding:16px;overflow-y:auto;background:radial-gradient(ellipse at 25% 20%,rgba(54,92,70,0.42),transparent 55%),radial-gradient(ellipse at 80% 18%,rgba(164,122,64,0.22),transparent 48%),radial-gradient(ellipse at 50% 85%,rgba(22,42,36,0.94),rgba(11,18,15,0.99)),#0c1512}
+  .menu-shell{width:min(940px,100%);max-height:min(94dvh,780px);display:flex;flex-direction:column;overflow:hidden;border-color:rgba(229,191,125,0.42);background:rgba(13,23,19,0.92);box-shadow:0 22px 64px rgba(0,0,0,0.62),inset 0 1px 0 rgba(255,240,204,0.08)}
+  .menu-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:16px 20px 12px;border-bottom:1px solid rgba(116,144,121,0.3);background:linear-gradient(180deg,rgba(28,46,38,0.62),rgba(16,28,23,0.18))}
+  .menu-brand-wrap{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .menu-brand-wrap h1{margin:0;font:700 26px/1.05 'Cambria','Times New Roman',serif;color:#f4ce90;letter-spacing:0.4px}
+  .menu-tagline{font-size:12.5px;color:#b8ccb9}
+  .menu-user-area{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .menu-user-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:rgba(32,52,42,0.88);border:1px solid rgba(124,160,134,0.52);font-size:12.5px;color:#e7f3e8;font-weight:500}
+  .menu-user-pill.online::before{content:"";width:8px;height:8px;border-radius:50%;background:#7ee098;box-shadow:0 0 8px rgba(126,224,152,0.8)}
+  .menu-tabs{display:flex;gap:6px;padding:10px 20px;border-bottom:1px solid rgba(116,144,121,0.28);background:rgba(12,21,17,0.55);overflow-x:auto;scrollbar-width:none}
+  .menu-tabs::-webkit-scrollbar{display:none}
+  .menu-tab{display:inline-flex;align-items:center;gap:7px;padding:8px 14px;min-height:38px;border-radius:9px;font-size:13.5px;font-weight:600;white-space:nowrap;color:#cde0d1;background:rgba(24,38,31,0.72);border:1px solid rgba(114,144,121,0.34)}
+  .menu-tab:hover{background:rgba(38,60,48,0.88);border-color:rgba(190,174,132,0.55);color:#fff2d6}
+  .menu-tab[aria-selected="true"]{background:linear-gradient(135deg,rgba(104,82,48,0.95),rgba(74,60,38,0.95));border-color:#f0cf96;color:#fff6df;box-shadow:0 4px 14px rgba(0,0,0,0.28)}
+  .menu-tab-badge{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:rgba(255,255,255,0.09);color:#b7c9bb;border:1px solid rgba(136,162,142,0.3)}
+  .menu-tab-badge.soon{background:rgba(130,96,52,0.35);color:#f0cf96;border-color:rgba(240,207,150,0.42)}
+  .menu-tab-badge.done{background:rgba(44,108,68,0.65);color:#c4f8ce;border-color:rgba(146,232,172,0.55)}
+  .menu-tab-badge.new{background:rgba(48,118,84,0.82);color:#e9fff0;border-color:#9fe0a8}
+  .menu-body{flex:1;overflow-y:auto;padding:16px 20px 18px;display:flex;flex-direction:column;gap:14px}
+  .menu-newbie{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:11px 14px;border-radius:11px;background:linear-gradient(135deg,rgba(38,78,56,0.68),rgba(86,68,36,0.52));border:1px solid rgba(235,198,130,0.55)}
+  .menu-newbie p{margin:0;font-size:13px;color:#f3ebd9;line-height:1.45;flex:1;min-width:220px}
+  .menu-newbie strong{color:#ffe6ac}
+  .menu-newbie button{background:rgba(116,90,48,0.96);border-color:#f4ce90;color:#fff5dc;font-weight:600;white-space:nowrap}
+  .menu-newbie button:hover{background:rgba(138,108,58,0.98)}
+  .menu-play-grid{display:grid;grid-template-columns:minmax(240px,285px) 1fr;gap:16px;align-items:start}
+  .menu-sec-label{margin:0 0 8px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.8px;color:#9eb8a5}
+  .menu-mode-list{display:flex;flex-direction:column;gap:8px}
+  .menu-mode-card{display:flex;flex-direction:column;gap:5px;width:100%;text-align:left;padding:11px 13px;border-radius:11px;background:rgba(22,36,29,0.82);border:1.5px solid rgba(112,140,118,0.36);transition:transform .12s,border-color .15s,background .15s}
+  .menu-mode-card:hover:not(:disabled){background:rgba(34,54,44,0.92);border-color:rgba(229,191,125,0.65);transform:translateY(-1px)}
+  .menu-mode-card[aria-pressed="true"]{background:linear-gradient(135deg,rgba(78,64,38,0.84),rgba(38,54,44,0.92));border-color:#f0cf96;box-shadow:0 6px 20px rgba(0,0,0,0.3)}
+  .menu-mode-card:disabled{opacity:.52;cursor:not-allowed;filter:grayscale(0.35)}
+  .menu-mode-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .menu-mode-title{display:flex;align-items:center;gap:7px;font-size:15px;font-weight:700;color:#f6e9ce}
+  .menu-mode-tag{font-size:11px;padding:2px 7px;border-radius:999px;background:rgba(36,58,46,0.9);border:1px solid rgba(124,152,130,0.45);color:#c2d9c7;white-space:nowrap}
+  .menu-mode-tag.live{background:rgba(40,104,76,0.85);border-color:#8ce6b0;color:#eafff2}
+  .menu-mode-tag.locked{background:rgba(92,50,42,0.75);border-color:rgba(218,136,112,0.55);color:#ffd8cc}
+  .menu-mode-blurb{margin:0;font-size:12px;color:#bdcebf;line-height:1.42}
+  .menu-detail-box{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border-radius:12px;background:rgba(18,30,25,0.78);border:1px solid rgba(116,144,121,0.36)}
+  .menu-detail-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .menu-detail-head h2{margin:0;font:700 20px/1.2 'Cambria','Times New Roman',serif;color:#f4ce90}
+  .menu-detail-desc{margin:0;font-size:13px;color:#d0dfd2;line-height:1.48}
+  .menu-map-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .menu-map-card{display:flex;flex-direction:column;padding:0;overflow:hidden;text-align:left;border-radius:11px;background:rgba(22,36,30,0.88);border:1.5px solid rgba(112,140,118,0.42);transition:transform .14s,border-color .15s,box-shadow .15s}
+  .menu-map-card:hover{border-color:rgba(240,207,150,0.75);transform:translateY(-2px)}
+  .menu-map-card[aria-pressed="true"]{border-color:#f4ce90;box-shadow:0 0 0 2px rgba(244,206,144,0.28),0 10px 24px rgba(0,0,0,0.38)}
+  .menu-map-thumb{position:relative;width:100%;aspect-ratio:16/9;background:#192822;overflow:hidden}
+  .menu-map-thumb img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .28s ease}
+  .menu-map-card:hover .menu-map-thumb img{transform:scale(1.03)}
+  .menu-map-pill{position:absolute;top:8px;left:8px;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:600;background:rgba(12,22,18,0.84);border:1px solid rgba(134,168,142,0.52);color:#e4f2e6;backdrop-filter:blur(4px)}
+  .menu-map-check{position:absolute;top:8px;right:8px;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(116,90,46,0.95);border:1px solid #f4ce90;color:#fff6df}
+  .menu-map-info{padding:10px 12px 12px;display:flex;flex-direction:column;gap:5px;flex:1}
+  .menu-map-name{font:700 15px/1.2 'Cambria','Times New Roman',serif;color:#f6d89f}
+  .menu-map-blurb{margin:0;font-size:12px;color:#c2d4c5;line-height:1.4}
+  .menu-map-agent{margin-top:auto;padding-top:6px;font-size:11.5px;color:#a5e4b2;border-top:1px solid rgba(116,144,121,0.24)}
+  .menu-map-agent.muted{color:#9fb4a4}
+  .menu-map-agent.dead{color:#f2b5c2}
+  .menu-feature-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
+  .menu-feature-item{padding:10px 11px;border-radius:9px;background:rgba(28,44,36,0.72);border:1px solid rgba(116,144,121,0.34);font-size:12.5px;color:#dbe8dd;line-height:1.4}
+  .menu-feature-item strong{display:block;color:#f4ce90;margin-bottom:2px;font-size:13px}
+  .menu-launch-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:10px;border-top:1px solid rgba(116,144,121,0.28)}
+  .menu-launch-meta{font-size:12.5px;color:#c5d6c8}
+  .menu-launch-meta strong{color:#f4ce90}
+  .menu-launch-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+  .menu-primary-btn{min-height:42px;padding:8px 22px;font-size:14.5px;font-weight:700;border-radius:10px;background:linear-gradient(135deg,rgba(148,112,56,0.96),rgba(104,78,40,0.96));border:1.5px solid #f4ce90;color:#fff7e2;box-shadow:0 6px 20px rgba(0,0,0,0.34)}
+  .menu-primary-btn:hover:not(:disabled){background:linear-gradient(135deg,rgba(172,130,66,0.98),rgba(122,92,48,0.98));border-color:#ffe4ac}
+  .menu-tut-hero{display:flex;flex-direction:column;gap:7px;padding:11px 14px;border-radius:11px;background:linear-gradient(135deg,rgba(32,64,48,0.74),rgba(22,38,31,0.88));border:1px solid rgba(146,216,164,0.42)}
+  .menu-tut-hero h2{margin:0;font:700 18px/1.2 'Cambria','Times New Roman',serif;color:#f4ce90}
+  .menu-tut-hero p{margin:0;font-size:12.5px;color:#d8e7da;line-height:1.42}
+  .menu-tut-pills{display:flex;gap:6px;flex-wrap:wrap}
+  .menu-tut-maps .menu-map-thumb{aspect-ratio:22/9;max-height:132px}
+  .menu-tut-maps .menu-map-info{padding:8px 11px 9px;gap:3px}
+  .menu-tut-progress{padding:10px 12px;border-radius:10px;background:rgba(18,30,25,0.76);border:1px solid rgba(116,144,121,0.34);display:flex;flex-direction:column;gap:7px}
+  .menu-tut-ch-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .menu-tut-ch{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 9px;border-radius:8px;text-align:left;background:rgba(28,44,36,0.82);border:1px solid rgba(114,144,121,0.36);font-size:12px;color:#e6efe7;min-height:36px}
+  .menu-tut-ch:hover{border-color:#e5bf7d;background:rgba(42,64,50,0.92)}
+  .menu-tut-ch.done{border-color:rgba(146,232,172,0.52);background:rgba(32,64,46,0.68)}
+  .menu-tut-ch-stat{font-size:11px;font-variant-numeric:tabular-nums;color:#b8ccb9;white-space:nowrap}
+  .menu-tut-ch.done .menu-tut-ch-stat{color:#a8f2be;font-weight:600}
+  .menu-soon-box{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:28px 20px;border-radius:12px;background:radial-gradient(ellipse at 50% 0%,rgba(120,94,52,0.2),rgba(18,30,25,0.78));border:1px dashed rgba(229,191,125,0.45)}
+  .menu-soon-icon{font-size:44px;line-height:1}
+  .menu-soon-pill{font-size:12px;font-weight:700;padding:3px 11px;border-radius:999px;background:rgba(130,96,52,0.45);border:1px solid rgba(240,207,150,0.58);color:#ffe8b8}
+  .menu-soon-box h2{margin:0;font:700 22px/1.2 'Cambria','Times New Roman',serif;color:#f4ce90}
+  .menu-soon-box p{margin:0;max-width:480px;font-size:13.5px;color:#d0dfd2;line-height:1.5}
+  .menu-soon-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;width:100%;max-width:680px;margin-top:6px;text-align:left}
+
   @media(max-width:860px){
-    .hud-tl{top:8px;left:8px;right:8px;max-width:none;padding:6px 9px}
-    .hud-tr{top:auto;right:8px;bottom:108px}
-    .sep{display:none}
-    .hint{display:none}
+    .hud-tr{top:8px;right:8px;bottom:auto;max-width:none;z-index:18}
+    .hud-tr-bar{padding:3px;gap:2px}
+    .cam-pill{position:fixed;bottom:116px;right:8px;z-index:14}
+    .hud-btn{padding:5px 7px;min-height:30px;gap:3px}
+    .hud-btn .hud-lbl{display:none}
+    .hud-tl{top:50px;left:8px;right:8px;max-width:none;padding:6px 9px}
+    .sys-menu{top:48px;right:8px}
     .dock-bottom{left:8px;right:8px;bottom:8px}
-    .dock-bar{padding:5px 6px;gap:5px}
-    .drawer{top:8px;right:8px;width:calc(100vw - 16px);max-height:calc(100dvh - 120px)}
-    .touch{display:block;bottom:108px;left:8px}
-    .map-panel{left:8px;bottom:auto;top:104px;width:190px}
-    .fpv-compass{top:auto;bottom:62px;min-width:210px;padding:4px 8px}
+    .dock-bar{border-radius:14px;padding:5px 7px;gap:5px}
+    .quick-fb{padding-left:0;border-left:none;gap:4px}
+    .qfb-act{max-width:118px;font-size:11.5px}
+    .qfb-btn{min-height:28px;padding:2px 9px;font-size:11.5px}
+    .chips{flex-wrap:nowrap;overflow-x:auto;max-width:100%;justify-content:flex-start;scrollbar-width:none}
+    .chips::-webkit-scrollbar{display:none}
+    .chips .chip{white-space:nowrap;flex:0 0 auto}
+    .drawer,.village-panel{top:50px;right:8px;width:calc(100vw - 16px);max-height:calc(100dvh - 126px)}
+    .touch{display:block;bottom:116px;left:8px}
+    .map-panel{left:8px;top:8px;bottom:auto;width:194px;z-index:17;padding:4px 6px}
+    .map-panel:not(.min){top:50px;z-index:21;padding:7px}
+    .map-panel.min .map-panel-head button .mp-lbl{display:none}
+    .fpv-compass{top:auto;bottom:98px;min-width:210px;padding:4px 8px}
     .fpv-compass canvas{width:210px;height:26px}
+    .menu-overlay{padding:8px}
+    .menu-shell{max-height:95dvh}
+    .menu-head,.menu-tabs,.menu-body{padding-left:14px;padding-right:14px}
+    .menu-play-grid{grid-template-columns:1fr}
+    .menu-map-grid{grid-template-columns:1fr}
+    .menu-tut-ch-grid,.menu-soon-grid{grid-template-columns:1fr}
   }
-  #map-picker .auth-card{width:min(530px,92vw)}
-  .map-options{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-  .map-options button{padding:0 0 12px;overflow:hidden;text-align:left;font-size:15px}
-  .map-options img{display:block;width:100%;height:clamp(85px,19vh,150px);object-fit:cover;margin-bottom:10px}
-  .map-options span{padding:0 10px}
 </style>
 </head>
 <body>
-  <div id="map-picker" class="auth">
-    <form class="auth-card glass" aria-labelledby="map-title">
-      <h2 id="map-title">Chọn bản đồ sinh tồn</h2>
-      <div class="map-options"><button type="button" data-map="lake"><img src="./map-previews/lake.jpg" alt=""><span>Bờ Hồ Trăng Sương</span></button>
-      <button type="button" data-map="valley"><img src="./map-previews/valley.jpg" alt=""><span>Thung lũng ven suối</span></button></div>
-    </form>
+  <div id="main-menu" class="menu-overlay" hidden>
+    <div class="menu-shell glass" role="dialog" aria-modal="true" aria-labelledby="menu-title">
+      <header class="menu-head">
+        <div class="menu-brand-wrap">
+          <h1 id="menu-title">Mindstead</h1>
+          <span class="menu-tagline">Thế giới sinh tồn · Dân làng tự học</span>
+        </div>
+        <div class="menu-user-area">
+          <span id="menu-user-pill" class="menu-user-pill">Chơi đơn</span>
+          <button id="menu-logout" type="button" hidden>Đăng xuất</button>
+        </div>
+      </header>
+      <nav id="menu-tabs" class="menu-tabs" role="tablist" aria-label="Menu chính"></nav>
+      <div id="menu-body" class="menu-body"></div>
+    </div>
   </div>
 <div class="viewport">
   <canvas id="scene" aria-label="Bản đồ sinh tồn 3D 5 vùng địa hình với các NPC tự học bằng Reinforcement Learning"></canvas>
@@ -280,6 +518,7 @@
       <p id="entry-warn" class="auth-hint" style="color:#f0c27a" hidden></p>
       <p id="entry-error" class="auth-error" role="alert"></p>
       <div class="death-actions">
+        <button id="entry-back-menu" type="button" hidden>← Về Menu</button>
         <a class="duel-link" href="/duel.html" title="Chơi chế độ Đấu Làng 1v1 trên bản đồ Thung Lũng Đôi">⚔️ Đấu Làng 1v1</a>
         <button id="entry-start" type="button" class="primary">Vào thế giới</button>
       </div>
@@ -289,17 +528,23 @@
 
   <div class="hud-tl glass">
     <div class="hud-row1">
-      <span class="brand">Mindstead</span>
       <span class="meta" id="day-label">Ngày 1 · 06:00</span>
-      <span id="fps-badge" class="pill">-- FPS</span>
       <button id="incident-pill" class="pill" type="button" title="Bấm để bay camera tới vùng bị ảnh hưởng">Trời yên</button>
+      <span id="net-pill" class="pill net-pill" role="status" aria-live="polite">…</span>
+      <span id="fps-badge" class="pill fps-pill" hidden>-- FPS</span>
     </div>
     <div class="hud-row2">
-      <span class="stock-owner" id="stock-owner"></span>
-      <span id="stock"></span>
-      <span>Nhà <strong id="shelter"></strong> · Vườn <strong id="garden"></strong> · Bếp <strong id="hearth"></strong></span>
+      <span class="stock-owner" id="stock-owner" hidden></span>
+      <span id="stock" class="stock-line"></span>
     </div>
-    <div class="hud-row3">
+    <div class="hud-home-row">
+      <span>🏠 <strong id="shelter"></strong></span>
+      <span class="dot">·</span>
+      <span>🌱 <strong id="garden"></strong></span>
+      <span class="dot">·</span>
+      <span>🔥 <strong id="hearth"></strong></span>
+    </div>
+    <div class="hud-row3" id="hud-alerts" hidden>
       <button id="forecast-pill" class="pill warn" type="button" title="Dấu hiệu biến cố sắp tới" hidden></button>
       <span id="wolf-pill" class="pill wolf" hidden>🐺 Sói đang đi săn</span>
       <button id="revive-pill" class="pill dead" type="button" title="Mở bảng hồi sinh" hidden>☠ Nhân vật đã mất · Sống lại?</button>
@@ -333,23 +578,47 @@
   </div>
 
   <div class="hud-tr">
-    <span id="net-pill" class="glass cam-pill net-pill" role="status" aria-live="polite">Đang kết nối…</span>
-    <div id="cam-pill" class="glass cam-pill">
+    <div class="hud-tr-bar glass">
+      <button id="drawer-toggle" class="hud-btn" type="button" aria-expanded="false" title="Xem tâm trí và dạy nhân vật">
+        <span class="hud-ic">🧠</span><span class="hud-lbl">Tâm trí</span>
+      </button>
+      <button id="village-toggle" class="hud-btn" type="button" aria-expanded="false" title="Mở sổ làng: Xếp hạng, Ủy thác, Trạm xá">
+        <span class="hud-ic">📖</span><span class="hud-lbl">Làng</span><span id="village-badge" class="hud-badge" hidden></span>
+      </button>
+      <button id="fpv-toggle" class="hud-btn" type="button" aria-pressed="false" title="Chuyển giữa góc nhìn thứ nhất và trên cao (phím V)">
+        <span class="hud-ic">👁</span><span class="hud-lbl" id="fpv-label">Thứ 1</span>
+      </button>
+      <button id="speed" class="hud-btn" type="button" aria-pressed="false" title="Đổi tốc độ thời gian" hidden>1×</button>
+      <button id="tutorial-toggle" class="hud-btn tut-toggle-btn" type="button" aria-expanded="false" title="Mở mục lục hướng dẫn người mới" hidden>
+        <span class="hud-ic">❓</span><span class="hud-lbl">Hướng dẫn</span><span id="tut-toggle-count" class="tut-count"></span>
+      </button>
+      <button id="menu-btn" class="hud-btn menu-btn" type="button" aria-expanded="false" aria-haspopup="menu" title="Cài đặt, đổi nghề &amp; Menu chính">☰</button>
+    </div>
+    <div id="cam-pill" class="glass cam-pill" hidden>
       <span id="view-label">Camera tự do</span>
       <button id="unlock-cam" class="cam-unlock" type="button" title="Mở khóa camera (WASD / Esc)" hidden>×</button>
     </div>
-    <a class="duel-link" href="/duel.html" title="Chuyển sang chế độ Đấu Làng 1v1 (20 phút)">⚔️ Đấu Làng 1v1</a>
-    <button id="fpv-toggle" type="button" aria-pressed="false" title="Chuyển giữa góc nhìn thứ nhất và góc nhìn trên cao (phím V)">👁 Góc nhìn thứ 1</button>
-    <button id="speed" aria-pressed="false">1×</button>
-    <button id="clinic-toggle" type="button" aria-expanded="false">🏥 Trạm xá</button>
-    <button id="board-toggle" type="button" aria-expanded="false">📋 Ủy thác</button>
-    <a href="./forest.html" style="font:inherit;font-size:12.5px;color:#f3ead6;text-decoration:none;background:rgba(28,44,36,0.84);border:1px solid rgba(124,152,130,0.55);border-radius:8px;padding:6px 10px;min-height:34px;display:inline-flex;align-items:center">🌲 Rừng Ánh Sáng</a>
-    <button id="rank-toggle" type="button" aria-expanded="false">🏆 Xếp hạng</button>
-    <button id="drawer-toggle" type="button" aria-expanded="false">RL &amp; Cài đặt</button>
-    <button id="switch-map" type="button">Chọn bản đồ</button>
-    <button id="char-menu" type="button" title="Mở menu chọn nghề hoặc làm lại nhân vật" hidden>🔄 Đổi nghề</button>
-    <button id="logout" type="button" hidden>Đăng xuất</button>
   </div>
+
+  <aside id="sys-menu" class="sys-menu glass" role="menu" aria-label="Menu cài đặt và điều hướng" hidden>
+    <div class="sys-head">
+      <span id="sys-status" class="sys-status">Đang kết nối…</span>
+      <button id="sys-close" class="tut-close" type="button" aria-label="Đóng menu">×</button>
+    </div>
+    <div class="sys-toggles">
+      <button id="audio-toggle" class="sys-chip" type="button" aria-pressed="true" title="Bật / tắt toàn bộ âm thanh (phím M)">🔊 Âm thanh</button>
+      <button id="music-toggle" class="sys-chip" type="button" aria-pressed="true" title="Bật / tắt nhạc nền">🎵 Nhạc nền</button>
+    </div>
+    <label class="sys-check">
+      <span>Hiện thông số FPS</span>
+      <input id="fps-toggle" type="checkbox">
+    </label>
+    <div class="sys-sep"></div>
+    <button id="char-menu" class="sys-item" type="button" role="menuitem" hidden>🔄 Đổi nghề / Làm lại nhân vật</button>
+    <button id="sys-tutorial-btn" class="sys-item" type="button" role="menuitem" hidden>❓ Hướng dẫn người mới</button>
+    <button id="switch-map" class="sys-item" type="button" role="menuitem">🏡 Về Menu chính · Đổi bản đồ</button>
+    <button id="logout" class="sys-item danger" type="button" role="menuitem" hidden>🚪 Đăng xuất</button>
+  </aside>
 
   <div class="touch" aria-label="Di chuyển camera">
     <div class="pad">
@@ -362,29 +631,41 @@
 
   <div class="dock-bottom">
     <div class="hint" id="hint">WASD di chuyển camera · Trỏ chuột vào nhân vật để xem tên · Kéo chuột xoay · Lăn chuột zoom</div>
-    <div class="dock-bar glass">
+    <div class="dock-bar glass" id="dock-bar">
       <div class="chips" id="people" aria-label="Chọn nhân vật để khóa camera"></div>
-      <span class="sep" aria-hidden="true"></span>
-      <div class="map-tools" aria-label="Chuyển vùng và thu phóng">
-        <button type="button" data-cam="biome:lake_camp">Trại</button>
-        <button type="button" data-cam="biome:deep_forest">Rừng</button>
-        <button type="button" data-cam="biome:rocky_gorge">Bãi đá</button>
-        <button type="button" data-cam="biome:reed_marsh">Đầm lầy</button>
-        <button type="button" data-cam="biome:ancient_ruins">Tàn tích</button>
-        <button id="map-out" class="zoom-btn" type="button" aria-label="Thu nhỏ bản đồ">−</button>
-        <button id="map-in" class="zoom-btn" type="button" aria-label="Phóng to bản đồ">+</button>
+      <div class="quick-fb" id="quick-fb" hidden aria-label="Khen hoặc nhắc nhanh nhân vật">
+        <span class="qfb-who" id="quick-fb-who" hidden></span>
+        <span class="qfb-act" id="quick-fb-act"></span>
+        <button id="quick-fb-good" class="qfb-btn good" type="button" title="Khen việc nhân vật đang làm">👍 Khen</button>
+        <button id="quick-fb-bad" class="qfb-btn bad" type="button" title="Nhắc việc nhân vật đang làm">⚠️ Nhắc</button>
+        <span id="quick-fb-wait" class="qfb-wait" hidden></span>
       </div>
     </div>
   </div>
 
   <aside class="map-panel glass" id="map-panel" aria-label="Bản đồ nhỏ và danh mục chế tạo">
     <div class="map-panel-head">
-      <button type="button" id="tab-map" aria-pressed="true">🗺 Bản đồ</button>
-      <button type="button" id="tab-craft" aria-pressed="false">🛠 Chế tạo</button>
+      <button type="button" id="tab-map" aria-pressed="true" title="Bản đồ">🗺<span class="mp-lbl"> Bản đồ</span></button>
+      <button type="button" id="tab-craft" aria-pressed="false" title="Chế tạo">🛠<span class="mp-lbl"> Chế tạo</span></button>
       <button type="button" id="map-panel-min" class="cam-unlock" aria-label="Thu gọn bảng" aria-expanded="true">–</button>
     </div>
     <div class="map-panel-body">
-      <div id="map-pane"><canvas id="minimap" width="240" height="240" title="Bấm để mở bản đồ lớn"></canvas></div>
+      <div id="map-pane">
+        <div class="minimap-wrap">
+          <canvas id="minimap" width="240" height="240" title="Bấm để mở bản đồ lớn"></canvas>
+          <div class="map-zoom-float" aria-label="Thu phóng bản đồ">
+            <button id="map-in" class="zoom-btn" type="button" aria-label="Phóng to bản đồ">+</button>
+            <button id="map-out" class="zoom-btn" type="button" aria-label="Thu nhỏ bản đồ">−</button>
+          </div>
+        </div>
+        <div class="map-tools" aria-label="Chuyển nhanh tới từng vùng">
+          <button type="button" data-cam="biome:lake_camp">Trại</button>
+          <button type="button" data-cam="biome:deep_forest">Rừng</button>
+          <button type="button" data-cam="biome:rocky_gorge">Bãi đá</button>
+          <button type="button" data-cam="biome:reed_marsh">Đầm lầy</button>
+          <button type="button" data-cam="biome:ancient_ruins">Tàn tích</button>
+        </div>
+      </div>
       <div id="craft-pane" hidden>
         <p class="craft-owner" id="craft-owner"></p>
         <div class="spoil" id="spoil-list"></div>
@@ -405,56 +686,68 @@
     </div>
   </div>
 
-  <aside class="rank-panel glass" id="board-panel" aria-label="Bảng ủy thác và trao đổi P2P" hidden>
-    <div class="board-head">
-      <h3>📋 Bảng Ủy Thác · P2P</h3>
-      <button id="board-focus" type="button" title="Đưa camera tới bảng thông báo">📍 Tới bảng</button>
+  <aside class="village-panel glass" id="village-panel" aria-label="Sổ làng: Xếp hạng, Ủy thác, Trạm xá" hidden>
+    <div class="vp-head">
+      <div class="vp-tabs" role="tablist" aria-label="Mục thông tin làng">
+        <button id="rank-toggle" class="vp-tab" type="button" role="tab" aria-selected="true" aria-expanded="false">🏆 Xếp hạng</button>
+        <button id="board-toggle" class="vp-tab" type="button" role="tab" aria-selected="false" aria-expanded="false">📋 Ủy thác</button>
+        <button id="clinic-toggle" class="vp-tab" type="button" role="tab" aria-selected="false" aria-expanded="false">🏥 Trạm xá</button>
+      </div>
+      <button id="village-close" class="tut-close" type="button" aria-label="Đóng sổ làng">×</button>
     </div>
-    <p class="rank-rules" style="margin:0 0 6px;padding-left:0">NPC tự đi tới bảng để dán đơn mua (ký quỹ ngay), nhận và giao hàng; hoạt động cả khi Chợ đóng cửa. Người mua trả <strong>cao hơn giá chợ 10–25%</strong> tùy mức cần thiết, người giao nhận số xu đó; giao xong mỗi bên nộp 1 xu cho ngân hàng. <strong>Dán và giao đơn chỉ 7h–12h</strong>, nhận đơn lúc nào cũng được. Mỗi người dán tối đa 2 đơn/ngày; đơn treo 24 giờ, hết hạn mà không ai nhận thì người dán bị trừ điểm.</p>
-    <h4>Đơn đang treo (<span id="board-count">0</span>)</h4>
-    <div id="board-orders" class="order-list"></div>
-    <h4>Giao dịch P2P gần nhất</h4>
-    <ul id="board-history" class="order-hist"></ul>
+    <div class="vp-body">
+      <section class="vp-pane" id="rank-panel" aria-label="Bảng xếp hạng xu và chợ trung tâm">
+        <h3>🏆 Bảng xếp hạng tài sản</h3>
+        <p class="rebirth-top" id="rebirth-top"></p>
+        <div id="rank-list"></div>
+        <ul class="rank-rules">
+          <li>Tài sản = xu + giá trị nhà (tiền đất, xu và vật liệu đã bỏ vào từng cấp nhà, nhà phụ). Huy hiệu cạnh tên là bậc nghề.</li>
+          <li><strong>Top 3</strong> (mỗi sáng): thưởng 6 / 4 / 2 xu. <strong>Tiến bộ nhất</strong> (tài sản tăng nhiều nhất từ sáng hôm trước): 4 xu. Giải trả từ Quỹ làng, quỹ hết thì thôi.</li>
+          <li><strong>Nửa trên</strong>: mua ở chợ rẻ hơn 10%. <strong>Nửa dưới</strong>: nộp 5% số xu vào Quỹ làng mỗi sáng. Người mới được miễn xếp hạng 3 ngày đầu.</li>
+        </ul>
+        <h4>🔁 Chuỗi chuyển sinh</h4>
+        <div id="rebirth-list"></div>
+        <p class="rank-rules">Xếp theo 🏅 số lần chuyển sinh cao nhất từng đạt. 🔁 là chuỗi đang chạy (chỉ hiện khi có). Chết thì chuỗi chạy lại từ 0, kỷ lục vẫn được giữ.</p>
+        <h4>🎖 Giỏi nhất từng nghề</h4>
+        <div id="trade-best"></div>
+        <p class="rank-rules">Mang về đúng món nghề mình thì được điểm thành thạo (nước / gỗ 3, thức ăn 6, cá / than 8, thảo dược 13, cổ vật / cứu người 30). 🔰 Tập sự → 🥉 Thạo việc 30 → 🥈 Lành nghề 120 → 🥇 Thợ cả 400 (mở đặc quyền) → 👑 Bậc thầy 1000. Chết hay chuyển sinh thì tính lại từ đầu.</p>
+        <h4>🪙 Chợ trung tâm · kho chung</h4>
+        <table class="market-table">
+          <thead><tr><th>Đồ</th><th>Trong kho</th><th>Chợ trả</th><th>Giá mua</th></tr></thead>
+          <tbody id="market-list"></tbody>
+        </table>
+        <p class="rank-rules" id="market-note"></p>
+      </section>
+
+      <section class="vp-pane" id="board-panel" aria-label="Bảng ủy thác và trao đổi P2P" hidden>
+        <div class="board-head">
+          <h3>📋 Bảng Ủy Thác · P2P</h3>
+          <button id="board-focus" type="button" title="Đưa camera tới bảng thông báo">📍 Tới bảng</button>
+        </div>
+        <p class="rank-rules" style="margin:0 0 6px;padding-left:0">NPC tự đi tới bảng để dán đơn mua (ký quỹ ngay), nhận và giao hàng; hoạt động cả khi Chợ đóng cửa. Người mua trả <strong>cao hơn giá chợ 10–25%</strong> tùy mức cần thiết, người giao nhận số xu đó; giao xong mỗi bên nộp 1 xu cho ngân hàng. <strong>Dán và giao đơn chỉ 7h–12h</strong>, nhận đơn lúc nào cũng được. Mỗi người dán tối đa 2 đơn/ngày; đơn treo 24 giờ, hết hạn mà không ai nhận thì người dán bị trừ điểm.</p>
+        <h4>Đơn đang treo (<span id="board-count">0</span>)</h4>
+        <div id="board-orders" class="order-list"></div>
+        <h4>Giao dịch P2P gần nhất</h4>
+        <ul id="board-history" class="order-hist"></ul>
+      </section>
+
+      <section class="vp-pane" id="clinic-panel" aria-label="Trạm xá và tình hình dịch bệnh" hidden>
+        <h3>🏥 Trạm Xá &amp; Dịch Bệnh</h3>
+        <p class="rank-rules" style="margin:0 0 6px;padding-left:0">Nhà của <strong>🌿 Thầy thuốc bậc Thợ cả+</strong> là Trạm xá. Người mắc dịch bệnh (thể lực tối đa 70, chậm 15%, 2 ngày không chữa mất 1 mạng) có thể tự chữa bằng 3 thảo dược (0,5 ngày) hoặc gửi yêu cầu tới Trạm xá: <strong>2 thảo dược + 7 xu</strong> (hoặc trả toàn bộ bằng xu), chữa 30 giây.</p>
+        <h4>🏥 Trạm xá đang mở (<span id="clinic-open-count">0</span>)</h4>
+        <div id="clinic-open-list" class="order-list"></div>
+        <h4>🤒 Người đang mắc bệnh (<span id="clinic-sick-count">0</span>)</h4>
+        <div id="clinic-sick-list" class="order-list"></div>
+        <h4>📋 Yêu cầu khám chữa (<span id="clinic-req-count">0</span>)</h4>
+        <div id="clinic-req-list" class="order-list"></div>
+      </section>
+    </div>
   </aside>
 
-  <aside class="rank-panel glass" id="clinic-panel" aria-label="Trạm xá và tình hình dịch bệnh" hidden>
-    <h3>🏥 Trạm Xá &amp; Dịch Bệnh</h3>
-    <p class="rank-rules" style="margin:0 0 6px;padding-left:0">Nhà của <strong>🌿 Thầy thuốc bậc Thợ cả+</strong> là Trạm xá. Người mắc dịch bệnh (thể lực tối đa 70, chậm 15%, 2 ngày không chữa mất 1 mạng) có thể tự chữa bằng 3 thảo dược (0,5 ngày) hoặc gửi yêu cầu tới Trạm xá: <strong>2 thảo dược + 7 xu</strong> (hoặc trả toàn bộ bằng xu), chữa 30 giây.</p>
-    <h4>🏥 Trạm xá đang mở (<span id="clinic-open-count">0</span>)</h4>
-    <div id="clinic-open-list" class="order-list"></div>
-    <h4>🤒 Người đang mắc bệnh (<span id="clinic-sick-count">0</span>)</h4>
-    <div id="clinic-sick-list" class="order-list"></div>
-    <h4>📋 Yêu cầu khám chữa (<span id="clinic-req-count">0</span>)</h4>
-    <div id="clinic-req-list" class="order-list"></div>
-  </aside>
-
-  <aside class="rank-panel glass" id="rank-panel" aria-label="Bảng xếp hạng xu và chợ trung tâm" hidden>
-    <h3>🏆 Bảng xếp hạng tài sản</h3>
-    <p class="rebirth-top" id="rebirth-top"></p>
-    <div id="rank-list"></div>
-    <ul class="rank-rules">
-      <li>Tài sản = xu + giá trị nhà (tiền đất, xu và vật liệu đã bỏ vào từng cấp nhà, nhà phụ). Huy hiệu cạnh tên là bậc nghề.</li>
-      <li><strong>Top 3</strong> (mỗi sáng): thưởng 6 / 4 / 2 xu. <strong>Tiến bộ nhất</strong> (tài sản tăng nhiều nhất từ sáng hôm trước): 4 xu. Giải trả từ Quỹ làng, quỹ hết thì thôi.</li>
-      <li><strong>Nửa trên</strong>: mua ở chợ rẻ hơn 10%. <strong>Nửa dưới</strong>: nộp 5% số xu vào Quỹ làng mỗi sáng. Người mới được miễn xếp hạng 3 ngày đầu.</li>
-    </ul>
-    <h4>🔁 Chuỗi chuyển sinh</h4>
-    <div id="rebirth-list"></div>
-    <p class="rank-rules">Xếp theo 🏅 số lần chuyển sinh cao nhất từng đạt. 🔁 là chuỗi đang chạy (chỉ hiện khi có). Chết thì chuỗi chạy lại từ 0, kỷ lục vẫn được giữ.</p>
-    <h4>🎖 Giỏi nhất từng nghề</h4>
-    <div id="trade-best"></div>
-    <p class="rank-rules">Mang về đúng món nghề mình thì được điểm thành thạo (nước / gỗ 3, thức ăn 6, cá / than 8, thảo dược 13, cổ vật / cứu người 30). 🔰 Tập sự → 🥉 Thạo việc 30 → 🥈 Lành nghề 120 → 🥇 Thợ cả 400 (mở đặc quyền) → 👑 Bậc thầy 1000. Chết hay chuyển sinh thì tính lại từ đầu.</p>
-    <h4>🪙 Chợ trung tâm · kho chung</h4>
-    <table class="market-table">
-      <thead><tr><th>Đồ</th><th>Trong kho</th><th>Chợ trả</th><th>Giá mua</th></tr></thead>
-      <tbody id="market-list"></tbody>
-    </table>
-    <p class="rank-rules" id="market-note"></p>
-  </aside>
-
-  <aside class="drawer glass" id="drawer" aria-label="Bảng điều khiển và tâm trí RL" hidden>
+  <aside class="drawer glass" id="drawer" aria-label="Bảng tâm trí và huấn luyện nhân vật" hidden>
     <div class="drawer-head">
-      <h2>Điều phối &amp; Tâm trí RL</h2>
-      <button id="drawer-close" type="button" aria-label="Đóng bảng">Đóng</button>
+      <h2 id="drawer-title">🧠 Tâm trí nhân vật</h2>
+      <button id="drawer-close" class="tut-close" type="button" aria-label="Đóng bảng">×</button>
     </div>
     <p class="drawer-sub" id="goal">Sống qua 7 ngày, xây nơi trú và huấn luyện NPC thích nghi biến cố.</p>
 
@@ -522,6 +815,44 @@
     </section>
 
     <details class="log"><summary>Nhật ký trại &amp; biến cố</summary><ul id="events"></ul></details>
+  </aside>
+
+  <div id="tut-ring" class="tut-ring" hidden aria-hidden="true"></div>
+  <div id="tut-arrow" class="tut-arrow" hidden aria-hidden="true"></div>
+  <section id="tut-card" class="tut-card glass" role="dialog" aria-live="polite" aria-labelledby="tut-title" hidden>
+    <div class="tut-head">
+      <span id="tut-chapter" class="tut-chapter"></span>
+      <span id="tut-step-badge" class="tut-step-badge"></span>
+      <button id="tut-close" class="tut-close" type="button" aria-label="Thu gọn hướng dẫn" title="Thu gọn (mở lại ở nút ❓ Hướng dẫn)">×</button>
+    </div>
+    <div class="tut-progress-track"><div id="tut-progress-fill" class="tut-progress-fill"></div></div>
+    <div id="tut-flash" class="tut-flash" hidden></div>
+    <p id="tut-intro" class="tut-intro" hidden></p>
+    <h3 id="tut-title" class="tut-title"></h3>
+    <p id="tut-text" class="tut-text"></p>
+    <p id="tut-action-hint" class="tut-action-hint" hidden></p>
+    <div class="tut-foot">
+      <button id="tut-back" class="ghost" type="button">◀ Quay lại</button>
+      <div class="tut-foot-right">
+        <button id="tut-skip" class="ghost" type="button">Bỏ qua</button>
+        <button id="tut-ack" class="primary" type="button">Đã hiểu →</button>
+      </div>
+    </div>
+  </section>
+
+  <aside id="tut-menu" class="tut-menu glass" role="dialog" aria-label="Mục lục hướng dẫn người mới" hidden>
+    <div class="tut-menu-head">
+      <h3>❓ Hướng dẫn người mới</h3>
+      <button id="tut-menu-close" class="tut-close" type="button" aria-label="Đóng mục lục">×</button>
+    </div>
+    <div class="tut-menu-sub"><span>Tiến độ chung</span><strong id="tut-menu-progress">0/0</strong></div>
+    <div class="tut-progress-track"><div id="tut-menu-bar-fill" class="tut-progress-fill"></div></div>
+    <button id="tut-menu-resume" class="tut-menu-resume" type="button" hidden>▶ Tiếp tục hướng dẫn</button>
+    <div id="tut-menu-list" class="tut-menu-list"></div>
+    <div class="tut-menu-foot">
+      <button id="tut-menu-home" class="tut-home-btn" type="button" hidden>🏡 Về Menu chính</button>
+      <button id="tut-menu-reset" type="button">↺ Làm lại từ đầu</button>
+    </div>
   </aside>
 </div>
 <script type="importmap">{"imports":{"ben-three":"./vendor/three/three.module.js"}}</script>

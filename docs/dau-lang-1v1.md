@@ -56,6 +56,38 @@ Xem đầu `server/duel-room.mjs`. Các trường của `state` (do `duelPublicS
 - `loot[]`: `{ id, kind, n, x, z, ttl }` đồ rơi.
 - `event` `{ type, name, remaining }` / `forecast` `{ type, name, in }`, `log[]` (mới nhất đầu), `canBuild[2]`.
 
+- `chestForecast` `{ x, z, in }`: Rương báu sắp rơi (trong 20 giây). Rương đã rơi nằm trong `loot` với `kind: 'chest'`; Thủ lĩnh đang mang rương có `carry.kind === 'chest'`, đang mở rương có `action: 'open'`.
+- `awards` (chỉ khi hết trận): `[[{ id, name, desc }], [...]]` danh hiệu của đội 0 và đội 1.
+- Tin `finished`: thêm `progress[team]` `{ xpGained, xp, level, rank, leveledUp, levelXp, nextLevelXp, streak, bestStreak, awards }` (null với máy) và `awards`.
+- API `GET /api/duel/brain`: tình trạng bộ não Phụ tá (`helper.inUse`, `trainedMatches`, `eval`, `history`, `summary`) và `howItLearns[]` (giải thích bằng lời thường).
+
+## Rương báu (bản 1.1)
+- Rơi lúc 2:30, 7:30, 12:30, 17:30, giữa một cây cầu (luôn cách đều hai trại), báo trước 20 giây.
+- Chỉ Thủ lĩnh tay không mở được: đứng yên cạnh rương 2,5 giây. Mang rương thì đi chậm 15% và không mang gì khác.
+- Mang về trại: +12 Uy tín và một phần quà ngẫu nhiên (6 gỗ / 4 lau + 2 gỗ / 5 thức ăn + 5 nước / 1 cổ vật).
+- Thủ lĩnh gục khi đang mang thì rương rơi tại chỗ (giữ 150 giây), ai nhặt trước thì được. Rương ở cầu Bắc / Nam nằm sát tháp canh nên hay thành chỗ giao tranh.
+
+## Danh hiệu, cấp bậc, chuỗi thắng (bản 1.1)
+- Danh hiệu cuối trận (`AWARDS` trong `shared/duel.mjs`): Kiến trúc sư, Nhà sưu tầm, Người giữ tháp, Kẻ trộm lừng danh, Thợ bẫy, Kẻ dụ sói, Thợ săn rương, Bất khả xâm phạm, Lội ngược dòng, Giữ lửa.
+- Kinh nghiệm mỗi trận: thắng 60, hoà 35, thua 20, +15 mỗi danh hiệu, +5 mỗi rương; thắng liên tiếp +10 mỗi trận trong chuỗi (tối đa +50); đấu với người ×1,5.
+- 10 cấp bậc: Tân binh → Trưởng xóm → Trưởng thôn → Lý trưởng → Chánh tổng → Tri huyện → Tri phủ → Tuần phủ → Tổng đốc → Thượng thư (mốc 0 / 100 / 250 / 450 / 700 / 1000 / 1400 / 1900 / 2500 / 3200).
+
+## Bộ não học thế nào
+Có hai bộ não khác nhau:
+
+**1. Não Phụ tá (dùng chung cho mọi người, khi Phụ tá để "Tự quyết" và cho đội máy)**
+- Mạng nơ-ron nhỏ (DQN, 2 lớp ẩn 64 và 48). Cứ 4 giây nó nhìn tình hình (kho, nhà, tháp, Đền Cổ, sói, giờ, thời tiết, việc của Phụ tá kia, thẻ nghề) và chọn 1 trong 9 việc.
+- Điểm thưởng sau mỗi lần chọn: chênh lệch Uy tín với đối thủ tăng bao nhiêu; mang về thứ kho đang thiếu được cộng thêm; Phụ tá gục −5; hết trận thắng +10, thua −10.
+- Luyện bằng `npm run train:duel` (máy đấu máy, không cần người):
+  1. 35% số trận đầu **học theo mẫu**: Phụ tá làm theo luật đơn giản, não bắt chước.
+  2. Phần còn lại **tự chơi**: não tự chọn, thử việc lạ (25% giảm dần còn 5%), học từ điểm thưởng.
+  3. **Chấm thi**: não và luật đơn giản cùng đấu 20 trận với Phụ tá theo kịch bản. Kết quả ghi vào file não.
+- Máy chủ **chỉ dùng não khi nó thắng ít nhất ngang luật đơn giản**; chưa đạt thì Phụ tá Tự quyết dùng luật đơn giản. Bản não đang có (200 trận) mới thắng 5/20, luật đơn giản thắng 20/20, nên hiện đang dùng luật đơn giản.
+- Luyện tiếp: `npm run train:duel -- --from data/duel-brain.json --matches 400`. Chỉ chấm lại: `--matches 0 --eval 40 --from data/duel-brain.json`. Xem tình trạng: `GET /api/duel/brain`.
+
+**2. Não Người quản lý (riêng từng tài khoản)**
+- Lái Thủ lĩnh khi bật tự lái (phím T) và chia việc cho Phụ tá. Mỗi trận bạn chơi, nó bắt chước cách bạn lái và bấm lệnh, học từ kết quả trận và từ nút Khen / Nhắc. Lưu riêng ở `data/duel-hero-brains/<id>.json`.
+
 ## Ý tưởng để làm tiếp (chờ người dùng chọn)
 1. **Phụ tá học bằng não DQN** thay vì làm theo kịch bản; được mang bản 15% não đã lưu từ thế giới chung vào trận.
 2. **Sói ban đêm** từ hang giữa bản đồ: đuổi người đi lẻ xa lửa, dụ sói về phía đối thủ.

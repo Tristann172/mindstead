@@ -1,0 +1,3 @@
+# File .bat phai dung xuong dong kieu Windows (CRLF), neu khong cmd doc sai va dong cua so ngay.
+*.bat text eol=crlf
+*.cmd text eol=crlf

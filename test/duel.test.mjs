@@ -207,7 +207,9 @@ test('phòng Đấu Làng: thẻ nghề từ sảnh, não AI, khán giả, Elo v
   const dir = mkdtempSync(join(tmpdir(), 'mindstead-duel-'));
   try {
     const brainPath = join(dir, 'duel-brain.json');
-    writeFileSync(brainPath, JSON.stringify(saveDuelBrain(newDuelBrain(), { trainedMatches: 1 })));
+    // Não đã được chấm và thắng ngang luật đơn giản thì máy chủ mới dùng.
+    const ev = { matches: 20, brainWins: 12, brainDraws: 0, rulesWins: 12, rulesDraws: 0 };
+    writeFileSync(brainPath, JSON.stringify(saveDuelBrain(newDuelBrain(), { trainedMatches: 1, eval: ev })));
 
     const fake = () => ({ OPEN: 1, readyState: 1, bufferedAmount: 0, sent: [], send(t) { this.sent.push(JSON.parse(t)); } });
     const rooms = new DuelRooms({ dataDir: dir, brainFile: brainPath });
@@ -269,6 +271,12 @@ test('phòng Đấu Làng: thẻ nghề từ sảnh, não AI, khán giả, Elo v
     const finMsg = p1.sent.find(m => m.t === 'finished');
     assert.ok(finMsg && finMsg.replayId, 'chưa gửi gói finished kèm replayId');
     assert.ok(finMsg.eloChanges[team1], 'chưa cập nhật Elo cho người chơi');
+    const prog = finMsg.progress[team1];
+    assert.ok(prog && prog.xpGained > 0 && prog.level >= 1 && prog.rank, 'chưa cộng kinh nghiệm / cấp bậc');
+    assert.equal(prog.streak, 0, 'xin thua thì chuỗi thắng về 0');
+    assert.equal(finMsg.progress[1 - team1], null, 'máy không có kinh nghiệm');
+    assert.ok(Array.isArray(finMsg.awards[team1]));
+    assert.equal(rooms.getBrainStatus().helper.inUse, true);
     assert.ok(existsSync(join(dir, 'duel-ladder.json')));
     assert.ok(existsSync(join(dir, 'duel-replays', `${finMsg.replayId}.json`)));
 

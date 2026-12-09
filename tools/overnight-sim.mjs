@@ -1,7 +1,7 @@
 // Runs the shared world headless (no server, no browser) as fast as the machine allows and writes a report:
 // does the world let its people live? Used by the GitHub Actions workflow .github/workflows/overnight-sim.yml.
 //
-//   node tools/overnight-sim.mjs [--days 60] [--minutes 330] [--players 3 | --people 12] [--out reports/run] [--from data/world.json]
+//   node tools/overnight-sim.mjs [--days 60] [--minutes 330] [--players 3 | --people 12] [--map lake|valley] [--out reports/run] [--from data/world.json]
 //   (--people is the head count: the villagers plus as many simulated players as it takes)
 //
 // Output in --out: report.md (summary + per-day table), days.csv, summary.json, world.json (a save the server can load).
@@ -22,12 +22,13 @@ let PLAYERS = Number(arg('players', 3));
 const OUT = arg('out', 'reports/run');
 const FROM = arg('from', '');
 const LABEL = arg('label', '');
+const MAP = arg('map', 'lake'); // 'lake' or 'valley' (ignored with --from: the save keeps its own map)
 const DT = 0.05; // the server steps 20 times a second
 
 let state = FROM ? await loadWorld(FROM) : null;
 if (FROM && !state) console.warn(`Không đọc được ${FROM}, tạo thế giới mới.`);
 if (!state) {
-  state = S.createGame(false);
+  state = S.createGame(false, MAP);
   if (PEOPLE > 0) PLAYERS = Math.max(0, PEOPLE - state.npcs.length);
   const skills = ['water', 'relic', 'wood', 'reeds', 'herbs', 'food'];
   for (let i = 0; i < PLAYERS; i++) S.addPlayerAgent(state, `sim-${i}`, `Người chơi ${i + 1}`, skills[i % skills.length]);
@@ -217,7 +218,7 @@ const bySkill = Object.fromEntries(S.SKILL_KEYS.filter(k => allSk[k]).map(k => {
 }));
 
 const summary = {
-  label: LABEL, days: days.length, stoppedBy, minutes: (Date.now() - started) / 60_000, rounds: total.rounds,
+  label: LABEL, mapId: state.mapId || 'lake', days: days.length, stoppedBy, minutes: (Date.now() - started) / 60_000, rounds: total.rounds,
   people: state.npcs.length, finalAlive: final.alive, totals: total,
   exhPerPersonDay: { early: exhEarly, late: exhLate }, deathPerPersonDay: { early: deathEarly, late: deathLate },
   meanLifeDays: meanLife, verdict, trend, bySkill,

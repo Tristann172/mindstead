@@ -1,4 +1,4 @@
-# Overnight simulation, A/B: runs the OLD code (inputs.base, by default the commit before trade mastery) and the NEW code
+# Overnight simulation, A/B: runs the OLD code (inputs.base, by default e6b3b19, the last collab push before the valley map) and the NEW code
 # (this commit) side by side, each at 12 and 20 people (the 9 villagers plus simulated players), 3 worlds each, headless
 # (tools/overnight-sim.mjs of each version), then compares old -> new overall and per trade (tools/compare-sims.mjs --by version).
 # Start it by hand (Actions tab, once this file is on the default branch) or by pushing to collab with "[sim]" in the commit message.
@@ -14,7 +14,7 @@ on:
         default: '200'
       base:
         description: Bản cũ để so sánh (commit / nhánh)
-        default: '4033fbb62660aa24c3b2b8eec557d674a36106eb'
+        default: 'e6b3b197da18a47714db2f33eccee4eac2c555e9'
   push:
     branches: [collab]
 
@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.version == 'cu' && (inputs.base || '4033fbb62660aa24c3b2b8eec557d674a36106eb') || github.sha }}
+          ref: ${{ matrix.version == 'cu' && (inputs.base || 'e6b3b197da18a47714db2f33eccee4eac2c555e9') || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22

@@ -1,6 +1,6 @@
 import * as T from 'ben-three';
 import {
-  BIOMES, NODES, VALLEY_NODES, centerFireAt, OUTPOST_FIRES, VALLEY_CAMP_FIRE, VALLEY_MINES, valleyGround, DAY_SECONDS, daylightAt, hazardsAt, ROCKSLIDE_BLOCK, hazardRadius, rockslideSite,
+  BIOMES, VALLEY_BIOMES, NODES, VALLEY_NODES, centerFireAt, OUTPOST_FIRES, VALLEY_CAMP_FIRE, VALLEY_HAMLET_FIRES, VALLEY_MINES, valleyGround, DAY_SECONDS, daylightAt, hazardsAt, ROCKSLIDE_BLOCK, hazardRadius, rockslideSite,
   FORECAST_LEAD, forecastIn, WOLF_DENS, LOOK_COUNT, FIRST_PLAYER_NPC_ID, isDisasterActive, WILDFIRE_ZONES,
 } from '../shared/sim.mjs';
 import { ease, easeAngle, cameraYawForHeading } from './motion.mjs';
@@ -79,6 +79,7 @@ async function addValley(scene){
       const batches=new Map();
       for(const childId of n.children){
         const child=doc.nodes[childId];
+        if(child.translation && VALLEY_HAMLET_FIRES.some(f => Math.hypot(child.translation[0] - f.x, child.translation[2] - f.z) < 3.6)) continue;
         if(!batches.has(child.mesh))batches.set(child.mesh,[]);
         batches.get(child.mesh).push(child);
       }
@@ -282,7 +283,7 @@ export async function createWorld(canvas, options = {}) {
   });
 
   LIGHT_INVENTORY.length = 0;
-  function addLocalLight(id, emitterId, x, y, z, color, baseIntensity, range) {
+  function addLocalLight(id, emitterId, x, y, z, color, baseIntensity, range, extra = null) {
     LIGHT_INVENTORY.push({
       id,
       emitterId,
@@ -296,6 +297,7 @@ export async function createWorld(canvas, options = {}) {
       intensity: baseIntensity,
       light: null,
       enabled: true,
+      extinguishInStorm: Boolean(extra?.extinguishInStorm),
     });
   }
   const hearth=centerFireAt(options);
@@ -585,6 +587,12 @@ export async function createWorld(canvas, options = {}) {
     assistRing.visible = false;
     root.add(bag, amulet, sickFx, assistRing);
 
+    const moodSprite = new T.Sprite(new T.SpriteMaterial({ transparent: true, depthWrite: false, depthTest: false, fog: false }));
+    moodSprite.visible = false;
+    moodSprite.renderOrder = 10;
+    moodSprite.scale.set(0.86, 0.94, 1);
+    scene.add(moodSprite);
+
     root.traverse(obj => {
       obj.userData.npcId = npc.id;
     });
@@ -617,6 +625,11 @@ export async function createWorld(canvas, options = {}) {
       lastRescuedUntil: npc.rescuedUntil || 0,
       wasSick: Boolean(npc.sick),
       hadAmulet: Boolean(npc.hasAmulet),
+      moodSprite,
+      moodKind: null,
+      reactKind: null,
+      reactTimer: 0,
+      reactAnim: 0,
       phase: (npc.id % 9) * 0.7,
       cadence: 2,
       placed: false,
@@ -630,6 +643,8 @@ export async function createWorld(canvas, options = {}) {
   function removeVisual(visual) {
     visual.root.removeFromParent();
     visual.hitbox.removeFromParent();
+    visual.moodSprite?.removeFromParent();
+    visual.moodSprite?.material?.dispose();
     visual.torch?.removeFromParent();
     visual.fire?.removeFromParent();
     visuals.delete(visual.id);
@@ -709,7 +724,13 @@ export async function createWorld(canvas, options = {}) {
     (valley?VALLEY_NODES:NODES).filter(n => n.kind !== 'garden').map(node => {
       const ring = new T.Mesh(nodeRingGeo, new T.MeshBasicMaterial({ color: ringColors[node.kind] || 0xf3d28b, side: T.DoubleSide, transparent: true, opacity: 0.72 }));
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(node.x, floor(node.x,node.z)+0.09, node.z);
+      if (valley && node.id === 'river_water') {
+        // Rest cleanly on the flat wooden water-dock landing deck (y = 0.46) instead of clipping the bank slope
+        ring.position.set(node.x + 0.35, 0.485, node.z - 0.28);
+        ring.scale.setScalar(0.62);
+      } else {
+        ring.position.set(node.x, floor(node.x,node.z)+0.09, node.z);
+      }
       scene.add(ring);
       return [node.id, ring];
     })
@@ -973,10 +994,72 @@ export async function createWorld(canvas, options = {}) {
     return g;
   }
 
+  const valleyHamletFires = [];
+  const valleyOutpostFires = [];
   if(valley){
-    for(const fire of OUTPOST_FIRES.slice(1)) makeSmallFire().position.set(fire.x,floor(fire.x,fire.z),fire.z);
-    addLocalLight("valley_camp","Lửa trại",VALLEY_CAMP_FIRE.x,1.1,VALLEY_CAMP_FIRE.z,0xff993d,22,12);
+    const valleyOutpostIds = new Set(['forest_fire', 'gorge_brazier', 'marsh_lantern', 'ruins_tripod']);
+    for (const light of LIGHT_INVENTORY) if (valleyOutpostIds.has(light.id)) light.extinguishInStorm = true;
+    for(const fire of OUTPOST_FIRES.slice(1)) {
+      const f = makeSmallFire();
+      f.position.set(fire.x,floor(fire.x,fire.z),fire.z);
+      valleyOutpostFires.push({ flame: f.userData.flame, seed: fire.x * 0.13 + fire.z * 0.17 });
+    }
+    addLocalLight("valley_camp","Lửa trại",VALLEY_CAMP_FIRE.x,1.1,VALLEY_CAMP_FIRE.z,0xff993d,22,12,{ extinguishInStorm: true });
+    // Warm radial halo texture for the 2 hamlet courtyard fires (reads warmly at night from afar and never clips sloped terrain).
+    const haloCanvas = document.createElement('canvas');
+    haloCanvas.width = haloCanvas.height = 64;
+    const hctx = haloCanvas.getContext('2d');
+    const hgrad = hctx.createRadialGradient(32, 32, 2, 32, 32, 32);
+    hgrad.addColorStop(0, 'rgba(255, 232, 156, 0.92)');
+    hgrad.addColorStop(0.35, 'rgba(255, 152, 52, 0.45)');
+    hgrad.addColorStop(1, 'rgba(255, 110, 24, 0)');
+    hctx.fillStyle = hgrad;
+    hctx.fillRect(0, 0, 64, 64);
+    const hamletHaloTex = new T.CanvasTexture(haloCanvas);
+    hamletHaloTex.colorSpace = T.SRGBColorSpace;
+    const hamletCoreGeo = new T.ConeGeometry(0.12, 0.34, 6);
+    const hamletCoreMat = new T.MeshBasicMaterial({ color: 0xffe47c });
+    const hamletPlinthGeo = new T.CylinderGeometry(0.56, 0.65, 0.36, 10);
+    const hamletPlinthMat = new T.MeshStandardMaterial({ color: 0x5c5750, roughness: 0.96, flatShading: true });
+    const hamletAshGeo = new T.CylinderGeometry(0.35, 0.38, 0.05, 10);
+    const hamletAshMat = new T.MeshStandardMaterial({ color: 0x2c2520, roughness: 1 });
+    const hamletEmberGeo = new T.CircleGeometry(0.28, 12);
+    hamletEmberGeo.rotateX(-Math.PI / 2);
+    const hamletEmberMat = new T.MeshBasicMaterial({ color: 0xff6a1f });
+    for (let i = 0; i < VALLEY_HAMLET_FIRES.length; i++) {
+      const fire = VALLEY_HAMLET_FIRES[i];
+      const g = makeSmallFire();
+      g.position.set(fire.x, floor(fire.x, fire.z), fire.z);
+      // Grounded stone-earth plinth so downhill stones stay anchored on sloped hamlet courtyards.
+      const plinth = new T.Mesh(hamletPlinthGeo, hamletPlinthMat);
+      plinth.position.y = -0.14;
+      plinth.receiveShadow = true;
+      const ash = new T.Mesh(hamletAshGeo, hamletAshMat);
+      ash.position.y = 0.04;
+      const embers = new T.Mesh(hamletEmberGeo, hamletEmberMat);
+      embers.position.y = 0.072;
+      const core = new T.Mesh(hamletCoreGeo, hamletCoreMat);
+      core.position.y = 0.30;
+      const haloMat = new T.SpriteMaterial({
+        map: hamletHaloTex,
+        transparent: true,
+        opacity: 0.45,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+      });
+      const halo = new T.Sprite(haloMat);
+      halo.position.y = 0.46;
+      halo.scale.set(2.4, 2.4, 1);
+      const tag = makeLabel(`🔥 ${fire.name}`, '#ffb347');
+      tag.position.set(0, 1.55, 0);
+      tag.scale.set(2.15, 0.40, 1);
+      g.add(plinth, ash, embers, core, halo, tag);
+      valleyHamletFires.push({ group: g, flame: g.userData.flame, core, embers, halo, haloMat, seed: i * 2.3 + 0.7 });
+      addLocalLight(fire.id, fire.name, fire.x, 1.15, fire.z, 0xff993d, 22, 14, { extinguishInStorm: true });
+    }
     for(const mine of VALLEY_MINES) addLocalLight(mine.id,mine.name,mine.x,2.18,mine.z,0xffb552,7,6);
+    const riverDockNode = VALLEY_NODES.find(n => n.id === 'river_water');
+    if (riverDockNode) addLocalLight('river_water_lantern', 'Đèn bến suối', riverDockNode.x, 1.9, riverDockNode.z, 0xffbe64, 9, 8);
     for(const light of LIGHT_INVENTORY) light.y+=floor(light.x,light.z);
   }
 
@@ -1139,14 +1222,194 @@ export async function createWorld(canvas, options = {}) {
       rescue: [0x6ef29e, 0xffd866],
       cure: [0x3fe8b8, 0x8efae0],
       amulet: [0xffc94a, 0xfff3a8],
+      praise: [0x82f5a6, 0xffe67a],
+      warn: [0xf2b25c, 0xffd28a],
+      rank: [0xffd966, 0xfff4b0],
+      build: [0x9ee0e8, 0xffe49e],
     }[kind] || [0x6ef29e, 0xffd866];
     b.ringMat.color.setHex(colors[0]);
     b.pillarMat.color.setHex(colors[1]);
     b.g.position.set(x, floor(x,z), z);
     b.age = 0;
-    b.duration = kind === 'amulet' ? 1.9 : 1.6;
+    b.duration = kind === 'amulet' || kind === 'rank' ? 1.85 : kind === 'warn' ? 1.05 : kind === 'praise' ? 1.25 : 1.55;
     b.active = true;
     b.g.visible = true;
+  }
+
+  // ---- 💬 Mood/Emotion Bubbles (cached shared textures, zero per-frame canvas work) ----
+  const MOOD_DEFS = {
+    praise: { icon: '😊', border: '#82f2a6', bg: 'rgba(18,46,28,0.92)' },
+    warn: { icon: '💭', border: '#f5b55e', bg: 'rgba(48,30,14,0.92)' },
+    sick: { icon: '🤒', border: '#9bf257', bg: 'rgba(26,40,18,0.92)' },
+    hungry: { icon: '🍖', border: '#f27b5c', bg: 'rgba(50,22,18,0.92)' },
+    thirsty: { icon: '💧', border: '#69c8ff', bg: 'rgba(18,34,48,0.92)' },
+    cold: { icon: '🥶', border: '#9ad8ff', bg: 'rgba(20,34,48,0.92)' },
+    tired: { icon: '💤', border: '#b8a6f7', bg: 'rgba(28,24,46,0.92)' },
+    help: { icon: '🤝', border: '#ffd66b', bg: 'rgba(44,34,18,0.9)' },
+    cozy: { icon: '🔥', border: '#ffab5c', bg: 'rgba(42,26,16,0.86)' },
+  };
+  const moodTextures = {};
+  function getMoodTexture(kind) {
+    if (moodTextures[kind]) return moodTextures[kind];
+    const def = MOOD_DEFS[kind] || MOOD_DEFS.praise;
+    const c = document.createElement('canvas');
+    c.width = 96;
+    c.height = 104;
+    const g = c.getContext('2d');
+    g.fillStyle = def.bg;
+    g.strokeStyle = def.border;
+    g.lineWidth = 4.5;
+    // Rounded bubble + small pointer tail
+    g.beginPath();
+    g.roundRect(10, 8, 76, 72, 24);
+    g.fill();
+    g.stroke();
+    g.beginPath();
+    g.moveTo(39, 78);
+    g.lineTo(48, 94);
+    g.lineTo(57, 78);
+    g.closePath();
+    g.fill();
+    g.beginPath();
+    g.moveTo(40, 80);
+    g.lineTo(48, 94);
+    g.lineTo(56, 80);
+    g.stroke();
+    g.font = '42px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(def.icon, 48, 45);
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    moodTextures[kind] = tex;
+    return tex;
+  }
+
+  // ---- ✨ Pooled 3D Floating Text Popups (+xu, Khen/Nhắc, thăng bậc, xây nhà...) ----
+  const POPUP_STYLES = {
+    coin: { bg: 'rgba(38,28,10,0.9)', border: '#ffd966', text: '#fff2b2' },
+    praise: { bg: 'rgba(18,48,28,0.92)', border: '#82f2a6', text: '#e6ffec' },
+    warn: { bg: 'rgba(52,32,14,0.92)', border: '#f5b55e', text: '#ffecd1' },
+    rank: { bg: 'rgba(48,34,8,0.94)', border: '#ffe066', text: '#fff8cc' },
+    build: { bg: 'rgba(20,38,44,0.9)', border: '#9ee0e8', text: '#ebfcff' },
+    cure: { bg: 'rgba(16,46,38,0.92)', border: '#66f0c8', text: '#dcfff4' },
+    bad: { bg: 'rgba(54,20,22,0.92)', border: '#f0786c', text: '#ffe2df' },
+    info: { bg: 'rgba(20,32,26,0.88)', border: '#c4d8c8', text: '#f4f0e4' },
+  };
+  const popupTexCache = new Map();
+  function getPopupTexture(text, styleName = 'info') {
+    const key = `${styleName}|${text}`;
+    const hit = popupTexCache.get(key);
+    if (hit) {
+      // Refresh LRU order
+      popupTexCache.delete(key);
+      popupTexCache.set(key, hit);
+      return hit;
+    }
+    const st = POPUP_STYLES[styleName] || POPUP_STYLES.info;
+    const c = document.createElement('canvas');
+    const g = c.getContext('2d');
+    const font = '700 30px "Segoe UI", system-ui, sans-serif';
+    g.font = font;
+    const tw = Math.ceil(g.measureText(text).width);
+    const w = Math.max(128, Math.min(460, tw + 44));
+    const h = 62;
+    c.width = w;
+    c.height = h;
+    g.font = font;
+    g.fillStyle = st.bg;
+    g.strokeStyle = st.border;
+    g.lineWidth = 4;
+    g.beginPath();
+    g.roundRect(4, 5, w - 8, h - 10, 24);
+    g.fill();
+    g.stroke();
+    g.fillStyle = st.text;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    const maxW = w - 30;
+    if (tw > maxW) g.font = `700 ${Math.max(18, Math.floor(30 * maxW / tw))}px "Segoe UI", system-ui, sans-serif`;
+    g.fillText(text, w / 2, h / 2 + 1);
+    const tex = new T.CanvasTexture(c);
+    tex.colorSpace = T.SRGBColorSpace;
+    const entry = { tex, w: (w / h) * 0.72, h: 0.72 };
+    popupTexCache.set(key, entry);
+    if (popupTexCache.size > 48) {
+      const oldestKey = popupTexCache.keys().next().value;
+      const oldest = popupTexCache.get(oldestKey);
+      popupTexCache.delete(oldestKey);
+      oldest?.tex?.dispose();
+    }
+    return entry;
+  }
+
+  const popupPool = Array.from({ length: 18 }, () => {
+    const mat = new T.SpriteMaterial({ transparent: true, depthWrite: false, depthTest: false, fog: false, opacity: 0 });
+    const sprite = new T.Sprite(mat);
+    sprite.visible = false;
+    sprite.renderOrder = 12;
+    scene.add(sprite);
+    return { sprite, mat, active: false, age: 0, duration: 1.85, npcId: null, x: 0, z: 0, baseY: 3.15, stackY: 0, baseW: 2, baseH: 0.72 };
+  });
+
+  function spawnPopup(target, text, style = 'info', duration = 1.85) {
+    if (!text) return;
+    let npcId = null;
+    let x = 0;
+    let z = 0;
+    if (typeof target === 'number') {
+      npcId = target;
+      const v = visuals.get(npcId);
+      if (!v) return;
+      x = v.root.position.x;
+      z = v.root.position.z;
+    } else if (target && Number.isFinite(target.x) && Number.isFinite(target.z)) {
+      x = target.x;
+      z = target.z;
+    } else {
+      return;
+    }
+    // Avoid overlapping multiple recent popups on the same NPC
+    let stack = 0;
+    if (npcId != null) {
+      for (const p of popupPool) {
+        if (p.active && p.npcId === npcId && p.age < 0.9) stack++;
+      }
+    }
+    let slot = popupPool.find(p => !p.active);
+    if (!slot) {
+      slot = popupPool.reduce((oldest, p) => (p.age > oldest.age ? p : oldest), popupPool[0]);
+    }
+    const texEntry = getPopupTexture(text, style);
+    slot.mat.map = texEntry.tex;
+    slot.mat.needsUpdate = true;
+    slot.mat.opacity = 1;
+    slot.active = true;
+    slot.age = 0;
+    slot.duration = duration;
+    slot.npcId = npcId;
+    slot.x = x;
+    slot.z = z;
+    slot.baseY = 3.15;
+    slot.stackY = Math.min(3, stack) * 0.56;
+    slot.baseW = texEntry.w;
+    slot.baseH = texEntry.h;
+    slot.sprite.scale.set(slot.baseW * 0.6, slot.baseH * 0.6, 1);
+    slot.sprite.position.set(x, floor(x, z) + slot.baseY + slot.stackY, z);
+    slot.sprite.visible = true;
+  }
+
+  function triggerReaction(npcId, kind = 'praise', popupText = '', burstKind = null) {
+    const v = visuals.get(npcId);
+    if (!v) return;
+    if (kind === 'praise' || kind === 'warn') {
+      v.reactKind = kind;
+      v.reactTimer = kind === 'praise' ? 3.5 : 3.2;
+      v.reactAnim = kind === 'praise' ? 1.15 : 0.9;
+    }
+    const bKind = burstKind || (kind === 'praise' || kind === 'warn' || kind === 'rank' || kind === 'build' ? kind : null);
+    if (bKind) spawnBurst(v.root.position.x, v.root.position.z, bKind);
+    if (popupText) spawnPopup(npcId, popupText, kind === 'warn' ? 'warn' : kind === 'rank' ? 'rank' : kind === 'build' ? 'build' : 'praise', 2.05);
   }
 
   // Drifting leaves & solar orb
@@ -1162,7 +1425,15 @@ export async function createWorld(canvas, options = {}) {
   const orb = new T.Mesh(new T.SphereGeometry(2.5, 20, 14), new T.MeshBasicMaterial({ color: 0xffda88, fog: false }));
   scene.add(orb);
 
-  const biomeById = new Map(BIOMES.map(b => [b.id, b]));
+  const biomeById = new Map(
+    valley
+      ? [
+          ['lake_camp', { id: 'lake_camp', x: 0, z: 8 }],
+          ...['deep_forest', 'rocky_gorge', 'reed_marsh', 'ancient_ruins']
+            .map(id => [id, VALLEY_BIOMES.find(b => b.id === id) || BIOMES.find(b => b.id === id)]),
+        ]
+      : BIOMES.map(b => [b.id, b])
+  );
   let yaw = -0.105;
   let pitch = 0.44;
   let dist = 34;
@@ -1175,6 +1446,9 @@ export async function createWorld(canvas, options = {}) {
   let fpBaseHeading = 0;
   let fpLookYaw = 0;
   let fpLookPitch = -0.05;
+  let fpDesiredPitch = -0.05;
+  let fpAutoReturnDelay = 0;
+  let fpUserLooked = false;
   let fpTargetFov = 68;
   let fpCurrentFov = 38;
   let fpEyeY = 1.68;
@@ -1237,7 +1511,12 @@ export async function createWorld(canvas, options = {}) {
       return;
     }
     const nextId = Number(target.id) || 0;
-    if (cameraTarget.mode !== 'npc' || cameraTarget.id !== nextId) fpSnapHeading = true;
+    if (cameraTarget.mode !== 'npc' || cameraTarget.id !== nextId) {
+      fpSnapHeading = true;
+      fpLookYaw = 0;
+      fpAutoReturnDelay = 0;
+      fpUserLooked = false;
+    }
     cameraTarget = { mode: 'npc', id: nextId };
     biomeFlyGoal = null;
     dist = Math.min(dist, 26);
@@ -1249,6 +1528,9 @@ export async function createWorld(canvas, options = {}) {
     if (next && !firstPerson) {
       fpLookYaw = 0;
       fpLookPitch = -0.05;
+      fpDesiredPitch = -0.05;
+      fpAutoReturnDelay = 0;
+      fpUserLooked = false;
       fpSnapHeading = true;
       snapNextFrame = true;
     }
@@ -1260,11 +1542,15 @@ export async function createWorld(canvas, options = {}) {
     if (!firstPerson || !dt) return;
     fpLookYaw += dyaw * 2.1 * dt;
     fpLookPitch = Math.max(-0.68, Math.min(0.58, fpLookPitch + dpitch * 1.45 * dt));
+    fpAutoReturnDelay = 1.5;
+    fpUserLooked = true;
   }
 
   function recenterFirstPerson() {
     fpLookYaw = 0;
-    fpLookPitch = -0.05;
+    fpLookPitch = fpDesiredPitch;
+    fpAutoReturnDelay = 0;
+    fpUserLooked = false;
   }
 
   function panCamera(forward, right, dt) {
@@ -1412,6 +1698,9 @@ export async function createWorld(canvas, options = {}) {
         visual.amulet.visible = false;
         visual.sickFx.visible = false;
         visual.assistRing.visible = false;
+        visual.moodSprite.visible = false;
+        visual.reactTimer = 0;
+        visual.reactAnim = 0;
         visual.wasSick = false;
         visual.hadAmulet = false;
         hitbox.position.y = -60;
@@ -1472,21 +1761,36 @@ export async function createWorld(canvas, options = {}) {
         if (joint) joint.rotation.z = ease(joint.rotation.z, rest[name] + offset, 11, dt);
       };
 
+      if (visual.reactTimer > 0) {
+        visual.reactTimer = Math.max(0, visual.reactTimer - dt);
+        if (visual.reactTimer === 0) visual.reactKind = null;
+      }
+      if (visual.reactAnim > 0) visual.reactAnim = Math.max(0, visual.reactAnim - dt);
+      const praiseHop = visual.reactKind === 'praise' && visual.reactAnim > 0
+        ? Math.sin((1 - visual.reactAnim / 1.15) * Math.PI * 2) * 0.24 * (visual.reactAnim / 1.15)
+        : 0;
+      const praiseWave = visual.reactKind === 'praise' && visual.reactAnim > 0
+        ? Math.sin((1 - visual.reactAnim / 1.15) * Math.PI) * 0.85
+        : 0;
+      const warnNod = visual.reactKind === 'warn' && visual.reactAnim > 0
+        ? -Math.abs(Math.sin((1 - visual.reactAnim / 0.9) * Math.PI * 2)) * 0.26
+        : 0;
+
       root.position.x = npc.x;
       root.position.z = npc.z;
       root.rotation.set(0, -npc.heading, 0);
       visual.placed = true;
-      root.position.y = ease(root.position.y, floor(root.position.x,root.position.z)+0.08 + (actuallyMoving ? Math.abs(cycle) * 0.04 * moveFactor : working && !resting ? 0.008 * reach : 0), 10, dt);
+      root.position.y = ease(root.position.y, floor(root.position.x,root.position.z)+0.08 + Math.max(0, praiseHop) + (actuallyMoving ? Math.abs(cycle) * 0.04 * moveFactor : working && !resting ? 0.008 * reach : 0), 12, dt);
       hitbox.position.set(root.position.x, root.position.y+1.25, root.position.z);
       if (joints.Chest) joints.Chest.position.y = ease(joints.Chest.position.y, actuallyMoving ? 0.13 * Math.abs(cycle) * moveFactor : 0.08 * cycle, 6, dt);
       limb('Chest', actuallyMoving ? -0.055 * moveFactor : working && !resting ? -0.085 : 0.012 * cycle);
-      limb('Head', actuallyMoving ? 0.025 * cycle * moveFactor : working ? -0.035 : 0.018 * cycle);
+      limb('Head', (actuallyMoving ? 0.025 * cycle * moveFactor : working ? -0.035 : 0.018 * cycle) + warnNod);
       limb('Leg Near', actuallyMoving ? 0.48 * cycle * moveFactor : working && !resting ? 0.055 * reach : 0);
       limb('Leg Far', actuallyMoving ? -0.48 * cycle * moveFactor : working && !resting ? -0.055 * reach : 0);
       limb('Knee Near', actuallyMoving ? -0.25 * Math.max(0, -cycle) * moveFactor : 0);
       limb('Knee Far', actuallyMoving ? -0.25 * Math.max(0, cycle) * moveFactor : 0);
       const workReach = working && !resting ? 0.48 + 0.13 * reach : 0;
-      limb('Arm Far', actuallyMoving ? 0.32 * cycle * moveFactor : workReach);
+      limb('Arm Far', (actuallyMoving ? 0.32 * cycle * moveFactor : workReach) + praiseWave);
       limb('Elbow Far', actuallyMoving ? 0.14 * Math.max(0, cycle) * moveFactor : working && !resting ? 0.2 : 0);
       if (visual.bucket && joints.Chest && joints['Arm Near'] && joints['Elbow Near']) {
         limb('Arm Near', 0);
@@ -1497,10 +1801,42 @@ export async function createWorld(canvas, options = {}) {
           .multiply(joints['Elbow Near'].quaternion)
           .invert();
       } else {
-        limb('Arm Near', actuallyMoving ? -0.32 * cycle * moveFactor : working && !resting ? 0.24 - 0.1 * reach : 0);
+        limb('Arm Near', (actuallyMoving ? -0.32 * cycle * moveFactor : working && !resting ? 0.24 - 0.1 * reach : 0) + praiseWave * 0.85);
         limb('Elbow Near', actuallyMoving ? 0.14 * Math.max(0, -cycle) * moveFactor : working && !resting ? 0.15 : 0);
       }
       if (visual.pouch) visual.pouch.rotation.z = ease(visual.pouch.rotation.z, actuallyMoving ? 0.07 * cycle * moveFactor : 0.015 * cycle, 7, dt);
+
+      // Compact emotion / need bubble above head (only when reacting, urgent need, helping, or nearby cozy rest)
+      const dCam = Math.hypot(npc.x - focus.x, npc.z - focus.z);
+      const priorityNpc = npc.id === ownNpcId || (cameraTarget.mode === 'npc' && npc.id === cameraTarget.id);
+      const maxMoodDist = priorityNpc ? 78 : 46;
+      let mood = null;
+      if (visual.reactTimer > 0 && visual.reactKind) mood = visual.reactKind;
+      else if (npc.sick) mood = 'sick';
+      else if ((npc.hunger ?? 100) < 26) mood = 'hungry';
+      else if ((npc.thirst ?? 100) < 26) mood = 'thirsty';
+      else if ((npc.warmth ?? 100) < 26) mood = 'cold';
+      else if ((npc.energy ?? 100) < 22) mood = 'tired';
+      else if (helping) mood = 'help';
+      else if (resting && dCam < 30) mood = 'cozy';
+
+      const hideInFpv = firstPerson && cameraTarget.mode === 'npc' && npc.id === cameraTarget.id;
+      if (mood && !hideInFpv && dCam < maxMoodDist) {
+        if (visual.moodKind !== mood) {
+          visual.moodKind = mood;
+          visual.moodSprite.material.map = getMoodTexture(mood);
+          visual.moodSprite.material.needsUpdate = true;
+        }
+        visual.moodSprite.visible = true;
+        const distFade = dCam > maxMoodDist - 12 ? Math.max(0, (maxMoodDist - dCam) / 12) : 1;
+        const bob = Math.sin(elapsed * 3.4 + npc.id * 1.3) * 0.07;
+        const reactBoost = visual.reactTimer > 0 ? 1.12 + 0.06 * Math.sin(elapsed * 7) : 1;
+        visual.moodSprite.material.opacity = 0.94 * distFade;
+        visual.moodSprite.scale.set(0.86 * reactBoost, 0.94 * reactBoost, 1);
+        visual.moodSprite.position.set(root.position.x, root.position.y + 2.42 + bob, root.position.z);
+      } else {
+        visual.moodSprite.visible = false;
+      }
     }
 
     // Active rescue & clinic healing links (glowing arc + target ring + rising sparkles)
@@ -1575,6 +1911,34 @@ export async function createWorld(canvas, options = {}) {
         b.orbs[k].position.set(Math.cos(a) * r, 0.35 + t * 2.7, Math.sin(a) * r);
         b.orbs[k].scale.setScalar(1.2 * fade);
       }
+    }
+
+    // Pooled 3D floating text popups
+    for (const p of popupPool) {
+      if (!p.active) continue;
+      p.age += dt;
+      if (p.age >= p.duration) {
+        p.active = false;
+        p.sprite.visible = false;
+        continue;
+      }
+      const hidePop = firstPerson && cameraTarget.mode === 'npc' && p.npcId != null && p.npcId === cameraTarget.id;
+      p.sprite.visible = !hidePop;
+      if (hidePop) continue;
+      if (p.npcId != null) {
+        const v = visuals.get(p.npcId);
+        if (v && v.root.visible) {
+          p.x = v.root.position.x;
+          p.z = v.root.position.z;
+        }
+      }
+      const t = p.age / p.duration;
+      const easeOut = 1 - (1 - t) * (1 - t);
+      const popIn = t < 0.12 ? 0.58 + (t / 0.12) * 0.5 : t < 0.22 ? 1.08 - ((t - 0.12) / 0.1) * 0.08 : 1;
+      const fade = t > 0.65 ? Math.max(0, 1 - (t - 0.65) / 0.35) : 1;
+      p.mat.opacity = fade;
+      p.sprite.scale.set(p.baseW * popIn, p.baseH * popIn, 1);
+      p.sprite.position.set(p.x, floor(p.x, p.z) + p.baseY + p.stackY + easeOut * 1.55, p.z);
     }
 
     // ❄️ Winter snowfall, 🤒 Plague miasma spores, 🌧 Flood/Storm rain
@@ -1710,7 +2074,7 @@ export async function createWorld(canvas, options = {}) {
     if (lockedNpc) {
       const follow = 1 - Math.exp(-(activeFpv ? 14 : 8) * Math.max(0, dt));
       if (snapNextFrame) {
-        focus.set(lockedNpc.x, 1.45, lockedNpc.z);
+        focus.set(lockedNpc.x, floor(lockedNpc.x, lockedNpc.z) + 1.45, lockedNpc.z);
         snapNextFrame = false;
       } else {
         focus.x += (lockedNpc.x - focus.x) * follow;
@@ -1755,14 +2119,57 @@ export async function createWorld(canvas, options = {}) {
       const walking = motion === 'walk' && (lockedNpc.moveSpeed === undefined || lockedNpc.moveSpeed > 0.35);
       const moveFactor = walking ? Math.min(1, Math.max(0.35, (lockedNpc.moveSpeed ?? 3.6) / 3.4)) : 0;
       const resting = motion === 'work' && lockedNpc.task === 'eat_drink_rest';
-      const targetEyeY = floor(lockedNpc.x,lockedNpc.z)+(resting ? 1.32 : 1.68);
-      fpEyeY = ease(fpEyeY, targetEyeY, 7, dt);
+      const npcFloor = floor(lockedNpc.x, lockedNpc.z);
+      const targetEyeY = npcFloor + (resting ? 1.32 : 1.68);
+      if (fpSnapHeading) {
+        fpEyeY = targetEyeY;
+      } else {
+        fpEyeY = ease(fpEyeY, targetEyeY, 7, dt);
+      }
+
+      const hasLook = Number.isFinite(lockedNpc.lookX) && Number.isFinite(lockedNpc.lookZ);
+      const lookDx = hasLook ? lockedNpc.lookX - lockedNpc.x : 0;
+      const lookDz = hasLook ? lockedNpc.lookZ - lockedNpc.z : 0;
+      const lookDist = hasLook ? Math.hypot(lookDx, lookDz) : 0;
+      const useLookPoint = hasLook && lookDist > 0.6;
+      const targetHeading = useLookPoint ? Math.atan2(lookDz, lookDx) : lockedNpc.heading;
+
+      let desiredPitch = -0.05;
+      if (motion === 'work' && useLookPoint) {
+        const lookFloor = floor(lockedNpc.lookX, lockedNpc.lookZ);
+        const maxWorkPitch = lookFloor > npcFloor + 0.25 ? 0.18 : -0.05;
+        desiredPitch = Math.max(-0.45, Math.min(maxWorkPitch, Math.atan2((lookFloor + 0.6) - fpEyeY, lookDist)));
+      } else if (valley && useLookPoint) {
+        const lookFloor = floor(lockedNpc.lookX, lockedNpc.lookZ);
+        desiredPitch = Math.max(-0.32, Math.min(0.22, Math.atan2((lookFloor + 1.45) - (npcFloor + 1.68), lookDist)));
+      }
+      fpDesiredPitch = desiredPitch;
 
       if (fpSnapHeading) {
-        fpBaseHeading = lockedNpc.heading;
+        fpBaseHeading = targetHeading;
+        fpLookPitch = desiredPitch;
         fpSnapHeading = false;
       } else {
-        fpBaseHeading = easeAngle(fpBaseHeading, lockedNpc.heading, 6.5, dt);
+        fpBaseHeading = easeAngle(fpBaseHeading, targetHeading, 6.5, dt);
+      }
+
+      if (dragging) {
+        fpAutoReturnDelay = Math.max(fpAutoReturnDelay, 0.25);
+      } else if (fpAutoReturnDelay > 0) {
+        fpAutoReturnDelay = Math.max(0, fpAutoReturnDelay - dt);
+      } else {
+        if (Math.abs(fpLookYaw) > 0.0005) {
+          fpLookYaw = Math.atan2(Math.sin(fpLookYaw), Math.cos(fpLookYaw));
+          fpLookYaw = ease(fpLookYaw, 0, 2.5, dt);
+          if (Math.abs(fpLookYaw) < 0.001) fpLookYaw = 0;
+        } else {
+          fpLookYaw = 0;
+        }
+        const pitchRate = fpUserLooked ? 2.5 : 4.2;
+        fpLookPitch = ease(fpLookPitch, desiredPitch, pitchRate, dt);
+        if (fpUserLooked && fpLookYaw === 0 && Math.abs(fpLookPitch - desiredPitch) < 0.008) {
+          fpUserLooked = false;
+        }
       }
 
       const lookHeading = fpBaseHeading + fpLookYaw;
@@ -1775,9 +2182,9 @@ export async function createWorld(canvas, options = {}) {
       const bobSide = reduceMotion ? 0 : (walking ? Math.cos(stepPhase) * 0.026 * moveFactor : 0);
 
       camera.position.set(
-        focus.x + Math.cos(lockedNpc.heading) * 0.14 + rx * bobSide,
+        focus.x + Math.cos(fpBaseHeading) * 0.14 + rx * bobSide,
         fpEyeY + bobY,
-        focus.z + Math.sin(lockedNpc.heading) * 0.14 + rz * bobSide
+        focus.z + Math.sin(fpBaseHeading) * 0.14 + rz * bobSide
       );
       const cosP = Math.cos(fpLookPitch);
       const sinP = Math.sin(fpLookPitch);
@@ -1845,6 +2252,29 @@ export async function createWorld(canvas, options = {}) {
     orb.position.set(115 * Math.cos(angle), 110 * Math.sin(angle), -25);
     orb.visible = daylight > 0.05;
 
+    for (const ofire of valleyOutpostFires) {
+      ofire.flame.visible = !isStorm;
+      if (!isStorm) ofire.flame.scale.set(1, 0.85 + 0.25 * Math.sin(elapsed * 11 + ofire.seed), 1);
+    }
+    for (const hf of valleyHamletFires) {
+      const lit = !isStorm;
+      hf.flame.visible = lit;
+      hf.core.visible = lit;
+      hf.embers.visible = lit;
+      hf.halo.visible = lit;
+      if (lit) {
+        const s = hf.seed;
+        const fy = 0.84 + 0.24 * Math.sin(elapsed * 11 + s) + 0.08 * Math.cos(elapsed * 17 + s);
+        const fx = 0.94 + 0.08 * Math.sin(elapsed * 9 + s);
+        hf.flame.scale.set(fx, fy, fx);
+        hf.core.scale.set(0.92 + 0.1 * Math.cos(elapsed * 13 + s), 0.85 + 0.28 * Math.sin(elapsed * 14 + s + 1), 0.92 + 0.1 * Math.cos(elapsed * 13 + s));
+        const nightBoost = 0.22 + 0.62 * (1 - daylight);
+        hf.haloMat.opacity = nightBoost * (0.9 + 0.1 * Math.sin(elapsed * 8 + s));
+        const hs = (2.1 + 1.15 * (1 - daylight)) * (0.96 + 0.05 * Math.sin(elapsed * 7 + s));
+        hf.halo.scale.set(hs, hs, 1);
+      }
+    }
+
     const flicker = 1 + 0.15 * Math.sin(elapsed * 9) + 0.07 * Math.sin(elapsed * 15);
     let b0 = null,
       b0d = Infinity,
@@ -1852,8 +2282,13 @@ export async function createWorld(canvas, options = {}) {
       b1d = Infinity;
     for (let i = 0; i < LIGHT_INVENTORY.length; i++) {
       const e = LIGHT_INVENTORY[i];
-      e.intensity = e.id === 'camp_fire' ? e.baseIntensity * flicker : e.baseIntensity * (0.4 + 0.8 * (1 - daylight) + (isStorm ? 0.4 : 0)) * flicker;
+      e.intensity = (e.extinguishInStorm && isStorm)
+        ? 0
+        : e.id === 'camp_fire'
+          ? e.baseIntensity * flicker
+          : e.baseIntensity * (0.4 + 0.8 * (1 - daylight) + (isStorm ? 0.4 : 0)) * flicker;
       e.light = null;
+      if (e.intensity <= 0) continue;
       const dx = e.x - focus.x;
       const dz = e.z - focus.z;
       const d2 = dx * dx + dz * dz;
@@ -1939,12 +2374,18 @@ export async function createWorld(canvas, options = {}) {
       if (firstPerson) {
         fpLookYaw -= dx * 0.0055;
         fpLookPitch = Math.max(-0.68, Math.min(0.58, fpLookPitch + dy * 0.0045));
+        fpAutoReturnDelay = 1.5;
+        fpUserLooked = true;
       } else {
         yaw -= dx * 0.006;
         pitch = Math.max(0.13, Math.min(1.43, pitch + dy * 0.004));
       }
       dragging.x = event.clientX;
       dragging.y = event.clientY;
+      if (!dragging.notified && Math.hypot(event.clientX - dragging.startX, event.clientY - dragging.startY) >= 8) {
+        dragging.notified = true;
+        options?.onCameraInteract?.('rotate');
+      }
       options?.onHover?.(null);
     } else if (!(event.buttons & 1)) {
       // Hover: characters show their name; wolves show a warning.
@@ -1984,6 +2425,7 @@ export async function createWorld(canvas, options = {}) {
   );
 
   function changeZoom(ratio) {
+    options?.onCameraInteract?.('zoom');
     if (firstPerson) {
       fpTargetFov = Math.max(52, Math.min(82, fpTargetFov * ratio));
       return;
@@ -2027,6 +2469,8 @@ export async function createWorld(canvas, options = {}) {
         : { x: focus.x, z: focus.z, yaw, dist: camDist, firstPerson: false };
     },
     setOwnNpc: id => { ownNpcId = id; },
+    spawnPopup,
+    triggerReaction,
     getCameraTarget: () => ({ ...cameraTarget }),
     setYaw,
     getStats,

@@ -1,5 +1,5 @@
 import {
-  BIOMES, ACTION_LABELS, hazardsAt, ROCKSLIDE_BLOCK, FEEDBACK_WEIGHT,
+  BIOMES, VALLEY_BIOMES, getBiomeAt, ACTION_LABELS, hazardsAt, ROCKSLIDE_BLOCK, FEEDBACK_WEIGHT,
   gameClock, describeState, rollingAverageReward, hazardRadius, currentQRow, currentStateKey,
   ambientTemp, houseLevel, capacityOf, HOUSE_LEVELS, N_FEATURES, isPolluted, NODES,
   leaderboard, sellPrice, buyPrice, STOCK_KEYS, STOCK_NAMES, MARKET_CAP, CENTER_SEATS,
@@ -8,12 +8,17 @@ import {
   SKILL_INFO, isNewcomer, SPOIL_RATES, ECONOMY, skillsOn, formatCoins, coinsOf,
   MASTERY, masteryRank, PERKS, RECIPES, canCraft, SKILL_KEYS,
   DISASTER_DEFS, isDisasterActive, canRunClinic, tripRationsCap, TRIP_RATIONS, plotsAt, CLINIC_RULES,
+  firesAt, daylightAt, VALLEY_PONDS,
 } from '../shared/sim.mjs';
 import { drawMap, mapToWorld, MAP_LEGEND } from './minimap.mjs';
 import { SPEED_STEPS, FEEDBACK_DELTA } from '../shared/commands.mjs';
 import { createWorld } from './world.mjs';
+import { createVillageAudio } from './village-audio.mjs';
+import { createTutorialUi } from './tutorial-ui.mjs';
 import { createSession, isOfflineMode } from './session.mjs';
 import { setAuthMap, ensureLoggedIn, chooseEntrySetup, currentUser, logout, buildSkillPicker, PLAYER_SKILLS } from './auth.mjs';
+import { MENU_MAPS, MENU_TABS, TUTORIAL_MODE, availableModes, launchUrl, parseLaunch, menuUrl } from '../shared/menu.mjs';
+import { normalizeTutorialProgress, tutorialChapters, tutorialOpenChapter, tutorialReset, tutorialShow } from '../shared/tutorial.mjs';
 
 const $ = selector => document.querySelector(selector);
 const keys = new Set();
@@ -30,20 +35,604 @@ let lockedNpcId = null;
 let firstPersonActive = false;
 let sessionRef = null; // set once the session exists (world callbacks may fire before)
 let uiReady = false; // the HUD is built (hover events can come while the page is still loading)
+let tutorialUi = null;
 
 /** Players can only follow their own character; the admin (and offline play) can watch anyone. */
 const canWatch = id => Boolean(sessionRef) && (sessionRef.isAdmin || (sessionRef.myAgentId != null && id === sessionRef.myAgentId));
 
-// Start loading the 3D scene right away (it loads behind the login screen).
+const TUTORIAL_STORAGE_KEY = 'mindstead.tutorial';
+const TUTORIAL_UI_KEY = 'mindstead.tutorial.ui';
+const MAP_BY_ID = new Map(MENU_MAPS.map(m => [m.id, m]));
+
+function loadTutorialProgress() {
+  try {
+    const raw = localStorage.getItem(TUTORIAL_STORAGE_KEY);
+    return normalizeTutorialProgress(raw ? JSON.parse(raw) : null);
+  } catch {
+    return normalizeTutorialProgress(null);
+  }
+}
+
+function saveTutorialProgress(progress, uiState = null) {
+  try {
+    localStorage.setItem(TUTORIAL_STORAGE_KEY, JSON.stringify(progress));
+    if (uiState) localStorage.setItem(TUTORIAL_UI_KEY, JSON.stringify(uiState));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function goToMenu(tab = '') {
+  sessionRef?.save?.(true);
+  const base = menuUrl(location.search);
+  const target = location.protocol === 'file:' && base === './' ? location.pathname : base;
+  location.href = tab ? `${target}#tab=${encodeURIComponent(tab)}` : target;
+}
+
+function navigateLaunch(opts) {
+  const url = launchUrl(opts, location.search);
+  if (url) location.href = url;
+}
+
+async function fetchMenuSummary() {
+  if (!online) return null;
+  try {
+    const res = await fetch('/api/menu', { credentials: 'same-origin' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function openMainMenu({ user }) {
+  const overlay = $('#main-menu');
+  const userPillEl = $('#menu-user-pill');
+  const logoutBtn = $('#menu-logout');
+  const tabsEl = $('#menu-tabs');
+  const bodyEl = $('#menu-body');
+
+  if (online && user) {
+    userPillEl.textContent = `${user.name}${user.admin ? ' · Admin' : ''}`;
+    userPillEl.classList.add('online');
+    logoutBtn.hidden = false;
+    logoutBtn.onclick = () => logout();
+  } else {
+    userPillEl.textContent = '💻 Chơi đơn (ngoại tuyến)';
+    userPillEl.classList.remove('online');
+    logoutBtn.hidden = true;
+  }
+
+  const hashTab = new URLSearchParams(location.hash.replace(/^#/, '')).get('tab');
+  let activeTab = MENU_TABS.some(t => t.id === hashTab) ? hashTab : 'play';
+  const modes = availableModes(online);
+  let selectedModeId = modes.find(m => !m.disabled)?.id || 'village';
+  let selectedPlayMap = MENU_MAPS[0]?.id || 'lake';
+  let selectedTutMap = TUTORIAL_MODE.maps[0] || 'lake';
+  let summary = null;
+  const tutProgress = loadTutorialProgress();
+
+  const renderTabs = () => {
+    const chs = tutorialChapters(tutProgress, true);
+    const done = chs.reduce((a, c) => a + c.done, 0);
+    const total = chs.reduce((a, c) => a + c.total, 0);
+    tabsEl.replaceChildren(
+      ...MENU_TABS.map(tab => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'menu-tab';
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(tab.id === activeTab));
+        btn.dataset.menuTab = tab.id;
+        btn.textContent = `${tab.icon} ${tab.name}`;
+        if (tab.soon) {
+          const badge = document.createElement('span');
+          badge.className = 'menu-tab-badge soon';
+          badge.textContent = 'Sắp có';
+          btn.append(badge);
+        } else if (tab.id === 'tutorial') {
+          const badge = document.createElement('span');
+          badge.className = `menu-tab-badge ${tutProgress.finished ? 'done' : done === 0 ? 'new' : ''}`;
+          badge.textContent = tutProgress.finished ? '✓ Xong' : done === 0 ? 'Nên thử' : `${done}/${total}`;
+          btn.append(badge);
+        }
+        btn.addEventListener('click', () => {
+          activeTab = tab.id;
+          renderMenu();
+        });
+        return btn;
+      })
+    );
+  };
+
+  const makeMapCards = (mapIds, currentMapId, { onSelect, onLaunch, showLive = false }) => {
+    const grid = document.createElement('div');
+    grid.className = 'menu-map-grid';
+    for (const id of mapIds) {
+      const m = MAP_BY_ID.get(id);
+      if (!m) continue;
+      const live = showLive ? summary?.maps?.[id] : null;
+      const selected = id === currentMapId;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'menu-map-card';
+      card.dataset.mapId = id;
+      card.setAttribute('aria-pressed', String(selected));
+
+      const thumb = document.createElement('div');
+      thumb.className = 'menu-map-thumb';
+      const img = document.createElement('img');
+      img.src = m.preview;
+      img.alt = m.name;
+      thumb.append(img);
+
+      const pill = document.createElement('span');
+      pill.className = 'menu-map-pill';
+      if (live) pill.textContent = `● ${live.players} người online · Ngày ${live.day}`;
+      else pill.textContent = showLive ? (online ? 'Đang tải…' : 'Chơi đơn') : '🌿 Làng tập sự';
+      thumb.append(pill);
+
+      if (selected) {
+        const chk = document.createElement('span');
+        chk.className = 'menu-map-check';
+        chk.textContent = '✓ Đang chọn';
+        thumb.append(chk);
+      }
+
+      const info = document.createElement('div');
+      info.className = 'menu-map-info';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'menu-map-name';
+      nameEl.textContent = m.name;
+      const blurbEl = document.createElement('p');
+      blurbEl.className = 'menu-map-blurb';
+      blurbEl.textContent = m.blurb;
+      info.append(nameEl, blurbEl);
+
+      if (showLive) {
+        const agentEl = document.createElement('div');
+        agentEl.className = 'menu-map-agent';
+        if (!online) {
+          agentEl.classList.add('muted');
+          agentEl.textContent = '💾 Tự động lưu trên trình duyệt này';
+        } else if (summary?.user?.admin || user?.admin) {
+          agentEl.textContent = '👑 Tài khoản quản trị viên';
+        } else if (live?.hasAgent) {
+          if (live.alive) {
+            const skillPart = [live.skillIcon, live.skillName].filter(Boolean).join(' ');
+            const rankPart = [live.rankIcon, live.rankName].filter(Boolean).join(' ');
+            agentEl.textContent = `★ Nhân vật của bạn: ${skillPart || 'Dân làng'}${rankPart ? ` · ${rankPart}` : ''}`;
+          } else {
+            agentEl.classList.add('dead');
+            agentEl.textContent = '☠ Nhân vật của bạn đã mất · Vào để sống lại';
+          }
+        } else if (live) {
+          agentEl.classList.add('muted');
+          agentEl.textContent = '✨ Chưa có nhân vật ở bản đồ này';
+        } else {
+          agentEl.classList.add('muted');
+          agentEl.textContent = 'Đang lấy thông tin bản đồ…';
+        }
+        info.append(agentEl);
+      }
+
+      card.append(thumb, info);
+      card.addEventListener('click', () => onSelect(id));
+      if (onLaunch) card.addEventListener('dblclick', () => onLaunch(id));
+      grid.append(card);
+    }
+    return grid;
+  };
+
+  const renderPlayTab = () => {
+    const nodes = [];
+    if (!tutProgress.finished) {
+      const banner = document.createElement('div');
+      banner.className = 'menu-newbie';
+      const p = document.createElement('p');
+      p.innerHTML = '🌱 <strong>Người mới tới Mindstead?</strong> Hãy thử <strong>Làng tập sự riêng</strong> (khoảng 5 phút, trời yên, không sói) để quen cách nhìn làng và dạy nhân vật trước khi vào làng thật.';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'menu-try-tut';
+      btn.textContent = '❓ Vào Hướng dẫn →';
+      btn.addEventListener('click', () => {
+        activeTab = 'tutorial';
+        renderMenu();
+      });
+      banner.append(p, btn);
+      nodes.push(banner);
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'menu-play-grid';
+
+    // Left: Mode selector
+    const leftCol = document.createElement('div');
+    const leftLabel = document.createElement('p');
+    leftLabel.className = 'menu-sec-label';
+    leftLabel.textContent = 'Chọn chế độ chơi';
+    const modeList = document.createElement('div');
+    modeList.className = 'menu-mode-list';
+    for (const m of modes) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'menu-mode-card';
+      card.dataset.modeId = m.id;
+      card.disabled = Boolean(m.disabled);
+      card.setAttribute('aria-pressed', String(m.id === selectedModeId));
+
+      const top = document.createElement('div');
+      top.className = 'menu-mode-top';
+      const title = document.createElement('span');
+      title.className = 'menu-mode-title';
+      title.textContent = `${m.icon} ${m.name}`;
+
+      const tag = document.createElement('span');
+      tag.className = 'menu-mode-tag';
+      if (m.disabled) {
+        tag.classList.add('locked');
+        tag.textContent = '🔒 Cần máy chủ';
+      } else if (m.id === 'duel' && summary?.duel) {
+        if (summary.duel.live > 0) {
+          tag.classList.add('live');
+          tag.textContent = `● ${summary.duel.live} trận đang đấu`;
+        } else {
+          tag.textContent = 'Thi đấu 1v1';
+        }
+      } else if (m.id === 'arena' && summary?.arena) {
+        if (summary.arena.live > 0) {
+          tag.classList.add('live');
+          tag.textContent = `● ${summary.arena.live} trận đang đấu`;
+        } else {
+          tag.textContent = 'Đánh tay đôi 1v1';
+        }
+      } else if (m.id === 'village' && summary?.maps) {
+        const totalOnline = Object.values(summary.maps).reduce((acc, item) => acc + (item.players || 0), 0);
+        tag.classList.add('live');
+        tag.textContent = `● ${totalOnline} online`;
+      } else {
+        tag.textContent = m.shared ? (online ? 'Thế giới chung' : 'Chơi đơn') : 'Thế giới riêng';
+      }
+      top.append(title, tag);
+
+      const blurb = document.createElement('p');
+      blurb.className = 'menu-mode-blurb';
+      blurb.textContent = m.blurb;
+
+      card.append(top, blurb);
+      card.addEventListener('click', () => {
+        if (m.disabled) return;
+        selectedModeId = m.id;
+        renderMenu();
+      });
+      modeList.append(card);
+    }
+    leftCol.append(leftLabel, modeList);
+
+    // Right: Selected mode details + map picker + launch button
+    const curMode = modes.find(m => m.id === selectedModeId) || modes[0];
+    const rightCol = document.createElement('div');
+    rightCol.className = 'menu-detail-box';
+
+    const head = document.createElement('div');
+    head.className = 'menu-detail-head';
+    const h2 = document.createElement('h2');
+    h2.textContent = `${curMode.icon} ${curMode.name}`;
+    head.append(h2);
+    const desc = document.createElement('p');
+    desc.className = 'menu-detail-desc';
+    desc.textContent = curMode.blurb;
+    rightCol.append(head, desc);
+
+    if (curMode.maps.length > 0) {
+      if (!curMode.maps.includes(selectedPlayMap)) selectedPlayMap = curMode.maps[0];
+      const mapLabel = document.createElement('p');
+      mapLabel.className = 'menu-sec-label';
+      mapLabel.style.marginBottom = '0';
+      mapLabel.textContent = 'Chọn bản đồ';
+      rightCol.append(
+        mapLabel,
+        makeMapCards(curMode.maps, selectedPlayMap, {
+          showLive: true,
+          onSelect: id => {
+            selectedPlayMap = id;
+            renderMenu();
+          },
+          onLaunch: id => navigateLaunch({ mode: curMode.id, map: id }),
+        })
+      );
+    } else {
+      const feats = document.createElement('div');
+      feats.className = 'menu-feature-list';
+      const items = curMode.id === 'duel'
+        ? [
+            ['⏱ Nhịp trận 20 phút', 'Hai làng thi đấu trực tiếp trên bản đồ Thung Lũng Đôi.'],
+            ['🏆 Có xếp hạng', summary?.duel ? `Hiện có ${summary.duel.live} trận đang diễn ra.` : 'Ghép trận nhanh với người chơi hoặc AI.'],
+            ['🧠 Não quản lý riêng', 'Huấn luyện và đồng bộ kinh nghiệm từ Làng thường sang đấu trường.'],
+          ]
+        : curMode.id === 'arena'
+          ? [
+              ['🥊 4 lối đánh khắc chế', 'Đấm bốc, Vật, Kiếm và Cung — mỗi lối có bộ đòn, né và đỡ riêng.'],
+              ['✨ Tranh 7 Cổ vật', 'Giữ đủ 7 cổ vật liên tục 15 giây (Lôi Đài Gió: 10 giây) để thắng ngay.'],
+              ['⚡ Nhịp nhanh 2–3 phút', summary?.arena ? `Hiện có ${summary.arena.live} trận đang diễn ra. Đấu với máy hoặc bạn bè.` : 'Hai sân đấu: Sân Đình có cột đá và Lôi Đài Gió tốc độ cao.'],
+            ]
+          : [
+              ['🌲 Khám phá tự do', 'Không gian rừng ánh sáng tách biệt để dạo chơi và thư giãn.'],
+              ['✨ Không cần máy chủ', 'Hoạt động mượt cả khi chơi trực tuyến lẫn bản chơi đơn.'],
+            ];
+      for (const [k, v] of items) {
+        const box = document.createElement('div');
+        box.className = 'menu-feature-item';
+        const st = document.createElement('strong');
+        st.textContent = k;
+        box.append(st, v);
+        feats.append(box);
+      }
+      rightCol.append(feats);
+    }
+
+    const launchBar = document.createElement('div');
+    launchBar.className = 'menu-launch-bar';
+    const meta = document.createElement('div');
+    meta.className = 'menu-launch-meta';
+    const mapName = curMode.maps.length ? MAP_BY_ID.get(selectedPlayMap)?.name : '';
+    const strongMode = document.createElement('strong');
+    strongMode.textContent = curMode.name;
+    meta.append('Đang chọn: ', strongMode, mapName ? ` · ${mapName}` : '');
+
+    const actions = document.createElement('div');
+    actions.className = 'menu-launch-actions';
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.id = 'menu-launch-btn';
+    playBtn.className = 'menu-primary-btn';
+    playBtn.disabled = Boolean(curMode.disabled);
+    playBtn.textContent = curMode.maps.length ? `▶ Vào ${mapName || curMode.name}` : `▶ Vào ${curMode.name}`;
+    playBtn.addEventListener('click', () => navigateLaunch({ mode: curMode.id, map: selectedPlayMap }));
+    actions.append(playBtn);
+    launchBar.append(meta, actions);
+    rightCol.append(launchBar);
+
+    grid.append(leftCol, rightCol);
+    nodes.push(grid);
+    bodyEl.replaceChildren(...nodes);
+  };
+
+  const renderTutorialTab = () => {
+    const chs = tutorialChapters(tutProgress, true);
+    const done = chs.reduce((a, c) => a + c.done, 0);
+    const total = chs.reduce((a, c) => a + c.total, 0);
+    const pct = total ? Math.round((done / total) * 100) : 0;
+
+    const hero = document.createElement('div');
+    hero.className = 'menu-tut-hero';
+    const h2 = document.createElement('h2');
+    h2.textContent = `${TUTORIAL_MODE.icon} ${TUTORIAL_MODE.name} · Làng tập sự riêng`;
+    const p = document.createElement('p');
+    p.textContent = TUTORIAL_MODE.blurb;
+    const pills = document.createElement('div');
+    pills.className = 'menu-tut-pills';
+    for (const label of ['🌿 Trời yên, không thiên tai thật', '🐺 Sói không săn người', '💾 Lưu tiến độ riêng theo bản đồ']) {
+      const sp = document.createElement('span');
+      sp.className = 'pill';
+      sp.textContent = label;
+      pills.append(sp);
+    }
+    hero.append(h2, p, pills);
+
+    const mapWrap = document.createElement('div');
+    mapWrap.className = 'menu-tut-maps';
+    const mapLabel = document.createElement('p');
+    mapLabel.className = 'menu-sec-label';
+    mapLabel.textContent = 'Chọn bản đồ cho làng tập sự';
+    mapWrap.append(
+      mapLabel,
+      makeMapCards(TUTORIAL_MODE.maps, selectedTutMap, {
+        showLive: false,
+        onSelect: id => {
+          selectedTutMap = id;
+          renderMenu();
+        },
+        onLaunch: id => {
+          if (!tutProgress.finished) {
+            tutorialShow(tutProgress);
+            saveTutorialProgress(tutProgress);
+          }
+          navigateLaunch({ mode: 'tutorial', map: id });
+        },
+      })
+    );
+
+    const progBox = document.createElement('div');
+    progBox.className = 'menu-tut-progress';
+    const progHead = document.createElement('div');
+    progHead.className = 'tut-menu-sub';
+    progHead.innerHTML = `<span>6 phần hướng dẫn (bấm vào một phần để vào thẳng phần đó)</span><strong>${done}/${total} bước (${pct}%)</strong>`;
+    const track = document.createElement('div');
+    track.className = 'tut-progress-track';
+    const fill = document.createElement('div');
+    fill.className = 'tut-progress-fill';
+    fill.style.width = `${pct}%`;
+    track.append(fill);
+
+    const chGrid = document.createElement('div');
+    chGrid.className = 'menu-tut-ch-grid';
+    for (const ch of chs) {
+      const chBtn = document.createElement('button');
+      chBtn.type = 'button';
+      chBtn.className = `menu-tut-ch${ch.complete ? ' done' : ''}`;
+      const nm = document.createElement('span');
+      nm.textContent = `${ch.icon} ${ch.title}`;
+      const st = document.createElement('span');
+      st.className = 'menu-tut-ch-stat';
+      st.textContent = ch.complete ? '✓ Xong' : `${ch.done}/${ch.total}`;
+      chBtn.append(nm, st);
+      chBtn.addEventListener('click', () => {
+        tutorialOpenChapter(tutProgress, ch.id, true);
+        saveTutorialProgress(tutProgress);
+        navigateLaunch({ mode: 'tutorial', map: selectedTutMap });
+      });
+      chGrid.append(chBtn);
+    }
+    progBox.append(progHead, track, chGrid);
+
+    const launchBar = document.createElement('div');
+    launchBar.className = 'menu-launch-bar';
+    const meta = document.createElement('div');
+    meta.className = 'menu-launch-meta';
+    const strongMap = document.createElement('strong');
+    strongMap.textContent = MAP_BY_ID.get(selectedTutMap)?.name || selectedTutMap;
+    meta.append('Làng tập sự: ', strongMap);
+
+    const actions = document.createElement('div');
+    actions.className = 'menu-launch-actions';
+    if (done > 0 || tutProgress.finished) {
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.textContent = '↺ Học lại từ đầu';
+      resetBtn.addEventListener('click', () => {
+        tutorialReset(tutProgress);
+        saveTutorialProgress(tutProgress, { congratsShown: false });
+        navigateLaunch({ mode: 'tutorial', map: selectedTutMap });
+      });
+      actions.append(resetBtn);
+    }
+    const startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.id = 'menu-tut-start';
+    startBtn.className = 'menu-primary-btn';
+    startBtn.textContent = tutProgress.finished
+      ? '↺ Vào lại làng tập sự'
+      : done > 0
+        ? `▶ Tiếp tục hướng dẫn (${done}/${total})`
+        : '❓ Bắt đầu hướng dẫn →';
+    startBtn.addEventListener('click', () => {
+      if (!tutProgress.finished) {
+        tutorialShow(tutProgress);
+        saveTutorialProgress(tutProgress);
+      }
+      navigateLaunch({ mode: 'tutorial', map: selectedTutMap });
+    });
+    actions.append(startBtn);
+    launchBar.append(meta, actions);
+
+    bodyEl.replaceChildren(hero, mapWrap, progBox, launchBar);
+  };
+
+  const renderSoonTab = tab => {
+    const box = document.createElement('div');
+    box.className = 'menu-soon-box';
+    const icon = document.createElement('div');
+    icon.className = 'menu-soon-icon';
+    icon.textContent = tab.icon;
+    const pill = document.createElement('span');
+    pill.className = 'menu-soon-pill';
+    pill.textContent = '🚧 Sắp có';
+    const h2 = document.createElement('h2');
+    h2.textContent = tab.name;
+    const p = document.createElement('p');
+    p.textContent = tab.blurb;
+
+    const previews = tab.id === 'skins'
+      ? [
+          ['🧥 Trang phục theo nghề', 'Áo choàng thợ rèn, nón lá hái lượm, áo thầy thuốc nổi bật giữa làng.'],
+          ['🎨 Bảng màu & Phụ kiện', 'Đổi màu khăn, túi hành trang và kiểu đèn lồng mang ban đêm.'],
+          ['✨ Hiệu ứng dấu ấn', 'Hiệu ứng lấp lánh nhẹ khi nhân vật lên bậc nghề hoặc xây xong nhà.'],
+        ]
+      : [
+          ['📅 Nhiệm vụ hằng ngày', 'Mục tiêu ngắn gọn như dạy nhân vật, mở rộng nhà hoặc vượt qua bão.'],
+          ['🎁 Mốc thưởng theo mùa', 'Tích điểm mở khóa trang phục, danh hiệu và vật phẩm trang trí.'],
+          ['🏅 Huy hiệu thành tựu', 'Ghi dấu những cột mốc sống sót và bậc nghề cao nhất của bạn.'],
+        ];
+    const grid = document.createElement('div');
+    grid.className = 'menu-soon-grid';
+    for (const [k, v] of previews) {
+      const item = document.createElement('div');
+      item.className = 'menu-feature-item';
+      const st = document.createElement('strong');
+      st.textContent = k;
+      item.append(st, v);
+      grid.append(item);
+    }
+
+    box.append(icon, pill, h2, p, grid);
+    bodyEl.replaceChildren(box);
+  };
+
+  const renderMenu = () => {
+    renderTabs();
+    const tab = MENU_TABS.find(t => t.id === activeTab) || MENU_TABS[0];
+    if (tab.id === 'play') renderPlayTab();
+    else if (tab.id === 'tutorial') renderTutorialTab();
+    else renderSoonTab(tab);
+  };
+
+  overlay.hidden = false;
+  renderMenu();
+  if (online) {
+    fetchMenuSummary().then(data => {
+      if (!data) return;
+      summary = data;
+      renderMenu();
+    });
+  }
+
+  return new Promise(() => {});
+}
+
+// Startup flow: login (online) -> Main Menu (when no ?play=...) -> launch selected village or tutorial village.
+const launch = parseLaunch(location.search);
+let loggedUser = null;
+if (online) {
+  if (launch?.mode === 'village') setAuthMap(launch.map);
+  loadingEl.textContent = 'Đang kiểm tra đăng nhập…';
+  loggedUser = await ensureLoggedIn({ onShow: () => { loadingEl.hidden = true; } });
+}
+if (!launch) {
+  loadingEl.hidden = true;
+  await openMainMenu({ user: loggedUser });
+}
+
+const playMode = launch.mode;
+const mapId = launch.map;
+const isTutorialLaunch = playMode === 'tutorial';
+
+// Start loading the 3D scene right away (it loads behind the entry modal if shown).
 let worldReady = false;
-const mapId = await new Promise(resolve => {
-  for (const button of document.querySelectorAll('[data-map]')) {
-    button.onclick = () => resolve(button.dataset.map);
+loadingEl.hidden = false;
+loadingEl.textContent = isTutorialLaunch
+  ? `Đang chuẩn bị làng tập sự (${mapId === 'valley' ? 'Thung lũng ven suối' : 'Bờ Hồ Trăng Sương'})…`
+  : (mapId === 'valley' ? 'Đang tải Thung lũng ven suối…' : 'Đang tải Bờ Hồ Trăng Sương…');
+const menuBtnEl = $('#menu-btn');
+const sysMenuEl = $('#sys-menu');
+const sysStatusEl = $('#sys-status');
+const fpsToggleEl = $('#fps-toggle');
+function setSysMenuOpen(open) {
+  if (!sysMenuEl || !menuBtnEl) return;
+  const next = Boolean(open);
+  sysMenuEl.hidden = !next;
+  menuBtnEl.setAttribute('aria-expanded', String(next));
+  menuBtnEl.setAttribute('aria-pressed', String(next));
+}
+menuBtnEl.onclick = event => {
+  event.stopPropagation();
+  const next = sysMenuEl.hidden;
+  if (next && uiReady) {
+    if (!drawerEl.hidden) setDrawerOpen(false);
+    if (!villagePanelEl.hidden) setVillageOpen(false);
+    tutorialUi?.closeMenu?.();
+  }
+  setSysMenuOpen(next);
+};
+$('#sys-close').onclick = () => setSysMenuOpen(false);
+$('#switch-map').onclick = () => goToMenu();
+document.addEventListener('click', event => {
+  if (sysMenuEl && !sysMenuEl.hidden && !sysMenuEl.contains(event.target) && !menuBtnEl.contains(event.target)) {
+    setSysMenuOpen(false);
   }
 });
-$('#map-picker').hidden = true;
-loadingEl.textContent = mapId === 'valley' ? 'Đang tải Thung lũng ven suối…' : 'Đang tải Bờ Hồ Trăng Sương…';
-$('#switch-map').onclick = () => { sessionRef?.save?.(true); location.reload(); };
+if (!online) for (const el of document.querySelectorAll('.duel-link')) el.hidden = true;
+
 const worldPromise = createWorld($('#scene'), {
   mapId,
   onSelectNpc: id => {
@@ -55,36 +644,55 @@ const worldPromise = createWorld($('#scene'), {
   canSelect: id => canWatch(id),
   onHover: (info, x, y) => { if (uiReady) showHoverTip(info, x, y); },
   onFirstPersonChange: active => { if (uiReady) syncFirstPersonUi(active); },
+  onCameraInteract: () => { if (uiReady) tutorialUi?.emit('camera:rotate'); },
 }).then(w => {
   worldReady = true;
   return w;
 });
 
-// Online: you must be logged in before joining the shared world.
-if (online) {
-  setAuthMap(mapId);
-  const user = await ensureLoggedIn({ onShow: () => { loadingEl.hidden = true; } });
-  await chooseEntrySetup(user, { onShow: () => { loadingEl.hidden = true; } });
+// Online village: choose trade / continue before joining the shared world (skipped in tutorial village).
+if (online && !isTutorialLaunch) {
+  const backMenuBtn = $('#entry-back-menu');
+  if (backMenuBtn) {
+    backMenuBtn.hidden = false;
+    backMenuBtn.onclick = () => goToMenu();
+  }
+  await chooseEntrySetup(loggedUser, { onShow: () => { loadingEl.hidden = true; } });
+  if (backMenuBtn) backMenuBtn.hidden = true;
   if (!worldReady) {
     loadingEl.hidden = false;
     loadingEl.textContent = 'Đang vào thế giới…';
   }
 }
 
-const session = createSession(mapId);
+const session = isTutorialLaunch
+  ? createSession(mapId, { mode: 'tutorial', name: loggedUser?.name })
+  : createSession(mapId);
 sessionRef = session;
 session.onStatus(status => {
   if (status.needLogin) {
     location.reload(); // shows the login screen again
     return;
   }
-  const text = status.online
+  const fullText = status.online
     ? `● Online · ${status.players} người${session.isAdmin ? ' · Admin' : ''}`
-    : session.mode === 'local'
-      ? 'Chơi đơn'
-      : status.text || 'Mất kết nối';
-  netPillEl.textContent = text;
+    : session.isTutorial
+      ? '🎓 Làng tập sự · Trời yên'
+      : session.mode === 'local'
+        ? 'Chơi đơn'
+        : status.text || 'Mất kết nối';
+  const shortText = status.online
+    ? `● ${status.players}${session.isAdmin ? ' · Admin' : ''}`
+    : session.isTutorial
+      ? '🎓 Tập sự'
+      : session.mode === 'local'
+        ? 'Chơi đơn'
+        : 'Mất kết nối';
+  netPillEl.textContent = shortText;
+  netPillEl.title = fullText;
+  if (sysStatusEl) sysStatusEl.textContent = fullText;
   netPillEl.classList.toggle('offline', session.mode === 'remote' && !status.online);
+  netPillEl.classList.toggle('tutorial', Boolean(session.isTutorial));
   if (session.mode === 'remote' && loadingEl && !loadingEl.hidden && status.text) loadingEl.textContent = status.text;
 });
 
@@ -100,6 +708,17 @@ let fpsElapsed = 0;
 let currentFps = 0;
 let avgFrameMs = 0;
 const biomeNameById = Object.fromEntries(BIOMES.map(b => [b.id, b.shortName]));
+const camBiomeNameById = mapId === 'valley'
+  ? {
+      lake_camp: 'Thung Lũng',
+      ...Object.fromEntries(['deep_forest', 'rocky_gorge', 'reed_marsh', 'ancient_ruins']
+        .map(id => [id, VALLEY_BIOMES.find(b => b.id === id)?.shortName || biomeNameById[id]])),
+    }
+  : biomeNameById;
+function npcBiomeName(npc) {
+  if (state?.mapId === 'valley') return getBiomeAt(npc.x, npc.z, state).shortName;
+  return biomeNameById[npc.currentBiome] || 'Trại';
+}
 
 const uiCache = {
   day: '',
@@ -118,11 +737,13 @@ const uiCache = {
   inspLessonsKey: '',
   speed: '',
   feedbackKey: '',
+  quickFbKey: '',
   listKey: '',
 };
 
 const dayLabelEl = $('#day-label');
 const fpsBadgeEl = $('#fps-badge');
+const hudAlertsEl = $('#hud-alerts');
 const stockEl = $('#stock');
 const spoilListEl = $('#spoil-list');
 const skillsToggleEl = $('#skills-toggle');
@@ -134,6 +755,7 @@ const camPillEl = $('#cam-pill');
 const viewLabelEl = $('#view-label');
 const unlockCamBtn = $('#unlock-cam');
 const fpvToggleEl = $('#fpv-toggle');
+const fpvLabelEl = $('#fpv-label');
 const fpvVignetteEl = $('#fpv-vignette');
 const fpvDotEl = $('#fpv-dot');
 const fpvCompassEl = $('#fpv-compass');
@@ -141,6 +763,10 @@ const fpvCompassCanvas = $('#fpv-compass-canvas');
 const fpvCompassCtx = fpvCompassCanvas.getContext('2d');
 const fpvCaptionEl = $('#fpv-caption');
 const drawerToggleEl = $('#drawer-toggle');
+const villageToggleEl = $('#village-toggle');
+const villageBadgeEl = $('#village-badge');
+const villagePanelEl = $('#village-panel');
+const dockBarEl = $('#dock-bar');
 const boardToggleEl = $('#board-toggle');
 const boardPanelEl = $('#board-panel');
 const boardCountEl = $('#board-count');
@@ -179,7 +805,62 @@ const feedbackBadEl = $('#feedback-bad');
 const feedbackActionEl = $('#feedback-action');
 const feedbackNoteEl = $('#feedback-note');
 const feedbackWaitEl = $('#feedback-wait');
+const quickFbEl = $('#quick-fb');
+const quickFbWhoEl = $('#quick-fb-who');
+const quickFbActEl = $('#quick-fb-act');
+const quickFbGoodEl = $('#quick-fb-good');
+const quickFbBadEl = $('#quick-fb-bad');
+const quickFbWaitEl = $('#quick-fb-wait');
+const audioToggleEl = $('#audio-toggle');
+const musicToggleEl = $('#music-toggle');
 const stockOwnerEl = $('#stock-owner');
+const audio = createVillageAudio();
+
+function syncAudioUi() {
+  const muted = audio.isMuted();
+  const musicOn = audio.isMusicEnabled();
+  audioToggleEl.textContent = muted ? '🔇 Tắt tiếng' : '🔊 Âm thanh';
+  audioToggleEl.setAttribute('aria-pressed', String(!muted));
+  audioToggleEl.classList.toggle('muted', muted);
+  audioToggleEl.title = muted ? 'Bật âm thanh (phím M)' : 'Tắt toàn bộ âm thanh (phím M)';
+  const activeMusic = !muted && musicOn;
+  musicToggleEl.textContent = activeMusic ? '🎵 Nhạc nền' : '🎵 Tắt nhạc';
+  musicToggleEl.setAttribute('aria-pressed', String(activeMusic));
+  musicToggleEl.classList.toggle('muted', !activeMusic);
+  musicToggleEl.title = muted
+    ? 'Đang tắt âm thanh — bấm để bật nhạc nền'
+    : musicOn
+      ? 'Tắt nhạc nền (giữ tiếng thiên nhiên & hiệu ứng)'
+      : 'Bật nhạc nền làng quê';
+}
+syncAudioUi();
+if (fpsToggleEl) {
+  let showFps = false;
+  try { showFps = localStorage.getItem('mindstead.showFps') === '1'; } catch {}
+  fpsToggleEl.checked = showFps;
+  fpsBadgeEl.hidden = !showFps;
+  fpsToggleEl.addEventListener('change', () => {
+    const on = fpsToggleEl.checked;
+    fpsBadgeEl.hidden = !on;
+    try { localStorage.setItem('mindstead.showFps', on ? '1' : '0'); } catch {}
+  });
+}
+for (const ev of ['pointerdown', 'keydown']) {
+  addEventListener(ev, () => audio.unlock(), { passive: true, once: true });
+}
+audioToggleEl.addEventListener('click', () => {
+  audio.toggleMute();
+  syncAudioUi();
+});
+musicToggleEl.addEventListener('click', () => {
+  if (audio.isMuted()) {
+    audio.setMuted(false);
+    audio.setMusicEnabled(true);
+  } else {
+    audio.toggleMusic();
+  }
+  syncAudioUi();
+});
 const ACTION_KEYS = Object.keys(ACTION_LABELS);
 const FEEDBACK_STEP = (FEEDBACK_DELTA * FEEDBACK_WEIGHT).toFixed(1);
 feedbackActionEl.replaceChildren(...ACTION_KEYS.map(a => new Option(ACTION_LABELS[a], a)));
@@ -194,10 +875,15 @@ world.setOwnNpc(session.myAgentId);
 
 // Environment controls are admin-only in the shared world.
 for (const el of document.querySelectorAll('[data-admin]')) el.hidden = !session.isAdmin;
+speedEl.hidden = !session.isAdmin;
 if (!session.isAdmin) {
   speedEl.disabled = true;
-  speedEl.title = 'Tốc độ thế giới chung do quản trị viên điều khiển';
+  speedEl.title = session.isTutorial
+    ? 'Tốc độ làng tập sự cố định 1× để bạn dễ quan sát'
+    : 'Tốc độ thế giới chung do quản trị viên điều khiển';
 }
+const drawerTitleEl = $('#drawer-title');
+if (drawerTitleEl) drawerTitleEl.textContent = session.isAdmin ? 'Điều phối & Tâm trí RL' : '🧠 Tâm trí nhân vật';
 $('#env-note').hidden = session.isAdmin;
 function liveSkillCounts() {
   const counts = Object.fromEntries(PLAYER_SKILLS.map(k => [k, 0]));
@@ -208,6 +894,7 @@ function liveSkillCounts() {
 const charMenuEl = $('#char-menu');
 charMenuEl.hidden = session.mode !== 'remote' || session.isAdmin;
 charMenuEl.addEventListener('click', async () => {
+  setSysMenuOpen(false);
   charMenuEl.disabled = true;
   try {
     const fresh = (await currentUser()) || {
@@ -235,6 +922,7 @@ charMenuEl.addEventListener('click', async () => {
 const logoutEl = $('#logout');
 logoutEl.hidden = session.mode !== 'remote';
 logoutEl.addEventListener('click', () => {
+  setSysMenuOpen(false);
   if (confirm('Đăng xuất? Nhân vật của bạn vẫn tiếp tục sống và học trong thế giới.')) logout();
 });
 
@@ -291,6 +979,7 @@ function rebuildLists() {
     })
   );
   $('#people').replaceChildren(...[...chipRefs.values()].map(c => c.chip));
+  if (dockBarEl) dockBarEl.classList.toggle('multi', npcs.length > 1);
 
   detailRefs = new Map(
     npcs.map(npc => {
@@ -303,14 +992,16 @@ function rebuildLists() {
       name.textContent = isMine(npc) ? `★ ${npc.name}` : npc.name;
       const biomeTag = document.createElement('span');
       head.append(name, biomeTag);
-      const needs = document.createElement('p');
+      const needs = document.createElement('div');
       const task = document.createElement('p');
       card.append(head, needs, task);
       card.addEventListener('click', () => lockCameraOnNpc(npc.id));
       return [npc.id, { card, biomeTag, needs, task, lastBiome: '', lastNeeds: '', lastTask: '', lastPressed: '' }];
     })
   );
-  $('#people-details').replaceChildren(...[...detailRefs.values()].map(c => c.card));
+  const detailsGrid = $('#people-details');
+  detailsGrid.classList.toggle('single', npcs.length <= 1);
+  detailsGrid.replaceChildren(...[...detailRefs.values()].map(c => c.card));
 }
 
 function clearBiomePressed() {
@@ -322,7 +1013,7 @@ function clearBiomePressed() {
 function syncFirstPersonUi(active) {
   firstPersonActive = Boolean(active);
   fpvToggleEl.setAttribute('aria-pressed', String(firstPersonActive));
-  fpvToggleEl.textContent = firstPersonActive ? '👁 Góc nhìn trên cao' : '👁 Góc nhìn thứ 1';
+  if (fpvLabelEl) fpvLabelEl.textContent = firstPersonActive ? 'Trên cao' : 'Thứ 1';
   fpvVignetteEl.hidden = !firstPersonActive;
   fpvDotEl.hidden = !firstPersonActive;
   fpvCompassEl.hidden = !firstPersonActive;
@@ -359,6 +1050,7 @@ function setFirstPersonMode(enabled, { quiet = false } = {}) {
   }
   const ok = world.setFirstPerson(true);
   syncFirstPersonUi(ok);
+  if (ok) tutorialUi?.emit('fpv:on');
   if (ok && !quiet) {
     setMessage(`Góc nhìn thứ nhất: ${npc.name} · Kéo chuột hoặc A/D để nhìn quanh · R nhìn thẳng · V/Esc thoát`);
   }
@@ -418,8 +1110,9 @@ function drawFpvCompass() {
 
   // Subtle markers for Central Camp, own house (if any), and nearby hunting wolf.
   const marks = [{ x: -1, z: 2, icon: '🔥', color: '#ffb55a' }];
-  if (npc.plotId != null && HOUSE_PLOTS[npc.plotId]) {
-    const p = HOUSE_PLOTS[npc.plotId];
+  const homePlot = npc.plotId != null ? plotsAt(state)[npc.plotId] : null;
+  if (homePlot) {
+    const p = homePlot;
     marks.push({ x: p.x, z: p.z, icon: '🏠', color: '#9fe0a8' });
   }
   for (const wolf of state.wolves || []) {
@@ -448,7 +1141,7 @@ function drawFpvCompass() {
   g.closePath();
   g.fill();
 
-  const biomeName = biomeNameById[npc.currentBiome] || 'Trại';
+  const biomeName = npcBiomeName(npc);
   const torchTag = npc.torch > 0 ? ' · 🔦 Đuốc' : '';
   const caption = `👁 ${npc.name} · ${npc.activity || 'Đang quan sát'} · ${biomeName}${torchTag}`;
   if (fpvCaptionEl.textContent !== caption) fpvCaptionEl.textContent = caption;
@@ -456,10 +1149,11 @@ function drawFpvCompass() {
 
 function updateCamHeader(label) {
   const isLocked = lockedNpcId !== null;
+  camPillEl.hidden = !isLocked;
   camPillEl.classList.toggle('locked', isLocked);
   unlockCamBtn.hidden = !isLocked;
   viewLabelEl.textContent = isLocked
-    ? `${firstPersonActive ? 'Góc nhìn 1: ' : 'Khóa: '}${findNpc(lockedNpcId)?.name || 'NPC'}`
+    ? `${firstPersonActive ? '👁 Góc nhìn 1: ' : '🎯 Theo dõi: '}${findNpc(lockedNpcId)?.name || 'NPC'}`
     : label || 'Camera tự do';
 }
 
@@ -471,6 +1165,7 @@ function lockCameraOnNpc(id, { quiet = false } = {}) {
   clearBiomePressed();
   world.setCameraTarget({ mode: 'npc', id });
   updateCamHeader();
+  if (!quiet && session.myAgentId != null && id === session.myAgentId) tutorialUi?.emit('camera:lock-own');
   if (!quiet) setMessage(`Đang theo dõi ${npc.name} (${npcRole(npc)}) · Bấm V nhập vai góc nhìn 1 · WASD hoặc × để tự do`);
   renderUi();
 }
@@ -492,7 +1187,7 @@ function focusBiome(biomeId) {
   for (const btn of document.querySelectorAll('[data-cam]')) {
     btn.setAttribute('aria-pressed', String(btn.dataset.cam === `biome:${biomeId}`));
   }
-  updateCamHeader(`Camera tự do · ${biomeNameById[biomeId] || biomeId}`);
+  updateCamHeader(`Camera tự do · ${camBiomeNameById[biomeId] || biomeId}`);
   renderUi();
 }
 
@@ -507,43 +1202,63 @@ function setTextIfChanged(el, key, value) {
 
 function setMessage(text) {
   hintEl.textContent = text;
-  messageTime = performance.now() + 3400;
+  hintEl.classList.add('visible');
+  messageTime = performance.now() + 4200;
+}
+
+let activeVillageTab = 'rank';
+
+function syncVillageTabs() {
+  const open = !villagePanelEl.hidden;
+  villageToggleEl.setAttribute('aria-expanded', String(open));
+  villageToggleEl.setAttribute('aria-pressed', String(open));
+  const tabs = [
+    ['rank', rankToggleEl, rankPanelEl],
+    ['board', boardToggleEl, boardPanelEl],
+    ['clinic', clinicToggleEl, clinicPanelEl],
+  ];
+  for (const [id, btn, pane] of tabs) {
+    const active = id === activeVillageTab;
+    pane.hidden = !active;
+    btn.setAttribute('aria-selected', String(active));
+    btn.setAttribute('aria-expanded', String(open && active));
+  }
+}
+
+function setVillageOpen(open, tab = activeVillageTab) {
+  const next = Boolean(open);
+  if (tab) activeVillageTab = tab;
+  villagePanelEl.hidden = !next;
+  if (next) {
+    if (!drawerEl.hidden) setDrawerOpen(false);
+    setSysMenuOpen(false);
+  }
+  syncVillageTabs();
+  if (next) {
+    if (activeVillageTab === 'rank') {
+      renderRanking();
+      tutorialUi?.emit('panel:rank');
+    } else if (activeVillageTab === 'board') {
+      renderNoticeBoard();
+      tutorialUi?.emit('panel:board');
+    } else if (activeVillageTab === 'clinic') {
+      renderClinic();
+      tutorialUi?.emit('panel:clinic');
+    }
+  }
+  tutorialUi?.reposition();
 }
 
 function setRankOpen(open) {
-  rankPanelEl.hidden = !open;
-  rankToggleEl.setAttribute('aria-expanded', String(open));
-  rankToggleEl.setAttribute('aria-pressed', String(open));
-  if (open) {
-    if (!drawerEl.hidden) setDrawerOpen(false);
-    if (!boardPanelEl.hidden) setBoardOpen(false);
-    if (!clinicPanelEl.hidden) setClinicOpen(false);
-    renderRanking();
-  }
+  setVillageOpen(open, 'rank');
 }
 
 function setBoardOpen(open) {
-  boardPanelEl.hidden = !open;
-  boardToggleEl.setAttribute('aria-expanded', String(open));
-  boardToggleEl.setAttribute('aria-pressed', String(open));
-  if (open) {
-    if (!drawerEl.hidden) setDrawerOpen(false);
-    if (!rankPanelEl.hidden) setRankOpen(false);
-    if (!clinicPanelEl.hidden) setClinicOpen(false);
-    renderNoticeBoard();
-  }
+  setVillageOpen(open, 'board');
 }
 
 function setClinicOpen(open) {
-  clinicPanelEl.hidden = !open;
-  clinicToggleEl.setAttribute('aria-expanded', String(open));
-  clinicToggleEl.setAttribute('aria-pressed', String(open));
-  if (open) {
-    if (!drawerEl.hidden) setDrawerOpen(false);
-    if (!rankPanelEl.hidden) setRankOpen(false);
-    if (!boardPanelEl.hidden) setBoardOpen(false);
-    renderClinic();
-  }
+  setVillageOpen(open, 'clinic');
 }
 
 let clinicOpenHtml = '', clinicSickHtml = '', clinicReqHtml = '';
@@ -551,9 +1266,13 @@ function renderClinic() {
   const clinics = state.npcs.filter(n => canRunClinic(state, n));
   const sickList = state.npcs.filter(n => !n.dead && n.sick);
   const reqs = state.clinicRequests || [];
-  const badge = sickList.length ? `🏥 Trạm xá (🤒${sickList.length})` : clinics.length ? `🏥 Trạm xá (${clinics.length})` : '🏥 Trạm xá';
+  const badge = sickList.length ? `🏥 Trạm xá (${sickList.length})` : clinics.length ? `🏥 Trạm xá (${clinics.length})` : '🏥 Trạm xá';
   setTextIfChanged(clinicToggleEl, 'clinicBtn', badge);
-  if (clinicPanelEl.hidden) return;
+  if (villageBadgeEl) {
+    villageBadgeEl.hidden = sickList.length === 0;
+    if (sickList.length > 0) setTextIfChanged(villageBadgeEl, 'villageBadge', `🤒${sickList.length}`);
+  }
+  if (villagePanelEl.hidden || clinicPanelEl.hidden) return;
 
   setTextIfChanged(clinicOpenCountEl, 'clinicOpenCount', String(clinics.length));
   const openHtml = clinics.length
@@ -607,7 +1326,7 @@ function renderNoticeBoard() {
   const nb = state.noticeBoard || { orders: [], history: [] };
   const orders = nb.orders || [];
   setTextIfChanged(boardToggleEl, 'boardBtn', orders.length ? `📋 Ủy thác (${orders.length})` : '📋 Ủy thác');
-  if (boardPanelEl.hidden) return;
+  if (villagePanelEl.hidden || boardPanelEl.hidden) return;
   // An order pays coins, goods, or both.
   const payHtml = (o, coinIcon = '') => [o.offerCoins > 0 ? `${coinIcon}${o.offerCoins} xu` : '', Object.keys(o.offerItems || {}).length ? formatItemsHtml(o.offerItems) : ''].filter(Boolean).join(' + ') || '0 xu';
   setTextIfChanged(boardCountEl, 'boardCount', String(orders.length));
@@ -643,7 +1362,7 @@ function renderNoticeBoard() {
 }
 /** The coin ranking (top half green, bottom half red) and the centre market's stock and prices. */
 function renderRanking() {
-  if (rankPanelEl.hidden) return;
+  if (villagePanelEl.hidden || rankPanelEl.hidden) return;
   const board = leaderboard(state);
   const rows = [];
   board.forEach((r, i) => {
@@ -685,21 +1404,24 @@ function renderRanking() {
 }
 
 function setDrawerOpen(open) {
-  if (open && !rankPanelEl.hidden) setRankOpen(false);
-  if (open && !boardPanelEl.hidden) setBoardOpen(false);
-  if (open && !clinicPanelEl.hidden) setClinicOpen(false);
+  if (open && !villagePanelEl.hidden) setVillageOpen(false);
+  if (open) setSysMenuOpen(false);
   drawerEl.hidden = !open;
   drawerToggleEl.setAttribute('aria-expanded', String(open));
   drawerToggleEl.setAttribute('aria-pressed', String(open));
-  if (open) renderUi();
+  if (open) {
+    renderUi();
+    tutorialUi?.emit('panel:drawer');
+  }
+  tutorialUi?.reposition();
 }
 
 function renderInspector() {
   const npc = findNpc(selectedNpcId) || findNpc(session.myAgentId) || state.npcs[0];
   const rl = npc.rl;
   const avg = rollingAverageReward(rl);
-  const titleText = `Tâm trí RL · ${npc.name} — ${npcRole(npc)}${skillText(npc) ? ` · ${skillText(npc)}` : ''} (${npc.dead ? '☠ đã mất' : `${livesText(npc)} · ${biomeNameById[npc.currentBiome] || 'Trại'}`})`;
-  const statsText = `Dueling DQN ${N_FEATURES}→96→64→${ACTION_KEYS.length} · ε=${rl.epsilon.toFixed(2)} · Cập nhật: ${rl.updates} · TB: ${avg.toFixed(1)} · Tổng: ${Math.round(rl.totalReward)}`;
+  const titleText = `Tâm trí RL · ${npc.name} — ${npcRole(npc)}${skillText(npc) ? ` · ${skillText(npc)}` : ''} (${npc.dead ? '☠ đã mất' : `${livesText(npc)} · ${npcBiomeName(npc)}`})`;
+  const statsText = `DQN · ε=${rl.epsilon.toFixed(2)} · Học: ${rl.updates} · TB: ${avg.toFixed(1)} · Tổng: ${Math.round(rl.totalReward)}`;
   setTextIfChanged(inspTitleEl, 'inspTitle', titleText);
   setTextIfChanged(inspStatsEl, 'inspStats', statsText);
   setTextIfChanged(inspStateEl, 'inspState', describeState(npc.lastStateKey));
@@ -908,7 +1630,7 @@ function renderHoverTip() {
   } else {
     const npc = findNpc(hoverInfo.id);
     if (!npc) { hoverTipEl.hidden = true; return; }
-    const where = biomeNameById[npc.currentBiome] || 'Trại';
+    const where = npcBiomeName(npc);
     const extra = session.isAdmin || isMine(npc) ? `<br><small>${escapeHtml(npc.activity || '')}</small>` : '';
     const skill = skillText(npc);
     const fresh = (isNewcomer(state, npc) ? ' · 🌱 người mới (được hỗ trợ 1 ngày)' : '') + (npc.rebirths ? ` · 🔁 chuyển sinh ${npc.rebirths} lần` : '');
@@ -1010,7 +1732,12 @@ function renderMaps() {
 }
 function setBigMapOpen(open) {
   bigmapEl.hidden = !open;
-  if (open) { drawMap(bigmapCanvasEl, state, mapOptions(true)); $('#bigmap-close').focus(); }
+  if (open) {
+    drawMap(bigmapCanvasEl, state, mapOptions(true));
+    $('#bigmap-close').focus();
+    tutorialUi?.emit('map:big');
+  }
+  tutorialUi?.reposition();
 }
 function setMapTab(tab) {
   mapPaneEl.hidden = tab !== 'map';
@@ -1126,8 +1853,265 @@ function renderCrafting(npc) {
   setTextIfChanged(craftOwnerEl, 'craftOwner', `Đồ của ${npc.id === session.myAgentId ? 'nhân vật bạn' : npc.name}:`);
 }
 
+function quickFeedbackTarget() {
+  const candidates = [findNpc(lockedNpcId), findNpc(session.myAgentId), findNpc(selectedNpcId)];
+  for (const npc of candidates) {
+    if (npc && !npc.dead && session.canFeedback(npc)) return npc;
+  }
+  return null;
+}
+
+function quickFeedbackActionFor(npc) {
+  if (npc?.action && ACTION_LABELS[npc.action]) return npc.action;
+  if (npc?.lastAction && ACTION_LABELS[npc.lastAction]) return npc.lastAction;
+  return feedbackActionEl.value || 'eat_drink_rest';
+}
+
+function renderQuickFeedback() {
+  const npc = quickFeedbackTarget();
+  if (!npc) {
+    if (!quickFbEl.hidden) quickFbEl.hidden = true;
+    uiCache.quickFbKey = 'hidden';
+    return;
+  }
+  const act = quickFeedbackActionFor(npc);
+  const waitS = Math.max(0, Math.ceil((session.feedbackReadyAt - Date.now()) / 1000));
+  const multi = listedNpcs().length > 1;
+  const key = `${npc.id}:${npc.name}:${act}:${waitS}:${multi}`;
+  if (uiCache.quickFbKey === key) return;
+  uiCache.quickFbKey = key;
+  quickFbEl.hidden = false;
+  quickFbWhoEl.hidden = !multi;
+  if (multi) quickFbWhoEl.textContent = isMine(npc) ? `★ ${npc.name}` : npc.name;
+  const actLabel = ACTION_LABELS[act] || act;
+  quickFbActEl.textContent = multi ? `· ${actLabel}` : actLabel;
+  quickFbActEl.title = `Đang làm: ${actLabel}`;
+  const tip = waitS ? `Chờ ${waitS} giây nữa` : '';
+  quickFbGoodEl.disabled = waitS > 0;
+  quickFbBadEl.disabled = waitS > 0;
+  quickFbGoodEl.title = tip || `Khen ${npc.name}: ${actLabel} (+${FEEDBACK_STEP} điểm RL)`;
+  quickFbBadEl.title = tip || `Nhắc ${npc.name}: ${actLabel} (-${FEEDBACK_STEP} điểm RL)`;
+  quickFbWaitEl.hidden = waitS <= 0;
+  quickFbWaitEl.textContent = waitS > 0 ? `⏳${waitS}s` : '';
+}
+
+const prevNpcSnaps = new Map();
+let snapSeeded = false;
+let prevIncidentType = 'none';
+let prevWolvesOut = false;
+
+function observeVillageEvents() {
+  if (!state?.npcs) return;
+  const focus = world.getFocus();
+  const incType = state.incident?.type || 'none';
+  const wolvesNow = wolvesOut(state);
+
+  if (snapSeeded) {
+    if (incType === 'storm' && prevIncidentType !== 'storm') audio.alert('storm');
+    if (wolvesNow && !prevWolvesOut) audio.alert('wolf');
+  }
+  prevIncidentType = incType;
+  prevWolvesOut = wolvesNow;
+
+  const aliveIds = new Set();
+  for (const npc of state.npcs) {
+    aliveIds.add(npc.id);
+    const cur = {
+      coins: coinsOf(npc),
+      houseLv: houseLevel(npc),
+      house2Lv: house2Level(npc),
+      plotId: npc.plotId ?? null,
+      hasGarden: Boolean(npc.hasGarden),
+      hasHearth: Boolean(npc.hasHearth),
+      hasBag: Boolean(npc.hasBag),
+      hasAmulet: Boolean(npc.hasAmulet),
+      hasVault: Boolean(npc.hasVault),
+      rank: masteryRank(npc),
+      rebirths: npc.rebirths || 0,
+      relics: npc.stock?.relics || 0,
+      sick: Boolean(npc.sick),
+      lives: npc.lives ?? 3,
+      dead: Boolean(npc.dead),
+      rescuedUntil: npc.rescuedUntil || 0,
+    };
+    const prev = prevNpcSnaps.get(npc.id);
+    prevNpcSnaps.set(npc.id, cur);
+    if (!snapSeeded || !prev) continue;
+
+    const isPriority = npc.id === lockedNpcId || npc.id === session.myAgentId;
+    const dist = Math.hypot(npc.x - focus.x, npc.z - focus.z);
+    const showPop = isPriority || dist < 54;
+    const playSfx = isPriority || dist < 26;
+
+    // Nhận xu
+    const coinDiff = cur.coins - prev.coins;
+    if (coinDiff >= 0.95) {
+      const gained = Math.round(coinDiff);
+      if (isPriority || (gained >= 2 && dist < 48)) {
+        world.spawnPopup(npc.id, `+${gained}🪙`, 'coin', 1.75);
+      }
+      if (playSfx) audio.coins(gained);
+    }
+
+    // Thăng bậc nghề & chuyển sinh
+    if (cur.rank > prev.rank) {
+      const r = MASTERY.ranks[cur.rank];
+      if (showPop && r) world.triggerReaction(npc.id, 'rank', `${r.icon} ${r.name}!`, 'rank');
+      if (isPriority || dist < 46) audio.rankUp();
+    }
+    if (cur.rebirths > prev.rebirths) {
+      if (showPop) world.triggerReaction(npc.id, 'rank', `🔁 Chuyển sinh #${cur.rebirths}!`, 'rank');
+      if (isPriority || dist < 55) audio.rankUp();
+    }
+
+    // Xây dựng, nâng nhà, mua đất, chế tạo
+    if (cur.houseLv > prev.houseLv) {
+      if (showPop) world.triggerReaction(npc.id, 'build', `🏠 Nhà cấp ${cur.houseLv}!`, 'build');
+      if (playSfx) audio.build();
+    } else if (cur.house2Lv > prev.house2Lv) {
+      if (showPop) world.triggerReaction(npc.id, 'build', `🏘 Nhà phụ ${cur.house2Lv}!`, 'build');
+      if (playSfx) audio.build();
+    } else if (prev.plotId == null && cur.plotId != null) {
+      if (showPop) world.spawnPopup(npc.id, '🏡 Mua đất!', 'build');
+      if (playSfx) audio.build();
+    }
+    if (!prev.hasGarden && cur.hasGarden) {
+      if (showPop) world.spawnPopup(npc.id, '🌱 Có vườn!', 'build');
+      if (playSfx) audio.build();
+    }
+    if (!prev.hasHearth && cur.hasHearth) {
+      if (showPop) world.spawnPopup(npc.id, '🔥 Có bếp đá!', 'build');
+      if (playSfx) audio.build();
+    }
+    if (!prev.hasBag && cur.hasBag) {
+      if (showPop) world.spawnPopup(npc.id, '🎒 Túi lớn!', 'build');
+      if (playSfx) audio.build();
+    }
+    if (!prev.hasAmulet && cur.hasAmulet) {
+      if (showPop) world.spawnPopup(npc.id, '🛡 Bùa hộ mệnh!', 'build');
+      if (playSfx) audio.build();
+    }
+    if (!prev.hasVault && cur.hasVault) {
+      if (showPop) world.spawnPopup(npc.id, '🗿 Rương bảo vệ!', 'build');
+      if (playSfx) audio.build();
+    }
+
+    // Cổ vật, bệnh tật, cứu hộ, mất mạng
+    if (cur.relics > prev.relics) {
+      if (showPop) world.spawnPopup(npc.id, '✨ Cổ vật!', 'rank');
+      if (playSfx) audio.relic();
+    }
+    if (prev.sick && !cur.sick && !cur.dead) {
+      if (showPop) world.spawnPopup(npc.id, '💊 Khỏi bệnh!', 'cure');
+      if (playSfx) audio.cure();
+    } else if (!prev.sick && cur.sick) {
+      if (showPop) world.spawnPopup(npc.id, '🤒 Mắc bệnh!', 'bad');
+      if (isPriority) audio.alert('sick');
+    }
+    if (cur.rescuedUntil > prev.rescuedUntil + 1) {
+      if (showPop) world.spawnPopup(npc.id, '🤝 Được cứu!', 'cure');
+      if (playSfx) audio.cure();
+    }
+    if (!cur.dead && cur.lives < prev.lives) {
+      if (showPop) world.spawnPopup(npc.id, '💔 -1 mạng', 'bad');
+      if (isPriority) audio.alert('death');
+    } else if (!prev.dead && cur.dead && isPriority) {
+      audio.alert('death');
+    }
+  }
+  for (const id of prevNpcSnaps.keys()) if (!aliveIds.has(id)) prevNpcSnaps.delete(id);
+  snapSeeded = true;
+}
+
+let workSfxTimer = 0.8;
+function updateVillageAudio(dt) {
+  if (!state) return;
+  const focus = world.getFocus();
+  const isStorm = state.incident?.type === 'storm';
+  const isFog = state.incident?.type === 'fog';
+  const isFlood = isDisasterActive(state, 'flood');
+  const isWinter = isDisasterActive(state, 'winter');
+  const isWildfire = isDisasterActive(state, 'wildfire');
+
+  // Khoảng cách tới nguồn nước gần nhất (suối, hồ, bến nước)
+  let waterDist = Infinity;
+  for (const n of state.nodes || []) {
+    if (n.kind === 'water') {
+      const d = Math.hypot(n.x - focus.x, n.z - focus.z);
+      if (d < waterDist) waterDist = d;
+    }
+  }
+  if (state.mapId === 'valley') {
+    if (Math.abs(focus.z) < 88) {
+      const dStream = Math.max(0, Math.abs(focus.x - 3.2) - 4.5);
+      if (dStream < waterDist) waterDist = dStream;
+    }
+    for (const pond of VALLEY_PONDS) {
+      const dPond = Math.max(0, Math.hypot(focus.x - pond.x, focus.z - pond.z) - Math.max(pond.rx, pond.rz));
+      if (dPond < waterDist) waterDist = dPond;
+    }
+  } else {
+    const dLake = Math.max(0, Math.hypot(focus.x - 9, focus.z + 14) - 12);
+    if (dLake < waterDist) waterDist = dLake;
+  }
+  const waterProx = Math.max(0, Math.min(1, 1 - waterDist / 28));
+
+  // Khoảng cách tới bếp lửa đang cháy gần nhất
+  let fireDist = Infinity;
+  for (const f of firesAt(state)) {
+    if (isStorm && f.id !== 'camp_hearth') continue;
+    const d = Math.hypot(f.x - focus.x, f.z - focus.z);
+    if (d < fireDist) fireDist = d;
+  }
+  const fireProx = Math.max(0, Math.min(1, 1 - fireDist / 22));
+
+  audio.update({
+    daylight: daylightAt(state.time),
+    isStorm,
+    isFlood,
+    isWinter,
+    isWildfire,
+    waterProx,
+    fireProx,
+    windLevel: isFog ? 0.55 : 0.2,
+    hidden: document.hidden,
+  }, dt);
+
+  // Tiếng làm việc nhẹ của nhân vật đang theo dõi (hoặc gần camera nhất)
+  workSfxTimer -= dt;
+  if (workSfxTimer <= 0) {
+    workSfxTimer = 1.25;
+    let worker = findNpc(lockedNpcId);
+    let bestDist = worker ? Math.hypot(worker.x - focus.x, worker.z - focus.z) : Infinity;
+    if (!worker || worker.dead || worker.phase !== 'work') {
+      worker = null;
+      bestDist = 18;
+      for (const n of state.npcs) {
+        if (n.dead || n.phase !== 'work') continue;
+        const d = Math.hypot(n.x - focus.x, n.z - focus.z);
+        if (d < bestDist) { bestDist = d; worker = n; }
+      }
+    }
+    if (worker && !worker.dead && worker.phase === 'work') {
+      const t = worker.task || '';
+      const kind = t === 'gather_wood' ? 'wood'
+        : t === 'gather_coal' ? 'coal'
+        : (t === 'gather_water' || t === 'gather_marsh') ? 'water'
+        : (t === 'gather_food' || t === 'gather_herbs') ? 'food'
+        : t === 'build_or_garden' ? 'build'
+        : null;
+      if (kind) {
+        const intensity = worker.id === lockedNpcId ? 0.88 : Math.max(0.25, 1 - bestDist / 20);
+        audio.work(kind, intensity);
+      }
+    }
+  }
+}
+
 function renderUi() {
   watchOwnAgent();
+  observeVillageEvents();
+  renderQuickFeedback();
   // Every character has its own stock: show the one being watched (else your own).
   const hudNpc = findNpc(lockedNpcId) || findNpc(session.myAgentId) || findNpc(selectedNpcId) || state.npcs[0];
   const s = hudNpc.stock || {};
@@ -1136,7 +2120,9 @@ function renderUi() {
   const disastersNow = Object.entries(DISASTER_DEFS).filter(([k]) => isDisasterActive(state, k)).map(([, d]) => `${d.icon} ${d.name}`);
   const sickTag = hudNpc.sick ? ' · 🤒 Đang bệnh' : '';
   setTextIfChanged(dayLabelEl, 'day', `Ngày ${state.day} · ${gameClock(state.time)} · 🌡${temp}°C${disastersNow.length ? ` · ${disastersNow.join(' · ')}` : ''}${dirty.length ? ` · ☣ ${dirty.join(', ')}` : ''}${sickTag}`);
-  setTextIfChanged(stockOwnerEl, 'stockOwner', `Kho ${hudNpc.id === session.myAgentId ? 'của bạn' : hudNpc.name}:`);
+  const showOwner = hudNpc.id !== session.myAgentId;
+  stockOwnerEl.hidden = !showOwner;
+  if (showOwner) setTextIfChanged(stockOwnerEl, 'stockOwner', `${hudNpc.name}:`);
   const gearTag = `${hudNpc.hasBag ? ` · 🎒${tripRationsCap(hudNpc)}` : ''}${hudNpc.hasAmulet ? ' · 🛡' : ''}${hudNpc.hasVault ? ' · 🗿' : ''}`;
   setTextIfChanged(stockEl, 'stock', `🪙${formatCoins(Math.floor(coinsOf(hudNpc) * 10) / 10)} · 💧${s.water ?? 0} 🍎${s.food ?? 0} 🪵${s.wood ?? 0} 🪨${s.coal ?? 0} 🌾${s.reeds ?? 0} 🌿${s.herbs ?? 0} ✨${s.relics ?? 0}${gearTag}`);
   renderRanking();
@@ -1149,6 +2135,7 @@ function renderUi() {
   setTextIfChanged(gardenEl, 'garden', hudNpc.hasGarden ? 'Có' : 'Chưa');
   setTextIfChanged(hearthEl, 'hearth', hudNpc.hasHearth ? 'Có' : 'Chưa');
   renderAlerts(hudNpc);
+  if (hudAlertsEl) hudAlertsEl.hidden = forecastPillEl.hidden && wolfPillEl.hidden && revivePillEl.hidden;
   renderMaps();
   renderCrafting(hudNpc);
   renderHoverTip();
@@ -1172,7 +2159,7 @@ function renderUi() {
 
   rebuildLists();
   for (const npc of listedNpcs()) {
-    const biomeStr = biomeNameById[npc.currentBiome] || 'Trại';
+    const biomeStr = npcBiomeName(npc);
     const chipRef = chipRefs.get(npc.id);
     if (chipRef) {
       const lockStr = String(lockedNpcId === npc.id);
@@ -1199,10 +2186,20 @@ function renderUi() {
         ref.lastBiome = biomeStr;
         ref.biomeTag.textContent = biomeStr;
       }
-      const needsStr = npc.dead ? '☠ Đã mất mạng' : `${livesText(npc)}${npc.sick ? ' · 🤒 Bệnh' : ''} · Ăn ${Math.round(npc.hunger)} · Uống ${Math.round(npc.thirst)} · Sức ${Math.round(npc.energy)} · Ấm ${Math.round(npc.warmth)}`;
-      if (ref.lastNeeds !== needsStr) {
-        ref.lastNeeds = needsStr;
-        ref.needs.textContent = needsStr;
+      const h = Math.round(npc.hunger), t = Math.round(npc.thirst), e = Math.round(npc.energy), w = Math.round(npc.warmth);
+      const needsKey = npc.dead ? 'dead' : `${npc.lives}:${Boolean(npc.sick)}:${h}:${t}:${e}:${w}`;
+      if (ref.lastNeeds !== needsKey) {
+        ref.lastNeeds = needsKey;
+        if (npc.dead) {
+          ref.needs.innerHTML = '<p style="margin:4px 0 0;color:#f0b8c4">☠ Đã mất mạng</p>';
+        } else {
+          const bar = (lbl, val) => {
+            const pct = Math.max(0, Math.min(100, val));
+            const cls = pct < 30 ? ' low' : pct < 55 ? ' mid' : '';
+            return `<div class="need-bar-item"><div class="need-bar-lbl"><span>${lbl}</span><span>${pct}</span></div><div class="need-bar-track"><div class="need-bar-fill${cls}" style="width:${pct}%"></div></div></div>`;
+          };
+          ref.needs.innerHTML = `<p style="margin:3px 0 0">${livesText(npc)}${npc.sick ? ' · 🤒 Bệnh' : ''}</p><div class="need-bars">${bar('No', h)}${bar('Nước', t)}${bar('Sức', e)}${bar('Ấm', w)}</div>`;
+        }
       }
       const taskStr = `${npc.activity} · ε=${npc.rl.epsilon.toFixed(2)}`;
       if (ref.lastTask !== taskStr) {
@@ -1212,15 +2209,19 @@ function renderUi() {
     }
   }
 
+  tutorialUi?.checkState(findNpc(session.myAgentId));
+
   if (drawerEl.hidden) return;
 
   const goalText = state.finished
     ? state.outcome
     : state.milestone7
       ? state.outcome
-      : session.mode === 'remote'
-        ? 'Huấn luyện nhân vật của bạn sống sót và đóng góp cho trại qua các biến cố.'
-        : 'Sống qua 7 ngày, xây nơi trú và huấn luyện NPC thích nghi biến cố.';
+      : session.isTutorial
+        ? 'Làng tập sự riêng của bạn: trời yên, sói không săn người. Thực hành từng bước rồi về Menu chính để vào làng thật.'
+        : session.mode === 'remote'
+          ? 'Huấn luyện nhân vật của bạn sống sót và đóng góp cho trại qua các biến cố.'
+          : 'Sống qua 7 ngày, xây nơi trú và huấn luyện NPC thích nghi biến cố.';
   setTextIfChanged(goalEl, 'goal', goalText);
 
   const logKey = state.log.join('\n');
@@ -1248,6 +2249,8 @@ async function runCommand(cmd) {
 }
 
 function loop(now) {
+  // Schedule the next frame first: one error in a frame must not freeze the whole game.
+  requestAnimationFrame(loop);
   const rawDt = last ? (now - last) / 1000 : 0;
   const dt = last ? Math.min(rawDt, 0.08) : 0;
   last = now;
@@ -1277,6 +2280,7 @@ function loop(now) {
       else clearBiomePressed();
       if (viewLabelEl.textContent !== 'Camera tự do') updateCamHeader('Camera tự do');
       world.panCamera(fwd, right, dt || 0.016);
+      tutorialUi?.emit('camera:move');
     }
   }
 
@@ -1284,6 +2288,7 @@ function loop(now) {
   state = session.state;
 
   world.render(state, dt);
+  updateVillageAudio(dt);
   if (firstPersonActive) drawFpvCompass();
   uiTime += rawDt; // real time, so the HUD stays fresh even on slow devices
   if (uiTime > 0.25) {
@@ -1292,17 +2297,34 @@ function loop(now) {
   }
   if (messageTime && now > messageTime) {
     messageTime = 0;
+    hintEl.classList.remove('visible');
     hintEl.textContent = firstPersonActive
       ? 'Góc nhìn thứ 1: Kéo chuột hoặc WASD quay đầu nhìn quanh · Nháy đúp hoặc bấm R nhìn thẳng · V hoặc Esc về góc nhìn trên cao'
       : DEFAULT_HINT;
   }
-  requestAnimationFrame(loop);
 }
 
 addEventListener('keydown', event => {
+  if (event.code === 'Escape' && !event.repeat) {
+    if (tutorialUi?.isMenuOpen()) tutorialUi.closeMenu();
+    else if (sysMenuEl && !sysMenuEl.hidden) setSysMenuOpen(false);
+    else if (!deathEl.hidden) $('#death-later').click();
+    else if (!bigmapEl.hidden) setBigMapOpen(false);
+    else if (firstPersonActive) setFirstPersonMode(false);
+    else if (lockedNpcId !== null) unlockCamera();
+    else if (!drawerEl.hidden) setDrawerOpen(false);
+    else if (!villagePanelEl.hidden) setVillageOpen(false);
+    return;
+  }
   if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) {
     event.preventDefault();
+  }
+  if (event.code === 'KeyM' && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    const muted = audio.toggleMute();
+    syncAudioUi();
+    setMessage(muted ? '🔇 Đã tắt âm thanh.' : '🔊 Đã bật âm thanh.');
+    return;
   }
   if (event.code === 'KeyV' && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey) {
     event.preventDefault();
@@ -1312,16 +2334,6 @@ addEventListener('keydown', event => {
   if (event.code === 'KeyR' && !event.repeat && firstPersonActive && !event.ctrlKey && !event.altKey && !event.metaKey) {
     world.recenterFirstPerson();
     return;
-  }
-  if (event.code === 'Escape' && !event.repeat) {
-    if (!deathEl.hidden) $('#death-later').click();
-    else if (!bigmapEl.hidden) setBigMapOpen(false);
-    else if (firstPersonActive) setFirstPersonMode(false);
-    else if (lockedNpcId !== null) unlockCamera();
-    else if (!drawerEl.hidden) setDrawerOpen(false);
-    else if (!rankPanelEl.hidden) setRankOpen(false);
-    else if (!boardPanelEl.hidden) setBoardOpen(false);
-    else if (!clinicPanelEl.hidden) setClinicOpen(false);
   }
   keys.add(event.code);
 });
@@ -1342,9 +2354,13 @@ for (const button of document.querySelectorAll('[data-hold]')) {
 }
 
 for (const btn of document.querySelectorAll('[data-cam]')) {
+  const [, camId] = btn.dataset.cam.split(':');
+  if (mapId === 'valley' && camId && camBiomeNameById[camId]) btn.textContent = camBiomeNameById[camId];
   btn.addEventListener('click', () => {
-    const [, id] = btn.dataset.cam.split(':');
-    if (id) focusBiome(id);
+    if (camId) {
+      focusBiome(camId);
+      tutorialUi?.emit('camera:biome');
+    }
   });
 }
 
@@ -1376,8 +2392,10 @@ forecastPillEl.addEventListener('click', () => {
 });
 if (matchMedia('(max-width: 860px)').matches) setMapPanelMin(true);
 drawerToggleEl.addEventListener('click', () => setDrawerOpen(drawerEl.hidden));
-boardToggleEl.addEventListener('click', () => setBoardOpen(boardPanelEl.hidden));
-clinicToggleEl.addEventListener('click', () => setClinicOpen(clinicPanelEl.hidden));
+villageToggleEl.addEventListener('click', () => setVillageOpen(villagePanelEl.hidden, activeVillageTab));
+$('#village-close').addEventListener('click', () => setVillageOpen(false));
+boardToggleEl.addEventListener('click', () => setVillageOpen(true, 'board'));
+clinicToggleEl.addEventListener('click', () => setVillageOpen(true, 'clinic'));
 clinicPanelEl.addEventListener('click', e => {
   const clinicBtn = e.target.closest('[data-clinic-id]');
   if (clinicBtn) {
@@ -1414,7 +2432,7 @@ $('#board-focus').addEventListener('click', () => {
   updateCamHeader('Camera tự do · Bảng ủy thác');
   renderUi();
 });
-rankToggleEl.addEventListener('click', () => setRankOpen(rankPanelEl.hidden));
+rankToggleEl.addEventListener('click', () => setVillageOpen(true, 'rank'));
 $('#drawer-close').addEventListener('click', () => setDrawerOpen(false));
 $('#map-in').addEventListener('click', () => world.changeZoom(0.8));
 $('#map-out').addEventListener('click', () => world.changeZoom(1.25));
@@ -1442,11 +2460,22 @@ $('#beacon-btn').addEventListener('click', () => {
   runCommand({ type: 'beacon', x: targetPos.x, z: targetPos.z });
 });
 
-async function sendFeedback(sign) {
-  const npcId = inspectedNpcId ?? selectedNpcId;
-  const result = await runCommand({ type: 'feedback', npc: npcId, action: feedbackActionEl.value, sign });
-  if (result.ok) session.feedbackReadyAt = Date.now() + session.feedbackCooldownMs;
-  else {
+async function sendFeedback(sign, { npcId: overrideNpcId = null, action: overrideAction = null } = {}) {
+  audio.unlock();
+  const npcId = overrideNpcId ?? inspectedNpcId ?? selectedNpcId;
+  const action = overrideAction || feedbackActionEl.value;
+  const result = await runCommand({ type: 'feedback', npc: npcId, action, sign });
+  if (result.ok) {
+    session.feedbackReadyAt = Date.now() + session.feedbackCooldownMs;
+    tutorialUi?.emit('feedback:sent');
+    if (sign > 0) {
+      audio.praise();
+      world.triggerReaction(npcId, 'praise', `👍 +${FEEDBACK_STEP}`);
+    } else {
+      audio.warn();
+      world.triggerReaction(npcId, 'warn', `⚠️ -${FEEDBACK_STEP}`);
+    }
+  } else {
     const wait = /Chờ (\d+)/.exec(result.message || '');
     if (wait) session.feedbackReadyAt = Date.now() + Number(wait[1]) * 1000;
   }
@@ -1454,6 +2483,14 @@ async function sendFeedback(sign) {
 }
 feedbackGoodEl.addEventListener('click', () => sendFeedback(1));
 feedbackBadEl.addEventListener('click', () => sendFeedback(-1));
+quickFbGoodEl.addEventListener('click', () => {
+  const npc = quickFeedbackTarget();
+  if (npc) sendFeedback(1, { npcId: npc.id, action: quickFeedbackActionFor(npc) });
+});
+quickFbBadEl.addEventListener('click', () => {
+  const npc = quickFeedbackTarget();
+  if (npc) sendFeedback(-1, { npcId: npc.id, action: quickFeedbackActionFor(npc) });
+});
 
 // Incident pill: fly the camera to where the trouble is (or show the danger zones one by one).
 incPillEl.addEventListener('click', () => {
@@ -1468,8 +2505,14 @@ incPillEl.addEventListener('click', () => {
     setMessage('Hạn hán: mạch nước ở trại gần cạn.');
     return;
   } else {
-    const grown = hazardsAt(state).filter(h => hazardRadius(state, h) > h.radius * 1.05);
-    const list = grown.length ? grown : HAZARDS;
+    const allHazards = hazardsAt(state);
+    const grown = allHazards.filter(h => hazardRadius(state, h) > h.radius * 1.05);
+    const list = grown.length ? grown : allHazards;
+    if (!list.length) {
+      focusBiome('lake_camp');
+      setMessage('Hiện chưa có vùng nguy hiểm cụ thể trên bản đồ.');
+      return;
+    }
     const h = list[pillHazardIndex++ % list.length];
     spot = h;
     label = `${h.name} (bán kính ${hazardRadius(state, h).toFixed(1)} m${grown.length ? ', đang lan rộng' : ''})`;
@@ -1485,6 +2528,8 @@ $('#restart').addEventListener('click', async () => {
   if (session.mode === 'remote' && !confirm('Bắt đầu ván mới cho TẤT CẢ người chơi? (Mọi nhân vật, cả của người chơi, sẽ mất trí nhớ RL)')) return;
   const result = await runCommand({ type: 'restart' });
   if (!result.ok) return;
+  prevNpcSnaps.clear();
+  snapSeeded = false;
   if (session.myAgentId != null) lockCameraOnNpc(session.myAgentId, { quiet: true });
   else {
     unlockCamera();
@@ -1503,12 +2548,14 @@ window.__GAME__ = {
   getState: () => state,
   session,
   world,
+  audio,
   ACTION_LABELS,
   getPerf: () => ({ fps: currentFps, avgFrameMs: Number(avgFrameMs.toFixed(2)), ...world.getStats() }),
   lockCameraOnNpc,
   unlockCamera,
   setFirstPersonMode,
   setDrawerOpen,
+  get tutorial() { return tutorialUi; },
 };
 
 updateCamHeader('Camera tự do');
@@ -1519,8 +2566,38 @@ hintEl.textContent = DEFAULT_HINT;
 // Online: start by watching your own character (the admin account has none: it starts at the camp).
 if (session.isObserver) {
   setMessage(`Chào quản trị viên ${session.account?.name || ''}! Bấm vào bất kỳ nhân vật nào (hoặc danh sách bên dưới) để quan sát.`);
+} else if (session.isTutorial && session.myAgentId != null) {
+  lockCameraOnNpc(session.myAgentId, { quiet: true });
+  setMessage(`Chào ${loggedUser?.name || 'bạn'}! Đây là làng tập sự riêng — trời yên, sói không săn. Làm theo thẻ hướng dẫn để làm quen nhé.`);
 } else if (session.myAgentId != null) {
   lockCameraOnNpc(session.myAgentId, { quiet: true });
-  setMessage(`Chào ${session.account?.name || 'bạn'}! Đây là nhân vật của bạn (vòng xanh). Mở "RL & Cài đặt" để khen / nhắc nó.`);
+  setMessage(`Chào ${session.account?.name || 'bạn'}! Đây là nhân vật của bạn (vòng xanh). Bấm 👍 Khen / ⚠️ Nhắc ngay bên dưới để dạy nó.`);
+}
+if (session.isTutorial) {
+  const tutBtn = $('#tutorial-toggle');
+  if (tutBtn) tutBtn.hidden = false;
+  tutorialUi = createTutorialUi({
+    isOnline: () => session.myAgentId != null,
+    onCompleteSound: kind => {
+      if (kind === 'finish') audio.rankUp();
+      else audio.praise();
+    },
+    onStepChange: stepId => {
+      session.setTutorialStep?.(stepId);
+      if (uiReady) renderUi();
+    },
+    onGoToMenu: () => goToMenu('play'),
+  });
+} else {
+  const sysTutBtn = $('#sys-tutorial-btn');
+  if (sysTutBtn) {
+    const p = loadTutorialProgress();
+    const chs = tutorialChapters(p, true);
+    const done = chs.reduce((a, c) => a + c.done, 0);
+    const total = chs.reduce((a, c) => a + c.total, 0);
+    sysTutBtn.hidden = false;
+    sysTutBtn.textContent = p.finished ? '❓ Hướng dẫn người mới' : `❓ Hướng dẫn người mới (${done}/${total})`;
+    sysTutBtn.addEventListener('click', () => goToMenu('tutorial'));
+  }
 }
 requestAnimationFrame(loop);

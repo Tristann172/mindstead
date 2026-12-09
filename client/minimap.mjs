@@ -1,7 +1,7 @@
 // Top-down map of the world drawn on a 2D canvas: a small corner map and a large map view.
 // The ground (biomes, lakes, trees and rocks) is drawn once; everything that moves is drawn each update.
 import {
-  BIOMES, WORLD_RADIUS, NODES, plotsAt, floodBounds, PLOT_SIZE, hazardsAt, firesAt, marketAt, noticeBoardAt, WOLF_DENS, VALLEY_BOUNDS, isValleyRiver,
+  BIOMES, VALLEY_BIOMES, VALLEY_TUNING, WORLD_RADIUS, NODES, plotsAt, floodBounds, PLOT_SIZE, hazardsAt, firesAt, VALLEY_HAMLET_FIRES, centerFireAt, marketAt, noticeBoardAt, WOLF_DENS, VALLEY_BOUNDS, isValleyRiver,
   canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel, house2Level, isDisasterActive, isWildfireNode, canRunClinic,
 } from '../shared/sim.mjs';
 
@@ -18,6 +18,7 @@ const toPx = (v, size) => ((v + SPAN) / (2 * SPAN)) * size;
 const toWorld = (p, size) => (p / size) * 2 * SPAN - SPAN;
 
 let ground = null;
+let groundMapId = null;
 const lakeMasks = {};
 function buildGround(state, size = 320) {
   const c = document.createElement('canvas');
@@ -42,7 +43,7 @@ function buildGround(state, size = 320) {
         const mk = masks[lake];
         if (mk) { mk.img.data[k] = 120; mk.img.data[k + 1] = 116; mk.img.data[k + 2] = 40; mk.img.data[k + 3] = 235; }
       } else {
-        [r, gg, b] = BIOME_RGB[getBiomeAt(x, z).id] || [96, 128, 84];
+        [r, gg, b] = BIOME_RGB[getBiomeAt(x, z, state).id] || [96, 128, 84];
         const shade = 1 + 0.05 * Math.sin(x * 0.9 + z * 0.6) * Math.sin(z * 0.7 - x * 0.3);
         r *= shade; gg *= shade; b *= shade;
         if (!canWalk(x, z,{mapId:state.mapId})) { r *= 0.55; gg *= 0.62; b *= 0.55; } // trees, rocks, cliffs
@@ -59,9 +60,10 @@ function buildGround(state, size = 320) {
  * Draws the map. `opts`: { me (own character id), watched (id the camera follows), view {x, z, yaw}, big (labels) }.
  */
 export function drawMap(canvas, state, opts = {}) {
-  if (!ground) {
+  if (!ground || groundMapId !== state.mapId) {
     SPAN = state.mapId === "valley" ? 106 : WORLD_RADIUS+4;
     ground = buildGround(state);
+    groundMapId = state.mapId;
   }
   const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
   const css = canvas.clientWidth || canvas.width;
@@ -79,6 +81,19 @@ export function drawMap(canvas, state, opts = {}) {
   // World edge.
   g.strokeStyle = 'rgba(240,215,160,0.5)'; g.lineWidth = Math.max(1, size / 220);
   g.beginPath(); if(state.mapId==="valley") g.rect(px(VALLEY_BOUNDS.minX),px(VALLEY_BOUNDS.minZ),184*unit,184*unit); else g.arc(px(0), px(0), WORLD_RADIUS * unit, 0, Math.PI * 2); g.stroke();
+
+  // Valley sheltered zones (within shelterRadius around central hearth and market).
+  if (state.mapId === 'valley' && VALLEY_TUNING.biomes) {
+    const sr = VALLEY_TUNING.shelterRadius * unit;
+    g.save();
+    g.strokeStyle = 'rgba(255, 224, 160, 0.38)';
+    g.lineWidth = Math.max(1, size / 260);
+    g.setLineDash([Math.max(3, size / 75), Math.max(3, size / 95)]);
+    for (const p of [centerFireAt(state), marketAt(state)]) {
+      g.beginPath(); g.arc(px(p.x), px(p.z), sr, 0, Math.PI * 2); g.stroke();
+    }
+    g.restore();
+  }
 
   // Danger zones.
   for (const h of hazardsAt(state)) {
@@ -124,13 +139,23 @@ export function drawMap(canvas, state, opts = {}) {
   // Resources: filled when something is left, hollow when picked clean; wildfire spots glow orange.
   for (const node of state.nodes) {
     if (node.kind === 'garden') continue;
-    const r = Math.max(2, unit * 1.3);
+    const isRiverWater = node.id === 'river_water';
+    const r = Math.max(isRiverWater ? 2.6 : 2, unit * (isRiverWater ? 1.55 : 1.3));
     const burning = isWildfireNode(state, node.id);
     const empty = node.kind === 'water' ? isPolluted(state, node.id) : node.amount < 1;
     g.fillStyle = burning ? '#ff5b2e' : (KIND_COLORS[node.kind] || '#fff');
     g.strokeStyle = burning ? '#ff5b2e' : (KIND_COLORS[node.kind] || '#fff');
     g.beginPath(); g.arc(px(node.x), px(node.z), burning ? r * 1.4 : r, 0, Math.PI * 2);
-    if (empty && !burning) { g.lineWidth = Math.max(1, size / 300); g.stroke(); } else g.fill();
+    if (empty && !burning) {
+      g.lineWidth = Math.max(1, size / 300); g.stroke();
+    } else {
+      g.fill();
+      if (node.kind === 'water' && !burning) {
+        g.strokeStyle = 'rgba(10, 28, 38, 0.85)';
+        g.lineWidth = Math.max(1, size / 260);
+        g.stroke();
+      }
+    }
   }
   // Centre market & notice board.
   g.fillStyle = '#ffd36b';
@@ -204,10 +229,34 @@ export function drawMap(canvas, state, opts = {}) {
   if (big) {
     g.font = `700 ${Math.round(size / 40)}px Cambria, 'Times New Roman', serif`;
     g.textAlign = 'center';
-    for (const b of BIOMES) {
-      const y = b.id === 'lake_camp' ? px(b.z - 22) : px(b.z + (b.z < 0 ? -b.radius + 4 : b.radius - 2));
-      g.fillStyle = 'rgba(255,240,205,0.92)'; g.strokeStyle = 'rgba(10,16,12,0.85)'; g.lineWidth = Math.max(2, size / 200);
-      g.strokeText(b.shortName, px(b.x), y); g.fillText(b.shortName, px(b.x), y);
+    g.fillStyle = 'rgba(255,240,205,0.92)'; g.strokeStyle = 'rgba(10,16,12,0.85)'; g.lineWidth = Math.max(2, size / 200);
+    if (state.mapId === 'valley' && VALLEY_TUNING.biomes) {
+      for (const b of VALLEY_BIOMES) {
+        const labelZ = b.z > 60 ? b.z - b.radius - 3 : b.z + (b.z < 0 ? -b.radius - 2 : b.radius + 5);
+        const y = px(Math.max(VALLEY_BOUNDS.minZ + 7, Math.min(VALLEY_BOUNDS.maxZ - 5, labelZ)));
+        g.strokeText(b.shortName, px(b.x), y); g.fillText(b.shortName, px(b.x), y);
+      }
+      g.strokeText('Thung Lũng', px(-3), px(-22)); g.fillText('Thung Lũng', px(-3), px(-22));
+      const rw = state.nodes.find(n => n.id === 'river_water');
+      if (rw) {
+        g.font = `600 ${Math.round(size / 54)}px system-ui, sans-serif`;
+        g.fillStyle = '#c8f6ff';
+        g.strokeText('💧 Bến suối', px(rw.x), px(rw.z) - Math.max(6, unit * 2.4));
+        g.fillText('💧 Bến suối', px(rw.x), px(rw.z) - Math.max(6, unit * 2.4));
+      }
+      g.font = `600 ${Math.round(size / 54)}px system-ui, sans-serif`;
+      g.fillStyle = '#ffd27a';
+      for (const hf of VALLEY_HAMLET_FIRES) {
+        const label = `🔥 ${hf.name}`;
+        const ly = px(hf.z) - Math.max(6, unit * 2.4);
+        g.strokeText(label, px(hf.x), ly);
+        g.fillText(label, px(hf.x), ly);
+      }
+    } else {
+      for (const b of BIOMES) {
+        const y = b.id === 'lake_camp' ? px(b.z - 22) : px(b.z + (b.z < 0 ? -b.radius + 4 : b.radius - 2));
+        g.strokeText(b.shortName, px(b.x), y); g.fillText(b.shortName, px(b.x), y);
+      }
     }
   }
 }

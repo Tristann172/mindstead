@@ -164,6 +164,39 @@ export const TRAP_SPOTS = [
   { x: -6, z: -24 }, { x: -6, z: 24 }, { x: -6, z: 0 }, { x: -4, z: -27 }, { x: -4, z: 27 },
 ];
 
+// Rương báu: rơi xuống giữa một cây cầu (cách đều hai trại) vào các mốc giờ cố định, báo trước `warn` giây.
+// Chỉ Thủ lĩnh mở được (đứng yên cạnh rương `openSeconds` giây), mang rương thì đi chậm và không mang được gì khác.
+// Mang về trại: +points Uy tín và một phần quà. Thủ lĩnh gục thì rương rơi tại chỗ, ai nhặt trước thì được.
+export const CHEST = {
+  times: [150, 450, 750, 1050], // 2:30, 7:30, 12:30, 17:30
+  spots: [{ x: 0, z: -27 }, { x: 0, z: 27 }, { x: 0, z: -3 }, { x: 0, z: 3 }],
+  warn: 20,
+  openSeconds: 2.5,
+  ttl: 150, // rương không ai lấy thì biến mất
+  slow: 0.85,
+  points: 12,
+  gifts: [
+    { name: '6 gỗ', stock: { wood: 6 } },
+    { name: '4 lau và 2 gỗ', stock: { reeds: 4, wood: 2 } },
+    { name: '5 thức ăn và 5 nước', stock: { food: 5, water: 5 } },
+    { name: '1 cổ vật', stock: { relic: 1 } },
+  ],
+};
+
+// Danh hiệu cuối trận: mỗi đội được những danh hiệu đạt điều kiện (client hiện ở bảng kết quả, máy chủ cộng kinh nghiệm).
+export const AWARDS = [
+  { id: 'builder', name: 'Kiến trúc sư', desc: 'Xây đủ 3 bậc nhà.', test: (t) => t.house >= 3 },
+  { id: 'collector', name: 'Nhà sưu tầm', desc: 'Mang về từ 4 cổ vật.', test: (t) => t.stats.relics >= 4 },
+  { id: 'warden', name: 'Người giữ tháp', desc: 'Kiếm từ 30 điểm nhờ tháp canh.', test: (t) => t.stats.towerPoints >= 30 },
+  { id: 'thief', name: 'Kẻ trộm lừng danh', desc: 'Lẻn trại đối thủ lấy từ 6 món.', test: (t) => t.stats.raids >= 6 },
+  { id: 'trapper', name: 'Thợ bẫy', desc: 'Bẫy được đối thủ từ 2 lần.', test: (t) => t.stats.snares >= 2 },
+  { id: 'luring', name: 'Kẻ dụ sói', desc: 'Dụ sói sang đối thủ ít nhất 1 lần.', test: (t) => t.stats.lures >= 1 },
+  { id: 'treasure', name: 'Thợ săn rương', desc: 'Mở từ 2 Rương báu.', test: (t) => t.stats.chests >= 2 },
+  { id: 'untouched', name: 'Bất khả xâm phạm', desc: 'Thủ lĩnh không gục lần nào.', test: (t) => t.stats.downs === 0 },
+  { id: 'comeback', name: 'Lội ngược dòng', desc: 'Thắng sau khi từng bị dẫn từ 30 Uy tín.', test: (t, s) => s.winner === t.team && t.stats.maxBehind >= 30 },
+  { id: 'firekeeper', name: 'Giữ lửa', desc: 'Giữ lửa trại cháy suốt cả 3 đêm.', test: (t) => t.stats.nightsKept >= 3 },
+];
+
 // ---------- tiện ích ----------
 
 function rng(state) {
@@ -221,7 +254,7 @@ export function moveUnit(unit, dx, dz, dt, speedMult = 1, state = null) {
   unit.heading = Math.atan2(dx, dz);
   unit.moving = true;
 }
-const unitSpeed = u => (u.role === 'hero' ? UNIT.hero.speed : UNIT.helper.speed) * (u.speedMult || 1);
+const unitSpeed = u => (u.role === 'hero' ? UNIT.hero.speed : UNIT.helper.speed) * (u.speedMult || 1) * (u.carry?.kind === 'chest' ? CHEST.slow : 1);
 
 // Đường đi đơn giản cho Phụ tá và máy: đi thẳng, nếu phải qua suối thì vòng qua cầu gần nhất (bỏ qua cầu đang bị rào).
 function waypointTo(unit, target, state = null) {
@@ -312,7 +345,7 @@ export function createDuel({ players = [{ name: 'Đội Đông' }, { name: 'Đ�
       towerT: 0,
       card: null,
       barricadeCd: 0, // giây chờ trước khi dựng rào tiếp
-      stats: { relics: 0, towerPoints: 0, raids: 0, downs: 0, traps: 0, snares: 0, lures: 0, wolfBites: 0 },
+      stats: { relics: 0, towerPoints: 0, raids: 0, downs: 0, traps: 0, snares: 0, lures: 0, wolfBites: 0, chests: 0, nightsKept: 0, maxBehind: 0 },
     })),
     units: [],
     nodes: DUEL_NODES.map(n => ({ ...n, amount: n.kind === 'relic' ? 2 : n.maximum })),
@@ -327,6 +360,9 @@ export function createDuel({ players = [{ name: 'Đội Đông' }, { name: 'Đ�
     event: null, // { type, name, remaining }
     forecast: null, // { type, name, in }
     eventPlan: [],
+    chestPlan: [], // { at, x, z } các Rương báu sắp rơi (máy chủ giữ, client chỉ thấy chestForecast)
+    chestForecast: null, // { x, z, in } khi rương sắp rơi trong CHEST.warn giây
+    awards: null, // hết trận: [[{ id, name, desc }], [...]] danh hiệu của đội 0 và đội 1
     night: false,
     day: 1,
     log: ['Trận Đấu Làng bắt đầu trên bản đồ Thung Lũng Đôi.'],
@@ -342,6 +378,7 @@ export function createDuel({ players = [{ name: 'Đội Đông' }, { name: 'Đ�
   }
   const types = Object.keys(EVENT_DEFS);
   state.eventPlan = EVENT_TIMES.map(at => ({ at: at + Math.floor(rng(state) * 40) - 20, type: types[Math.floor(rng(state) * types.length)] }));
+  state.chestPlan = CHEST.times.map(at => ({ at, ...CHEST.spots[Math.floor(rng(state) * CHEST.spots.length)] }));
   return state;
 }
 
@@ -512,6 +549,12 @@ function finish(state, winner, reason) {
   state.winner = winner;
   state.reason = reason;
   duelLog(state, reason);
+  state.awards = awardsOf(state);
+}
+
+/** Danh hiệu mỗi đội đạt được (xem AWARDS). */
+export function awardsOf(state) {
+  return state.teams.map(t => AWARDS.filter(a => a.test(t, state)).map(({ id, name, desc }) => ({ id, name, desc })));
 }
 
 function nodeNear(state, u, kind = null) {
@@ -539,14 +582,16 @@ function tryGather(state, u, dt, kind = null) {
   const cap = carryCap(state, u);
   if (u.carry.n >= cap) return false;
   // Đồ rơi được nhặt trước, nhanh gấp đôi.
-  const pile = state.loot.find(p => dist(u, p) <= UNIT.reach && (!u.carry.kind || u.carry.kind === p.kind) && (!kind || p.kind === kind));
+  // Rương báu: chỉ Thủ lĩnh tay không mới mở được, mất CHEST.openSeconds giây.
+  const pile = state.loot.find(p => dist(u, p) <= UNIT.reach && (p.kind === 'chest' ? u.role === 'hero' && !u.carry.n : !u.carry.kind || u.carry.kind === p.kind) && (!kind || p.kind === kind));
   if (pile) {
-    u.gatherT += dt * 2;
-    u.action = 'gather';
+    u.gatherT += pile.kind === 'chest' ? (dt * UNIT.gatherSeconds) / CHEST.openSeconds : dt * 2;
+    u.action = pile.kind === 'chest' ? 'open' : 'gather';
     if (u.gatherT >= UNIT.gatherSeconds) {
       u.gatherT = 0;
       u.carry.kind = pile.kind; u.carry.n += 1; pile.n -= 1;
       if (pile.n <= 0) state.loot = state.loot.filter(p => p !== pile);
+      if (pile.kind === 'chest') duelLog(state, `${u.name} đã mở Rương báu! Mang về trại trước khi bị chặn.`);
     }
     return true;
   }
@@ -573,6 +618,11 @@ function deposit(state, u) {
   if (!u.carry.n || !atBase(u)) return;
   const t = state.teams[u.team];
   const { kind, n } = u.carry;
+  if (kind === 'chest') {
+    u.carry = { kind: null, n: 0 };
+    openChest(state, u.team);
+    return;
+  }
   t.stock[kind] += n;
   u.delivered = (u.delivered || 0) + n; // bộ não Phụ tá dùng để chấm điểm việc vừa làm
   if (kind === 'relic') {
@@ -595,7 +645,8 @@ function eatAtBase(state, u) {
 
 function knockDown(state, u) {
   if (u.carry.n) {
-    state.loot.push({ id: state.nextLootId++, kind: u.carry.kind, n: u.carry.n, x: u.x, z: u.z, ttl: 90 });
+    state.loot.push({ id: state.nextLootId++, kind: u.carry.kind, n: u.carry.n, x: u.x, z: u.z, ttl: u.carry.kind === 'chest' ? CHEST.ttl : 90 });
+    if (u.carry.kind === 'chest') duelLog(state, `${u.name} đánh rơi Rương báu!`);
   }
   u.carry = { kind: null, n: 0 };
   u.action = 'down';
@@ -813,8 +864,34 @@ function stepFires(state, dt, nightStarted, nightEnded) {
     } else {
       t.fireLit = true;
     }
-    if (nightEnded && !t.nightCold) addPoints(state, t.team, FIRE.nightBonus, 'giữ lửa trại suốt đêm');
+    if (nightEnded && !t.nightCold) { t.stats.nightsKept += 1; addPoints(state, t.team, FIRE.nightBonus, 'giữ lửa trại suốt đêm'); }
   }
+}
+
+/** Đội mang Rương báu về trại: cộng Uy tín và một phần quà (chọn theo seed của trận). */
+function openChest(state, team) {
+  const t = state.teams[team];
+  const gift = CHEST.gifts[Math.floor(rng(state) * CHEST.gifts.length)];
+  for (const [k, v] of Object.entries(gift.stock)) t.stock[k] += v;
+  t.stats.chests += 1;
+  if (gift.stock.relic) t.stats.relics += gift.stock.relic;
+  addPoints(state, team, CHEST.points, `mở Rương báu, được thêm ${gift.name}`);
+}
+
+function stepChests(state) {
+  const next = state.chestPlan?.[0];
+  if (!next) { state.chestForecast = null; return; }
+  state.chestForecast = next.at - state.time <= CHEST.warn ? { x: next.x, z: next.z, in: Math.max(0, Math.round((next.at - state.time) * 10) / 10) } : null;
+  const bridge = DUEL_MAP.bridges.reduce((a, b) => (Math.abs(b.z - next.z) < Math.abs(a.z - next.z) ? b : a));
+  if (state.chestForecast && !next.warned) {
+    next.warned = true;
+    duelLog(state, `Rương báu sắp rơi xuống ${bridge.name} trong ${CHEST.warn} giây!`);
+  }
+  if (state.time < next.at) return;
+  state.chestPlan.shift();
+  state.chestForecast = null;
+  state.loot.push({ id: state.nextLootId++, kind: 'chest', n: 1, x: next.x, z: next.z, ttl: CHEST.ttl });
+  duelLog(state, `Rương báu rơi xuống ${bridge.name}! Thủ lĩnh nào mở được trước?`);
 }
 
 function stepEvents(state, dt) {
@@ -960,6 +1037,7 @@ export function stepDuel(state, dt = TICK_SECONDS) {
   if (nightStarted) duelLog(state, `Đêm thứ ${state.day} buông xuống. Về gần lửa trại!`);
 
   stepEvents(state, dt);
+  stepChests(state);
   for (const n of state.nodes) if (n.rate > 0 && n.amount < n.maximum) n.amount = Math.min(n.maximum, n.amount + n.rate * dt);
   for (const p of state.loot) p.ttl -= dt;
   state.loot = state.loot.filter(p => p.ttl > 0 && p.n > 0);
@@ -987,6 +1065,8 @@ export function stepDuel(state, dt = TICK_SECONDS) {
   stepTowers(state, dt);
 
   const [a, b] = state.teams;
+  a.stats.maxBehind = Math.max(a.stats.maxBehind, b.score - a.score);
+  b.stats.maxBehind = Math.max(b.stats.maxBehind, a.score - b.score);
   if (a.score >= WIN_POINTS || b.score >= WIN_POINTS) {
     const w = a.score === b.score ? 'draw' : a.score > b.score ? 0 : 1;
     finish(state, w, w === 'draw' ? `Hai bên cùng chạm ${WIN_POINTS} Uy tín: hoà!` : `${state.teams[w].name} đạt ${WIN_POINTS} Uy tín và thắng!`);
@@ -1066,14 +1146,28 @@ export function botThink(state, team, style = 'balanced', opts = {}) {
   const needsHome = chased || hero.food < 40 || hero.water < 40 || hero.health < 40 || (state.night && hero.warmth < 50);
   if (needsHome || hero.carry.n >= carryCap(state, hero)) { if (go(home)) stand(); return; }
   // Đang thu dở thì thu tiếp.
-  if (hero.action === 'gather' || hero.action === 'raid') { stand(); return; }
+  if (hero.action === 'gather' || hero.action === 'raid' || hero.action === 'open') { stand(); return; }
 
   const shrine = state.nodes.find(n => n.kind === 'relic');
   const enemyBase = baseOf(other(team));
   const enemyHome = state.units.some(x => x.team !== team && !x.down && dist(x, enemyBase) <= enemyBase.radius);
   const enemyLoot = Object.values(state.teams[other(team)].stock).reduce((s, v) => s + v, 0);
 
-  if (hero.carry.n && hero.carry.kind === 'relic') { go(home); return; }
+  if (hero.carry.n && (hero.carry.kind === 'relic' || hero.carry.kind === 'chest')) { go(home); return; }
+  // Rương báu: ra chờ sẵn ở đầu cầu phía mình khi sắp rơi, rơi rồi thì lao tới mở (trừ lối chơi chỉ lo kinh tế).
+  if (style !== 'greedy') {
+    const chest = state.loot.find(p => p.kind === 'chest');
+    const side = team === 0 ? -1 : 1;
+    if (chest) {
+      if (hero.carry.n) { go(home); return; }
+      if (dist(hero, chest) <= UNIT.reach - 0.5) { stand(); return; }
+      go({ x: chest.x + side * 1.2, z: chest.z }); return;
+    }
+    if (state.chestForecast && state.chestForecast.in < 15 && !hero.carry.n && !state.night) {
+      if (go({ x: side * 4, z: state.chestForecast.z })) stand();
+      return;
+    }
+  }
   if (shrine.amount >= 1 && !hero.carry.n && !state.night) { if (go({ x: shrine.x + (team === 0 ? -1.5 : 1.5), z: shrine.z })) stand(); return; }
   if (style === 'aggressive' && !state.night && !enemyHome && enemyLoot > 6 && hero.carry.n < 2) { if (go(enemyBase)) stand(); return; }
   // Mỗi đội ưu tiên tháp "của phía mình" (Tháp Bắc với đội 0, Tháp Nam với đội 1) để hai bên đối xứng.
@@ -1100,7 +1194,7 @@ const r2 = v => Math.round(v * 100) / 100;
  * cho tới khi trận kết thúc.
  */
 export function duelPublicState(state, viewer = null) {
-  const { seed, eventPlan, tick, nextLootId, nextWolfId, nextTrapId, ...rest } = state;
+  const { seed, eventPlan, chestPlan, tick, nextLootId, nextWolfId, nextTrapId, ...rest } = state;
   return {
     ...rest,
     timeLeft: Math.max(0, MATCH_SECONDS - state.time),

@@ -1097,6 +1097,125 @@ export function createHomesteads(scene, makeLabel, floor=()=>0, valley=false) {
     return { n, g, disc };
   });
 
+  // ---- Valley village stream water dock ("Bến suối giữa làng") ----
+  const riverDockRipples = [];
+  const riverNode = valley ? VALLEY_NODES.find(n => n.id === 'river_water') : null;
+  if (riverNode) {
+    const dockGroup = new T.Group();
+    dockGroup.position.set(riverNode.x, 0, riverNode.z);
+    // Bank runs SE-NW (dx/dz ≈ +0.785 at z=10); outward normal into the stream is (+0.786, -0.618).
+    const bankNormalLen = Math.hypot(1, -0.785);
+    const nx = 1 / bankNormalLen, nz = -0.785 / bankNormalLen;
+    dockGroup.rotation.y = Math.atan2(nx, nz);
+
+    const s = [], g = [];
+    const deckY = 0.46; // sits cleanly over ground y ≈ 0.42 at (1.87, 10)
+
+    // 1. Stone steps descending the west bank (local -Z is uphill, +Z extends out into the stream).
+    const steps = [
+      { z: -1.86, y: 1.62, w: 2.05 },
+      { z: -1.38, y: 1.29, w: 2.10 },
+      { z: -0.92, y: 0.97, w: 2.15 },
+      { z: -0.46, y: 0.69, w: 2.20 },
+    ];
+    steps.forEach((st, idx) => {
+      // Two wide hewn stone slabs per step embedded into the slope
+      addBox(s, idx % 2 === 0 ? PAL.stone1 : PAL.stone2, -st.w * 0.24, st.y - 0.22, st.z, st.w * 0.49, 0.44, 0.49, 0, (idx % 2 ? 0.03 : -0.02), 0);
+      addBox(s, idx % 2 === 0 ? PAL.stone2 : PAL.stone3, st.w * 0.25, st.y - 0.22, st.z + 0.01, st.w * 0.48, 0.44, 0.48, 0, (idx % 2 ? -0.02 : 0.03), 0);
+      // Flanking riverbank curb boulders along the stone steps
+      addRock(s, PAL.stone3, -1.24, st.y - 0.08, st.z, 0.28, 0.22, 0.26, idx * 1.1);
+      addRock(s, PAL.stone1, 1.24, st.y - 0.08, st.z, 0.26, 0.20, 0.25, idx * 1.7 + 0.5);
+    });
+
+    // 2. Timber pilings driven into the streambed & cross-bracing under the landing deck.
+    for (const pz of [0.04, 1.04, 2.06]) {
+      for (const px of [-0.94, 0.94]) {
+        const postTop = pz < 0.5 ? 0.88 : pz > 1.5 ? 0.96 : 0.84;
+        const postBot = -1.05;
+        const h = postTop - postBot;
+        addCyl(s, PAL.bark, px, (postTop + postBot) * 0.5, pz, 0.105, h);
+        addCyl(s, PAL.cut, px, postTop + 0.01, pz, 0.095, 0.022);
+      }
+      if (pz > 0.5) addBeam(s, PAL.darkWood, [-0.96, 0.24, pz], [0.96, 0.24, pz], 0.06);
+    }
+    // Longitudinal stringers supporting the planks
+    for (const sx of [-0.82, 0, 0.82]) {
+      addBox(s, PAL.darkWood, sx, deckY - 0.11, 0.96, 0.12, 0.12, 2.42);
+    }
+    // Weathered wooden deck planks (top surface at y = deckY = 0.46)
+    for (let i = 0; i < 8; i++) {
+      const pz = -0.18 + i * 0.33;
+      const col = i % 3 === 0 ? PAL.wood : i % 3 === 1 ? PAL.woodLight : PAL.darkWood;
+      addBox(s, col, 0, deckY - 0.035, pz, 2.24, 0.07, 0.29, 0, (i % 2 ? 0.008 : -0.008), 0);
+    }
+    // Low dipping step at the front edge just above the clear stream water (y = 0.05)
+    addBox(s, PAL.darkWood, 0.36, 0.24, 2.38, 1.06, 0.07, 0.34);
+    addCyl(s, PAL.bark, -0.06, -0.36, 2.40, 0.065, 1.2);
+    addCyl(s, PAL.bark, 0.78, -0.36, 2.40, 0.065, 1.2);
+
+    // Left handrail + rope coiled around front-right mooring bollard
+    addBeam(s, PAL.wood, [-0.94, 0.82, -0.15], [-0.94, 0.82, 1.12], 0.045);
+    for (let k = 0; k < 3; k++) addCyl(s, PAL.rope, 0.94, 0.62 + k * 0.07, 2.06, 0.13, 0.05);
+
+    // 3. Water buckets (wood + iron bands + shimmering clear water inside) & side supply barrel
+    const addWaterBucket = (bx, by, bz, scale = 1, ry = 0) => {
+      const r = 0.17 * scale, h = 0.32 * scale;
+      addCyl(s, PAL.wood, bx, by + h * 0.5, bz, r, h, 0, ry, 0, TAPER);
+      addCyl(s, PAL.iron, bx, by + h * 0.24, bz, r * 0.99, h * 0.09);
+      addCyl(s, PAL.iron, bx, by + h * 0.78, bz, r * 0.88, h * 0.09);
+      addCyl(s, 0x62cbe3, bx, by + h * 0.88, bz, r * 0.76, 0.025); // clear stream water inside
+      // Arched handle resting over rim
+      addBeam(s, PAL.iron, [bx - r * 0.8, by + h * 0.88, bz], [bx, by + h * 1.32, bz], 0.015 * scale);
+      addBeam(s, PAL.iron, [bx + r * 0.8, by + h * 0.88, bz], [bx, by + h * 1.32, bz], 0.015 * scale);
+    };
+    addWaterBucket(-0.68, deckY, 1.58, 1.05, 0.4);
+    addWaterBucket(0.62, deckY, 1.84, 0.9, -0.6);
+    addBarrel(s, 1.22, deckY - 0.12, 0.16, 0.26, 0.66);
+
+    // 4. Warm village lantern post on the uphill-left side so the dock reads cleanly day & night
+    addCyl(s, PAL.bark, -1.20, 1.30, -0.18, 0.075, 2.55);
+    addRock(s, PAL.stone2, -1.20, 0.48, -0.18, 0.24, 0.18, 0.22, 0.5);
+    addBeam(s, PAL.darkWood, [-1.20, 2.38, -0.18], [-0.74, 2.48, 0.14], 0.036);
+    addBeam(s, PAL.darkWood, [-1.20, 1.98, -0.18], [-0.96, 2.42, -0.02], 0.028);
+    addBeam(s, PAL.rope, [-0.78, 2.46, 0.11], [-0.78, 2.22, 0.11], 0.015);
+    addBox(s, PAL.iron, -0.78, 2.19, 0.11, 0.22, 0.05, 0.22);
+    addBox(s, PAL.iron, -0.78, 1.92, 0.11, 0.20, 0.05, 0.20);
+    addBox(g, PAL.glowLantern, -0.78, 2.06, 0.11, 0.16, 0.22, 0.16);
+
+    // 5. Shoreline pebbles & reed tufts framing the dock naturally
+    for (const [rx, ry, rz, sx, sy, sz] of [
+      [-1.38, 0.14, 0.52, 0.34, 0.18, 0.28], [-1.62, 0.06, 0.95, 0.26, 0.14, 0.22],
+      [1.42, 0.16, 0.62, 0.32, 0.18, 0.30], [1.65, 0.05, 1.08, 0.24, 0.13, 0.24],
+    ]) addRock(s, PAL.stone2, rx, ry, rz, sx, sy, sz, rx * 2 + rz);
+    for (const [gx, gz, h] of [[-1.46, 0.78, 0.58], [-1.32, 0.92, 0.46], [1.48, 0.88, 0.54], [1.60, 0.72, 0.44]]) {
+      s.push({ geo: CONE, color: PAL.herb, x: gx, y: 0.08 + h * 0.5, z: gz, sx: 0.07, sy: h, sz: 0.07, rz: (gx > 0 ? -0.14 : 0.14) });
+    }
+
+    const dockSolid = new T.Mesh(mergeParts(s), M.houseSolid);
+    dockSolid.castShadow = dockSolid.receiveShadow = true;
+    const dockGlow = new T.Mesh(mergeParts(g), M.houseGlow);
+    dockGroup.add(dockSolid, dockGlow);
+
+    // 6. Subtle animated clear-water ripples on the flowing stream surface (y = 0.075)
+    const rippleGeo = new T.RingGeometry(0.45, 0.58, 22);
+    rippleGeo.rotateX(-Math.PI / 2);
+    for (const [rx, rz, seed] of [[0.35, 2.48, 0.0], [-0.94, 2.06, 0.37], [0.94, 1.65, 0.71]]) {
+      const matR = new T.MeshBasicMaterial({ color: 0xb6f1ff, transparent: true, opacity: 0.4, side: T.DoubleSide, depthWrite: false });
+      const meshR = new T.Mesh(rippleGeo, matR);
+      meshR.position.set(rx, 0.075, rz);
+      dockGroup.add(meshR);
+      riverDockRipples.push({ mesh: meshR, mat: matR, seed });
+    }
+
+    // 7. Landmark label above the village water dock
+    const dockTag = makeLabel('💧 Bến suối giữa làng', '#8fe0ef');
+    dockTag.position.set(0, 2.95, 0.65);
+    dockTag.scale.set(3.4, 0.64, 1);
+    dockGroup.add(dockTag);
+
+    root.add(dockGroup);
+  }
+
   function update(state, elapsed = 0) {
     const st = state.market?.stock || {};
     const kinds = [st.food || 0, st.wood || 0, (st.coal || 0) + (st.relics || 0), (st.herbs || 0) + (st.reeds || 0)];
@@ -1275,6 +1394,11 @@ export function createHomesteads(scene, makeLabel, floor=()=>0, valley=false) {
     for (const d of dirty) {
       d.g.visible = isPolluted(state, d.n.id);
       if (d.g.visible) d.disc.material.opacity = 0.75 + 0.12 * Math.sin(elapsed * 1.6);
+    }
+    for (const rp of riverDockRipples) {
+      const t = (elapsed * 0.42 + rp.seed) % 1;
+      rp.mesh.scale.setScalar(0.55 + t * 1.85);
+      rp.mat.opacity = Math.sin(t * Math.PI) * 0.42;
     }
   }
 

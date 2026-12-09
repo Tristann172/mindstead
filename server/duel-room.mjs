@@ -12,7 +12,9 @@
 //   { t: 'state', state }                                       10 lần mỗi giây
 //   { t: 'ack', id, ok, message }                               trả lời lệnh
 //   { t: 'opponentLeft' }                                       đối thủ rời trận, máy chơi thay
-//   { t: 'finished', replayId, eloChanges }                     kết quả lưu bảng xếp hạng & mã xem lại
+//   { t: 'finished', replayId, eloChanges, progress, awards }   kết quả lưu bảng xếp hạng & mã xem lại;
+//       progress[team] = { xpGained, xp, level, rank, leveledUp, levelXp, nextLevelXp, streak, bestStreak, awards } (null với máy)
+//       awards[team] = [{ id, name, desc }] danh hiệu cuối trận (xem AWARDS trong shared/duel.mjs)
 //   { t: 'error', message }                                     lỗi ghép/xem phòng
 // Client gửi:
 //   { t: 'input', mx, mz }                                      hướng đi của Thủ lĩnh (gửi khi đổi hướng, tối đa ~20 lần/giây)
@@ -76,6 +78,47 @@ function sanitizeCard(card) {
   return typeof card === 'string' && CARD_IDS.includes(card) ? card : undefined;
 }
 
+// Cấp bậc người chơi: kinh nghiệm cộng sau mỗi trận (kể cả thua), để ai chơi nhiều cũng thấy mình tiến lên.
+export const RANKS = ['Tân binh', 'Trưởng xóm', 'Trưởng thôn', 'Lý trưởng', 'Chánh tổng', 'Tri huyện', 'Tri phủ', 'Tuần phủ', 'Tổng đốc', 'Thượng thư'];
+export const LEVEL_XP = [0, 100, 250, 450, 700, 1000, 1400, 1900, 2500, 3200]; // sau cấp 10: mỗi cấp thêm 800
+export const XP = { win: 60, draw: 35, loss: 20, award: 15, chest: 5, pvpMult: 1.5, streakBonus: 10, streakCap: 5 };
+
+export function levelOf(xp) {
+  let level = 1;
+  while (xp >= (LEVEL_XP[level] ?? LEVEL_XP.at(-1) + 800 * (level - LEVEL_XP.length + 1))) level += 1;
+  return level;
+}
+const rankOf = level => RANKS[Math.min(RANKS.length, level) - 1];
+const xpForLevel = level => LEVEL_XP[level - 1] ?? LEVEL_XP.at(-1) + 800 * (level - LEVEL_XP.length);
+
+/**
+ * Kinh nghiệm một trận: thắng/hoà/thua + mỗi danh hiệu + mỗi rương; thắng liên tiếp được thưởng thêm.
+ * Trả về số kinh nghiệm cộng thêm (đã cập nhật rec.xp, rec.streak, rec.bestStreak).
+ */
+export function grantXp(rec, { result, awards = 0, chests = 0, pvp = false }) {
+  if (result === 1) rec.streak = (rec.streak || 0) + 1; else rec.streak = 0;
+  rec.bestStreak = Math.max(rec.bestStreak || 0, rec.streak);
+  let gain = (result === 1 ? XP.win : result === 0.5 ? XP.draw : XP.loss) + awards * XP.award + chests * XP.chest;
+  if (result === 1 && rec.streak > 1) gain += XP.streakBonus * Math.min(XP.streakCap, rec.streak - 1);
+  if (pvp) gain = Math.round(gain * XP.pvpMult);
+  const before = levelOf(rec.xp || 0);
+  rec.xp = (rec.xp || 0) + gain;
+  rec.level = levelOf(rec.xp);
+  rec.rank = rankOf(rec.level);
+  return { xpGained: gain, xp: rec.xp, level: rec.level, rank: rec.rank, leveledUp: rec.level > before, nextLevelXp: xpForLevel(rec.level + 1), levelXp: xpForLevel(rec.level), streak: rec.streak, bestStreak: rec.bestStreak };
+}
+
+/**
+ * Não Phụ tá đủ giỏi để dùng chưa: kết quả chấm (tools/duel-train.mjs ghi vào file) cho thấy Tự quyết bằng não
+ * thắng kịch bản ít nhất ngang Tự quyết bằng luật đơn giản. Đặt DUEL_BRAIN=force để luôn dùng não (thử nghiệm).
+ */
+export function brainGoodEnough(ev) {
+  if (process.env.DUEL_BRAIN === 'force') return true;
+  if (process.env.DUEL_BRAIN === 'off') return false;
+  if (!ev || !ev.matches) return false;
+  return ev.brainWins + ev.brainDraws / 2 >= ev.rulesWins + ev.rulesDraws / 2;
+}
+
 function eloDelta(ratingA, ratingB, scoreA, kFactor) {
   const expected = 1 / (1 + 10 ** ((ratingB - ratingA) / 400));
   return Math.round(kFactor * (scoreA - expected));
@@ -98,6 +141,9 @@ export class DuelRooms {
     this.nextId = 1;
     this.timers = [];
     this.brain = opts.brain ?? null;
+    // Chỉ dùng não Phụ tá khi nó đã được chấm và không thua luật đơn giản (xem brainGoodEnough). Não truyền thẳng vào (test) thì dùng luôn.
+    this.brainInUse = Boolean(opts.brain);
+    this.brainMeta = null;
     this.baseHeroBrain = opts.baseHeroBrain ?? null;
     this.heroBrains = new Map(); // userId → { brain, meta }
     this.heroTrainJobs = new Map(); // userId → { running, mode, done, total, wins, draws, scoreSum, oppStyle, startedAt, finishedAt, error }
@@ -120,7 +166,9 @@ export class DuelRooms {
       const loaded = loadDuelBrain(raw);
       if (loaded) {
         this.brain = loaded;
-        console.log(`[duel] Đã nạp não AI Phụ tá (${raw.trainedMatches || '?'} trận luyện) từ ${filePath}`);
+        this.brainMeta = { trainedMatches: raw.trainedMatches || 0, savedAt: raw.savedAt || null, eval: raw.eval || null };
+        this.brainInUse = brainGoodEnough(raw.eval);
+        console.log(`[duel] Đã nạp não AI Phụ tá (${raw.trainedMatches || '?'} trận luyện) từ ${filePath}. ${this.brainInUse ? 'Dùng não cho Phụ tá Tự quyết.' : 'Não chưa giỏi bằng luật đơn giản (hoặc chưa được chấm), Phụ tá Tự quyết tạm dùng luật đơn giản.'}`);
         return true;
       }
       console.warn(`[duel] Não AI ở ${filePath} không tương thích phiên bản, dùng luật mặc định.`);
@@ -577,7 +625,8 @@ export class DuelRooms {
     const code = preferredCode && !this.liveByCode.has(preferredCode) ? preferredCode : this.genRoomCode();
     const id = this.nextId++;
     const replayId = `d${Date.now().toString(36)}_${id}`;
-    const autoCtl = createAutoController(this.brain, { learn: false, epsilon: this.brain ? 0.03 : 0 });
+    const helperBrain = this.brainInUse ? this.brain : null;
+    const autoCtl = createAutoController(helperBrain, { learn: false, epsilon: helperBrain ? 0.03 : 0 });
     const heroCtls = [null, null];
     sides.forEach((s, team) => {
       if (s.bot || !s.user) return;
@@ -763,6 +812,13 @@ export class DuelRooms {
     const s = match.state;
     const nowIso = new Date().toISOString();
     const eloChanges = [null, null];
+    const progress = [null, null]; // kinh nghiệm, cấp bậc, chuỗi thắng của từng người chơi
+    const awards = s.awards || [[], []];
+    const grant = (rec, team, sc, pvp) => {
+      progress[team] = { ...grantXp(rec, { result: sc, awards: awards[team]?.length || 0, chests: s.teams[team].stats.chests || 0, pvp }), awards: awards[team] || [] };
+      rec.awardCounts ||= {};
+      for (const a of awards[team] || []) rec.awardCounts[a.id] = (rec.awardCounts[a.id] || 0) + 1;
+    };
 
     // 1. Cập nhật bảng xếp hạng Elo theo tài khoản.
     const u0 = match.sides[0].initialUser;
@@ -786,6 +842,8 @@ export class DuelRooms {
       const d1 = eloDelta(r1.elo, r0.elo, s1, 32);
       applyResult(r0, s0, d0, true);
       applyResult(r1, s1, d1, true);
+      grant(r0, 0, s0, true);
+      grant(r1, 1, s1, true);
       eloChanges[0] = { delta: d0, elo: r0.elo };
       eloChanges[1] = { delta: d1, elo: r1.elo };
       this.saveLadderToDisk();
@@ -797,6 +855,7 @@ export class DuelRooms {
       const sc = scoreOf(humanTeam);
       const d = eloDelta(rec.elo, botRating, sc, 16);
       applyResult(rec, sc, d, false);
+      grant(rec, humanTeam, sc, false);
       eloChanges[humanTeam] = { delta: d, elo: rec.elo };
       this.saveLadderToDisk();
     }
@@ -885,7 +944,36 @@ export class DuelRooms {
       });
     }
 
-    match.finishSummary = { replayId: summary.id, eloChanges, heroBrainLearned };
+    match.finishSummary = { replayId: summary.id, eloChanges, progress, awards, heroBrainLearned };
+  }
+
+  /** Tình trạng bộ não Phụ tá, cho tab "Bộ não" ở sảnh: đã học bao nhiêu trận, chấm được bao nhiêu, đang dùng hay chưa. */
+  getBrainStatus() {
+    const m = this.brainMeta;
+    const ev = m?.eval || null;
+    let summary;
+    if (!this.brain) summary = 'Chưa có bộ não Phụ tá. Phụ tá Tự quyết đang làm theo luật đơn giản.';
+    else if (!ev) summary = `Bộ não đã học ${m?.trainedMatches || '?'} trận nhưng chưa được chấm, nên Phụ tá Tự quyết tạm làm theo luật đơn giản.`;
+    else summary = `Bộ não đã học ${m.trainedMatches} trận. Lần chấm gần nhất: thắng ${ev.brainWins}/${ev.matches} trận, luật đơn giản thắng ${ev.rulesWins}/${ev.matches}. ${this.brainInUse ? 'Đang dùng bộ não.' : 'Chưa giỏi bằng luật đơn giản nên chưa dùng.'}`;
+    return {
+      helper: {
+        exists: Boolean(this.brain),
+        inUse: Boolean(this.brain && this.brainInUse),
+        trainedMatches: m?.trainedMatches || 0,
+        savedAt: m?.savedAt || null,
+        eval: ev,
+        history: m?.eval?.history || [],
+        summary,
+      },
+      howItLearns: [
+        'Bộ não là một mạng nơ-ron nhỏ. Cứ 4 giây nó nhìn tình hình (kho, nhà, tháp, Đền Cổ, sói, giờ, thời tiết) và chọn một việc cho mỗi Phụ tá.',
+        'Mỗi lần chọn xong, nó được chấm điểm: đội mình hơn đối thủ thêm bao nhiêu Uy tín, mang về thứ kho đang thiếu thì được cộng, Phụ tá gục thì bị trừ. Hết trận thắng +10, thua −10.',
+        'Giai đoạn 1 (học theo mẫu): nó xem Phụ tá làm theo luật đơn giản và bắt chước, để không phải mò từ đầu.',
+        'Giai đoạn 2 (tự chơi): nó tự chọn, thỉnh thoảng thử việc lạ, và dần nghiêng về những việc từng đem lại điểm cao. Máy đấu máy hàng trăm trận, không cần người chơi.',
+        'Chấm thi: cho bộ não đấu 20 trận với Phụ tá làm theo kịch bản, rồi so với luật đơn giản đấu cùng 20 trận đó. Chỉ khi bộ não thắng ít nhất ngang luật đơn giản thì trò chơi mới dùng nó.',
+        'Não Người quản lý (Thủ lĩnh) là bộ não riêng của từng người chơi: nó học thêm sau mỗi trận bạn chơi, bắt chước cách bạn lái và chia việc, và học từ nút Khen / Nhắc.',
+      ],
+    };
   }
 
   getLadder() {
@@ -953,7 +1041,7 @@ export class DuelRooms {
   }
 
   thinkBots() {
-    const useBrain = Boolean(this.brain);
+    const useBrain = Boolean(this.brain && this.brainInUse);
     for (const match of this.matches) {
       if (match.state.finished) continue;
       match.sides.forEach((s, team) => {

@@ -25,6 +25,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { Room } from './room.mjs';
 import { DuelRooms } from './duel-room.mjs';
+import { ArenaRooms } from './arena-room.mjs';
 import { Accounts, AttemptLimiter, AuthError } from './accounts.mjs';
 import { SKILL_INFO, MASTERY, masteryRank } from '../shared/sim.mjs';
 import { VILLAGE_SKILL_TO_CARD, VILLAGE_SKILL_TO_STYLE } from '../shared/duel-hero-brain.mjs';
@@ -228,8 +229,14 @@ async function handleApi(req, res, path, room) {
   if (path === '/api/skills' && req.method === 'GET') {
     return sendJson(res, 200, { skillCounts: room.skillCounts() });
   }
+  if (path === '/api/arena/info' && req.method === 'GET') {
+    return sendJson(res, 200, arenas.getInfo());
+  }
   if (path === '/api/duel/ladder' && req.method === 'GET') {
-    return sendJson(res, 200, { ladder: duels.getLadder(), live: duels.listLive(), hasBrain: Boolean(duels.brain) });
+    return sendJson(res, 200, { ladder: duels.getLadder(), live: duels.listLive(), hasBrain: Boolean(duels.brain && duels.brainInUse) });
+  }
+  if (path === '/api/duel/brain' && req.method === 'GET') {
+    return sendJson(res, 200, duels.getBrainStatus());
   }
   if (path === '/api/duel/replays' && req.method === 'GET') {
     return sendJson(res, 200, { replays: duels.listReplays() });
@@ -243,6 +250,12 @@ async function handleApi(req, res, path, room) {
     const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
     if (!user) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
     return sendJson(res, 200, duels.getHeroBrainInfo(user));
+  }
+  // Menu chính (sau đăng nhập): mỗi bản đồ Làng thường có bao nhiêu người online, mình đã có nhân vật ở đó chưa.
+  if (path === '/api/menu' && req.method === 'GET') {
+    const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
+    if (!user) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+    return sendJson(res, 200, menuSummary(user));
   }
   if (path === '/api/me' && req.method === 'GET') {
     const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
@@ -352,6 +365,34 @@ const room = new Room({ saveFile: SAVE_FILE });
 const valleyRoom = new Room({saveFile: join(dirname(SAVE_FILE),"valley","world.json"), mapId: "valley"});
 const selectRoom = req => new URL(req.url,"http://localhost").searchParams.get("map")==="valley" ? valleyRoom : room;
 await Promise.all([room.start(),valleyRoom.start()]);
+const villageWorlds = { lake: room, valley: valleyRoom };
+
+/** Dữ liệu cho menu chính: xem GET /api/menu. */
+function menuSummary(user) {
+  const maps = {};
+  for (const [id, world] of Object.entries(villageWorlds)) {
+    const agent = user.isAdmin ? null : world.state.npcs.find(n => n.ownerId === user.id) || null;
+    const info = agent ? SKILL_INFO[agent.skill] : null;
+    const rank = agent ? MASTERY.ranks[masteryRank(agent)] : null;
+    maps[id] = {
+      players: world.players.size,
+      day: world.state.day,
+      hasAgent: Boolean(agent),
+      alive: Boolean(agent && !agent.dead),
+      skill: agent?.skill || null,
+      skillName: info?.name || null,
+      skillIcon: info?.icon || null,
+      rankName: rank?.name || null,
+      rankIcon: rank?.icon || null,
+    };
+  }
+  return {
+    user: { id: user.id, name: user.name, admin: Boolean(user.isAdmin) },
+    maps,
+    duel: { live: duels.listLive().length },
+    arena: { live: arenas.matches.size },
+  };
+}
 
 /** Tóm tắt kinh nghiệm Làng thường của tài khoản để nối sang não Người quản lý 1v1 (hướng B). */
 function villageProfileOf(userId) {
@@ -416,6 +457,10 @@ const duels = new DuelRooms({
 });
 duels.start();
 
+// Đấu Trường Cổ Vật (1v1 đánh tay đôi): não đánh nhau của từng lối đánh ở data/arena-brains/<lối đánh>.json.
+const arenas = new ArenaRooms({ brainsDir: resolve(ROOT, 'data/arena-brains') });
+arenas.start();
+
 const LOG_REQUESTS = process.env.LOG_REQUESTS === '1';
 
 const server = createServer((req, res) => {
@@ -447,7 +492,7 @@ function refuseUpgrade(socket, status) {
 
 server.on('upgrade', (req, socket, head) => {
   const wsPath = new URL(req.url, 'http://x').pathname;
-  if ((wsPath !== '/ws' && wsPath !== '/duel') || !originAllowed(req)) {
+  if ((wsPath !== '/ws' && wsPath !== '/duel' && wsPath !== '/arena') || !originAllowed(req)) {
     console.log(`[ws] Từ chối: sai đường dẫn hoặc origin (${req.headers.origin || 'không có origin'})`);
     return refuseUpgrade(socket, '403 Forbidden');
   }
@@ -457,10 +502,11 @@ server.on('upgrade', (req, socket, head) => {
     console.log(`[ws] Từ chối: chưa đăng nhập (${clientIp(req)})`);
     return refuseUpgrade(socket, '401 Unauthorized');
   }
-  if (room.players.size + valleyRoom.players.size + duels.playerCount >= MAX_PLAYERS) return refuseUpgrade(socket, '503 Service Unavailable');
+  if (room.players.size + valleyRoom.players.size + duels.playerCount + arenas.playerCount >= MAX_PLAYERS) return refuseUpgrade(socket, '503 Service Unavailable');
   wss.handleUpgrade(req, socket, head, ws => {
     ws.user = user;
     if (wsPath === '/duel') return handleDuelSocket(ws);
+    if (wsPath === '/arena') return handleArenaSocket(ws);
     wss.emit('connection', ws, req);
   });
 });
@@ -486,6 +532,30 @@ function handleDuelSocket(ws) {
     if (!duels.handleMessage(ws, text)) ws.close(4008, 'too many messages');
   });
   ws.on('close', () => { clearTimeout(helloTimer); duels.leave(ws); });
+  ws.on('error', () => ws.terminate());
+}
+
+/** Kết nối Đấu Trường Cổ Vật: tin đầu tiên là { t: 'hello', style, map, vsBot?, botStyle?, code? } trong 5 giây. */
+function handleArenaSocket(ws) {
+  let joined = false;
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+  const helloTimer = setTimeout(() => ws.close(4000, 'hello timeout'), 5000);
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) return ws.close(1003, 'text only');
+    const text = data.toString();
+    if (!joined) {
+      let hello;
+      try { hello = JSON.parse(text); } catch { return ws.close(4001, 'bad hello'); }
+      if (hello?.t !== 'hello') return ws.close(4001, 'bad hello');
+      clearTimeout(helloTimer);
+      joined = true;
+      arenas.join(ws, ws.user, hello);
+      return;
+    }
+    if (!arenas.handleMessage(ws, text)) ws.close(4008, 'too many messages');
+  });
+  ws.on('close', () => { clearTimeout(helloTimer); arenas.leave(ws); });
   ws.on('error', () => ws.terminate());
 }
 
@@ -553,6 +623,7 @@ async function shutdown() {
   clearInterval(heartbeat);
   for (const ws of wss.clients) ws.close(1001, 'server restart');
   duels.stop();
+  arenas.stop();
   await Promise.all([room.stop(),valleyRoom.stop()]);
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 2000).unref();
