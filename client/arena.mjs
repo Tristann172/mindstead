@@ -3,6 +3,7 @@
 import { currentUser } from './auth.mjs';
 import { createArenaWorld } from './arena-world.mjs';
 import { createArenaAudio } from './arena-audio.mjs';
+import { createMyBotUI } from './arena-mybot-ui.mjs';
 import { STYLES, ARENA_MAPS, RELIC_COUNT } from '../shared/arena.mjs';
 
 const $ = sel => document.querySelector(sel);
@@ -28,12 +29,26 @@ let currentState = null;
 let currentMapDef = null;
 let autoEnabled = false;
 let lastHoldSecSpoken = -1;
+let currentLesson = null; // null | { mode, focus, foeStyle, botName, lessonsLeft, minSeconds }
+let pendingCopyFinish = false;
+let lastMatchHello = null;
+let lastMatchWasLesson = false;
+let prevRally = [false, false];
 
 // Lobby selections
+let activeTab = 'play'; // 'play' | 'mybot'
 let selectedStyle = 'boxer';
 let selectedMap = 'san-dinh';
-let selectedMode = 'bot'; // 'bot' | 'queue' | 'code'
+let selectedMode = 'bot'; // 'bot' | 'playerbot' | 'queue' | 'code'
 let selectedBotStyle = 'random';
+let selectedBotOwner = null;
+
+const myBotUi = createMyBotUI({
+  onStartLesson: cfg => startLessonMatch(cfg),
+  onSelectPlayerBot: ownerId => { selectedBotOwner = ownerId; },
+  onSwitchTab: tab => setTabUI(tab),
+  onToast: msg => showToast(msg, 3200),
+});
 
 try {
   const saved = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
@@ -171,13 +186,32 @@ function renderMapCards() {
   }));
 }
 
+function setTabUI(tab) {
+  activeTab = tab === 'mybot' ? 'mybot' : 'play';
+  for (const b of $$('[data-tab]')) {
+    b.setAttribute('aria-selected', String(b.dataset.tab === activeTab));
+  }
+  $('#tab-play-panel').hidden = activeTab !== 'play';
+  $('#tab-mybot-panel').hidden = activeTab !== 'mybot';
+  if (activeTab === 'mybot') {
+    myBotUi.refreshBot();
+  } else if (selectedMode === 'playerbot') {
+    myBotUi.refreshBots();
+  }
+}
+
 function setModeUI(mode) {
   selectedMode = mode;
   for (const b of $$('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
   $('#bot-opts').hidden = mode !== 'bot';
+  $('#playerbot-opts').hidden = mode !== 'playerbot';
   $('#code-opts').hidden = mode !== 'code';
   const startBtn = $('#start-btn');
   if (mode === 'bot') startBtn.textContent = '🥊 Vào đấu với máy';
+  else if (mode === 'playerbot') {
+    startBtn.textContent = '🏆 Thách đấu bot đã chọn';
+    myBotUi.refreshBots();
+  }
   else if (mode === 'queue') startBtn.textContent = '🌐 Tìm đối thủ ngay';
   else startBtn.textContent = '🔑 Tạo / Vào phòng mã';
 }
@@ -253,6 +287,17 @@ function updateMatchHUD(state) {
   for (const { f, idx } of pairs) {
     $(`#f${idx}-icon`).textContent = STYLE_ICONS[f.style] || '🥊';
     $(`#f${idx}-name`).textContent = f.ko ? `${f.name} (Gục ${Math.ceil(f.respawn)}s)` : f.name;
+    const rallyOn = Boolean(f.rally) && !f.ko;
+    const rallyEl = $(`#f${idx}-rally`);
+    if (rallyEl) {
+      const pct = Math.round((info?.rallySpeed ?? 0.15) * 100);
+      rallyEl.textContent = `💨 Gượng dậy +${pct}%`;
+      rallyEl.hidden = !rallyOn;
+    }
+    if (rallyOn && !prevRally[idx]) {
+      audio.rally();
+    }
+    prevRally[idx] = rallyOn;
     $(`#f${idx}-hp-txt`).textContent = `${f.hp}/${f.maxHp}`;
     const hpPct = Math.max(0, Math.min(100, (f.hp / Math.max(1, f.maxHp)) * 100));
     const hpBar = $(`#f${idx}-hp-bar`);
@@ -260,6 +305,25 @@ function updateMatchHUD(state) {
     hpBar.classList.toggle('hp-low', hpPct <= 28);
     $(`#f${idx}-stam-bar`).style.width = `${Math.max(0, Math.min(100, f.stamina)).toFixed(1)}%`;
     buildRelicPips($(`#f${idx}-relics`), f.relics || 0);
+  }
+
+  // Lesson progress pill (countdown to minSeconds)
+  const lessonPill = $('#lesson-pill');
+  if (lessonPill && currentLesson) {
+    const modeObj = (info?.myBot?.modes || []).find(m => m.id === currentLesson.mode);
+    const focusObj = (info?.myBot?.focuses || []).find(fc => fc.id === currentLesson.focus);
+    const minSec = currentLesson.minSeconds || info?.myBot?.minLessonSeconds || 20;
+    const ready = state.time >= minSec;
+    lessonPill.hidden = false;
+    lessonPill.classList.toggle('ready', ready);
+    const modeLabel = modeObj ? `${modeObj.icon} ${modeObj.name}` : '🎓 Buổi tập';
+    const focusLabel = focusObj ? `${focusObj.icon} ${focusObj.name}` : '';
+    const timeLabel = ready
+      ? `✅ Đủ ${minSec}s (tính lượt)`
+      : `⏱ ${Math.floor(state.time)}/${minSec}s mới tính lượt`;
+    lessonPill.textContent = [modeLabel, focusLabel, timeLabel].filter(Boolean).join(' · ');
+  } else if (lessonPill) {
+    lessonPill.hidden = true;
   }
 
   // Clock
@@ -278,9 +342,10 @@ function updateMatchHUD(state) {
     const pct = Math.min(100, (holder.holdT / state.holdSeconds) * 100);
     holdBanner.hidden = false;
     holdBanner.classList.toggle('danger', !isMeHolding);
+    const rallyPct = Math.round((info?.rallySpeed ?? 0.15) * 100);
     $('#hold-text').textContent = isMeHolding
-      ? `✨ Bạn giữ đủ 7 cổ vật! Trụ thêm ${left.toFixed(1)}s để THẮNG!`
-      : `⚠️ ${holder.name} giữ đủ 7 cổ vật! Chặn ngay — còn ${left.toFixed(1)}s!`;
+      ? `✨ Bạn giữ đủ 7 cổ vật! Trụ thêm ${left.toFixed(1)}s để THẮNG! (Đối thủ đang Gượng dậy +${rallyPct}%)`
+      : `⚠️ ${holder.name} giữ đủ 7 cổ vật! 💨 Bạn đang Gượng dậy (+${rallyPct}% tốc độ) — chặn ngay còn ${left.toFixed(1)}s!`;
     $('#hold-fill').style.width = `${pct.toFixed(1)}%`;
 
     const secInt = Math.ceil(left);
@@ -317,8 +382,15 @@ function updateMatchHUD(state) {
 
 function syncAutoButton() {
   const btn = $('#auto-btn');
+  btn.disabled = Boolean(currentLesson);
   btn.setAttribute('aria-pressed', String(autoEnabled));
-  btn.textContent = autoEnabled ? '🤖 Đánh thay: BẬT [T]' : '🤖 Đánh thay [T]';
+  if (currentLesson) {
+    btn.textContent = '🎓 Đang tập (tự đánh)';
+    btn.title = 'Không thể bật máy đánh thay trong buổi tập cho bot.';
+  } else {
+    btn.textContent = autoEnabled ? '🤖 Đánh thay: BẬT [T]' : '🤖 Đánh thay [T]';
+    btn.title = 'Bật/tắt máy đánh thay bạn (phím T). Bấm di chuyển hoặc ra đòn sẽ tự tắt.';
+  }
 }
 
 function handleEventsAudioAndCallout(state) {
@@ -398,36 +470,66 @@ function setMatchOverlaysVisible(active) {
   $('#top-left-bar').hidden = !active;
   $('#action-dock').hidden = !active;
   $('#touch-pad').hidden = !active;
-  if (!active) $('#hold-banner').hidden = true;
+  if (!active) {
+    $('#hold-banner').hidden = true;
+    $('#lesson-pill').hidden = true;
+  }
 }
 
-function startConnection() {
+function startLessonMatch({ mode, focus, botStyle, style, map }) {
+  const hello = { t: 'hello', lesson: mode, focus, map };
+  if (mode === 'copy') {
+    if (botStyle && STYLES[botStyle]) hello.botStyle = botStyle;
+  } else if (mode === 'spar') {
+    hello.style = STYLES[style] ? style : selectedStyle;
+  }
+  startConnection(hello, { isLesson: true });
+}
+
+function startConnection(customHello = null, { isLesson = false } = {}) {
   audio.unlock();
   closeSocket();
   setLobbyStatus('');
+  myBotUi.setMyBotStatus('');
+  pendingCopyFinish = false;
 
-  const hello = { t: 'hello', style: selectedStyle, map: selectedMap };
-  if (selectedMode === 'bot') {
-    hello.vsBot = true;
-    if (selectedBotStyle !== 'random' && STYLES[selectedBotStyle]) hello.botStyle = selectedBotStyle;
-  } else if (selectedMode === 'code') {
-    let code = $('#room-code').value.trim().toUpperCase();
-    if (!code) {
-      code = makeCode();
-      $('#room-code').value = code;
+  let hello = customHello;
+  if (!hello) {
+    hello = { t: 'hello', style: selectedStyle, map: selectedMap };
+    if (selectedMode === 'bot') {
+      hello.vsBot = true;
+      if (selectedBotStyle !== 'random' && STYLES[selectedBotStyle]) hello.botStyle = selectedBotStyle;
+    } else if (selectedMode === 'playerbot') {
+      const ownerId = selectedBotOwner || myBotUi.getSelectedBotOwner();
+      if (!ownerId) {
+        setLobbyStatus('Hãy chọn một bot người chơi trong danh sách (hoặc tạo bot ở mục Bot của tôi).', true);
+        return;
+      }
+      hello.vsBot = true;
+      hello.botOwner = ownerId;
+    } else if (selectedMode === 'code') {
+      let code = $('#room-code').value.trim().toUpperCase();
+      if (!code) {
+        code = makeCode();
+        $('#room-code').value = code;
+      }
+      if (!/^[A-Za-z0-9]{3,12}$/.test(code)) {
+        setLobbyStatus('Mã phòng cần từ 3 đến 12 ký tự chữ hoặc số.', true);
+        return;
+      }
+      hello.code = code;
     }
-    if (!/^[A-Za-z0-9]{3,12}$/.test(code)) {
-      setLobbyStatus('Mã phòng cần từ 3 đến 12 ký tự chữ hoặc số.', true);
-      return;
-    }
-    hello.code = code;
   }
+
+  lastMatchHello = { ...hello };
+  lastMatchWasLesson = Boolean(isLesson || hello.lesson);
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const sock = new WebSocket(`${proto}//${location.host}/arena`);
   ws = sock;
   setWaitingUI(true);
-  setLobbyStatus('Đang kết nối Đấu Trường…');
+  if (lastMatchWasLesson) myBotUi.setMyBotStatus('Đang mở buổi tập…');
+  else setLobbyStatus('Đang kết nối Đấu Trường…');
 
   sock.addEventListener('open', () => {
     sock.send(JSON.stringify(hello));
@@ -447,10 +549,14 @@ function startConnection() {
 
     if (msg.t === 'start') {
       inMatch = true;
+      myBotUi.setInMatch(true);
       setWaitingUI(false);
       setLobbyStatus('');
+      myBotUi.setMyBotStatus('');
       mySide = msg.you.side;
       currentState = msg.state;
+      currentLesson = msg.lesson || null;
+      prevRally = [false, false];
       const mapsList = msg.info?.maps || info?.maps || Object.values(ARENA_MAPS);
       currentMapDef = mapsList.find(m => m.id === msg.state.map) || ARENA_MAPS[msg.state.map] || ARENA_MAPS['san-dinh'];
       autoEnabled = Boolean(msg.state.fighters[mySide]?.auto);
@@ -474,12 +580,25 @@ function startConnection() {
 
       const me = msg.state.fighters[mySide];
       const foe = msg.state.fighters[1 - mySide];
-      showCallout(
-        `🥊 KHAI CUỘC · ${currentMapDef.name.toUpperCase()}`,
-        `${STYLE_ICONS[me.style]} ${me.name} vs ${STYLE_ICONS[foe.style]} ${foe.name}`,
-        'good',
-        2000
-      );
+      if (currentLesson) {
+        const isCopy = currentLesson.mode === 'copy';
+        const minS = currentLesson.minSeconds || 20;
+        showCallout(
+          isCopy ? `🪞 BUỔI TẬP: DẠY THEO TAY` : `🥋 ĐẤU TẬP VỚI "${currentLesson.botName || foe.name}"`,
+          isCopy
+            ? `Đánh ít nhất ${minS}s — bot đang ghi nhớ từng bước đi và đòn đánh của bạn!`
+            : `Đánh ít nhất ${minS}s — bot đang học trực tiếp từ trận đấu này!`,
+          'good',
+          2600
+        );
+      } else {
+        showCallout(
+          `🥊 KHAI CUỘC · ${currentMapDef.name.toUpperCase()}`,
+          `${STYLE_ICONS[me.style]} ${me.name} vs ${STYLE_ICONS[foe.style]} ${foe.name}`,
+          'good',
+          2000
+        );
+      }
 
       if (inputTimer) clearInterval(inputTimer);
       inputTimer = setInterval(() => sendInput(false), 50);
@@ -497,7 +616,9 @@ function startConnection() {
     if (msg.t === 'auto') {
       autoEnabled = Boolean(msg.enabled);
       syncAutoButton();
-      if (msg.reason === 'manual') {
+      if (msg.reason === 'lesson') {
+        showToast('🚫 Không thể bật Đánh thay trong buổi tập cho bot!');
+      } else if (msg.reason === 'manual') {
         showToast('🎮 Đã trả quyền điều khiển về tay bạn');
       } else if (autoEnabled) {
         showToast(msg.brain ? '🤖 Đã bật Não AI đánh thay' : '🤖 Đã bật Máy đánh thay (bấm phím để lấy lại tay)');
@@ -514,13 +635,36 @@ function startConnection() {
 
     if (msg.t === 'finished') {
       inMatch = false;
+      myBotUi.setInMatch(false);
       if (inputTimer) { clearInterval(inputTimer); inputTimer = null; }
       showEndOverlay(msg);
       return;
     }
 
+    if (msg.t === 'lessonDone') {
+      pendingCopyFinish = false;
+      if (msg.lesson) {
+        renderEndLessonBox(msg.lesson, true);
+        if (msg.lesson.bot) myBotUi.applyBotSnapshot(msg.lesson.bot);
+        myBotUi.refreshBots();
+        const rematchBtn = $('#rematch-now-btn');
+        if (rematchBtn) {
+          const left = msg.lesson.lessonsLeft ?? 0;
+          rematchBtn.disabled = left <= 0;
+          rematchBtn.hidden = left <= 0;
+        }
+        showToast('🪞 Bot đã học bắt chước xong!', 2600);
+      }
+      return;
+    }
+
     if (msg.t === 'error') {
-      setLobbyStatus(msg.message || 'Có lỗi xảy ra.', true);
+      setWaitingUI(false);
+      const errMsg = msg.message || 'Có lỗi xảy ra.';
+      if (lastMatchWasLesson) myBotUi.setMyBotStatus(errMsg, true);
+      else setLobbyStatus(errMsg, true);
+      showToast(errMsg, 3200);
+      closeSocket();
     }
   });
 
@@ -530,17 +674,82 @@ function startConnection() {
     if (inputTimer) { clearInterval(inputTimer); inputTimer = null; }
     if (waiting) {
       setWaitingUI(false);
-      setLobbyStatus('Đã ngắt kết nối khỏi máy chủ.', true);
+      const m = 'Đã ngắt kết nối khỏi máy chủ.';
+      if (lastMatchWasLesson) myBotUi.setMyBotStatus(m, true);
+      else setLobbyStatus(m, true);
     } else if (inMatch) {
       inMatch = false;
+      myBotUi.setInMatch(false);
       showToast('Mất kết nối tới trận đấu.');
       returnToLobby();
+    } else if (pendingCopyFinish && !$('#end-overlay').hidden) {
+      // Socket closed while background copy training finished -> refresh from REST
+      pendingCopyFinish = false;
+      myBotUi.refreshBot().then(bot => {
+        if (!bot || bot.busy) return;
+        const last = bot.lessons?.[bot.lessons.length - 1];
+        if (last) {
+          renderEndLessonBox({
+            mode: last.mode,
+            focus: last.focus,
+            counted: true,
+            lessonsLeft: bot.lessonsLeft,
+            result: last.result,
+            bot,
+          }, true);
+        }
+      });
     }
   });
 }
 
+function renderEndLessonBox(lesson, isDoneNow = false) {
+  const box = $('#end-lesson-box');
+  if (!box) return;
+  if (!lesson) {
+    box.hidden = true;
+    return;
+  }
+
+  const limit = info?.myBot?.lessonLimit || 30;
+  const minSec = currentLesson?.minSeconds || info?.myBot?.minLessonSeconds || 20;
+  const modeObj = (info?.myBot?.modes || []).find(m => m.id === lesson.mode);
+  const focusObj = (info?.myBot?.focuses || []).find(fc => fc.id === lesson.focus);
+  const modeTxt = modeObj ? `${modeObj.icon} ${modeObj.name}` : '🎓 Buổi tập';
+  const focusTxt = focusObj ? `${focusObj.icon} ${focusObj.name}` : '';
+  const r = lesson.result || {};
+
+  box.hidden = false;
+  if (!lesson.counted) {
+    box.className = 'end-lesson-box skipped';
+    box.innerHTML = `
+      <div class="end-lesson-title">⏱ Buổi tập chưa đủ ${minSec} giây — Không tốn lượt</div>
+      <div>${modeTxt}${focusTxt ? ` · ${focusTxt}` : ''} mới kéo dài <b>${r.seconds ?? 0}s</b> nên bot chưa thay đổi. Còn nguyên <b>${lesson.lessonsLeft}/${limit}</b> lượt tập.</div>
+    `;
+    return;
+  }
+
+  if (lesson.learning && !isDoneNow) {
+    box.className = 'end-lesson-box learning';
+    box.innerHTML = `
+      <div class="end-lesson-title">⏳ Đang dạy bot bắt chước… (${r.samples ?? 0} mẫu hành động)</div>
+      <div>Bot đang học theo các bước bạn vừa đánh trong <b>${r.seconds ?? 0}s</b> (${focusTxt}). Chờ vài giây để hoàn tất…</div>
+    `;
+    return;
+  }
+
+  box.className = 'end-lesson-box';
+  const extra = lesson.mode === 'copy'
+    ? `Đã ghi <b>${r.samples ?? 0} mẫu</b>${typeof r.agree === 'number' ? ` · Độ khớp với bạn: <b>${Math.round(r.agree * 100)}%</b>` : ''}. `
+    : `Bot đã học tăng cường suốt <b>${r.seconds ?? 0}s</b> trận đấu. `;
+  box.innerHTML = `
+    <div class="end-lesson-title">✅ Hoàn thành buổi ${modeTxt}! (Đã tính 1 lượt)</div>
+    <div>${extra}Bài tập: ${focusTxt} · Còn lại <b>${lesson.lessonsLeft}/${limit}</b> lượt tập.</div>
+  `;
+}
+
 function showEndOverlay(msg) {
-  const { winner, reason, you, stats } = msg;
+  const { winner, reason, you, stats, lesson } = msg;
   const won = winner === you;
   const draw = winner === 'draw';
 
@@ -553,6 +762,29 @@ function showEndOverlay(msg) {
       ? (won ? 'Đối thủ đã bỏ cuộc giữa trận.' : 'Bạn đã bỏ cuộc.')
       : (draw ? 'Hết giờ — hai bên ngang tài ngang sức!' : won ? 'Hết giờ — bạn dẫn trước đối thủ!' : 'Hết giờ — đối thủ dẫn trước.');
   $('#end-reason').textContent = reasonText;
+
+  // Lesson result card & bot snapshot sync
+  pendingCopyFinish = Boolean(lesson?.learning);
+  renderEndLessonBox(lesson || null, false);
+  if (lesson?.bot) {
+    myBotUi.applyBotSnapshot(lesson.bot);
+  }
+  myBotUi.refreshBots();
+
+  const rematchBtn = $('#rematch-now-btn');
+  const backBtn = $('#back-lobby-btn');
+  if (lesson) {
+    const left = lesson.lessonsLeft ?? 0;
+    rematchBtn.textContent = '🔄 Tập thêm buổi nữa';
+    rematchBtn.hidden = left <= 0;
+    rematchBtn.disabled = Boolean(lesson.learning) || left <= 0;
+    backBtn.textContent = '🧠 Về trang Bot của tôi';
+  } else {
+    rematchBtn.textContent = '🔄 Đấu lại ngay';
+    rematchBtn.hidden = false;
+    rematchBtn.disabled = false;
+    backBtn.textContent = '⚙️ Đổi lối đánh';
+  }
 
   const meS = stats[you] || {};
   const foeS = stats[1 - you] || {};
@@ -577,13 +809,20 @@ function showEndOverlay(msg) {
   else if (!draw) audio.defeat();
 }
 
-function returnToLobby() {
+function returnToLobby(targetTab = null) {
   closeSocket();
   inMatch = false;
+  pendingCopyFinish = false;
+  const wasLesson = Boolean(currentLesson || lastMatchWasLesson);
+  currentLesson = null;
+  myBotUi.setInMatch(false);
   setWaitingUI(false);
   setMatchOverlaysVisible(false);
   $('#end-overlay').hidden = true;
   $('#lobby-overlay').hidden = false;
+  setTabUI(targetTab || (wasLesson ? 'mybot' : 'play'));
+  myBotUi.refreshBot();
+  myBotUi.refreshBots();
   const mapObj = (info?.maps || Object.values(ARENA_MAPS)).find(m => m.id === selectedMap) || ARENA_MAPS['san-dinh'];
   world.setPreviewMap(mapObj);
 }
@@ -762,7 +1001,8 @@ $('#forfeit-btn').addEventListener('click', () => {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'forfeit' }));
 });
 
-// Lobby buttons
+// Lobby tabs & buttons
+for (const b of $$('[data-tab]')) b.addEventListener('click', () => setTabUI(b.dataset.tab));
 for (const b of $$('[data-mode]')) b.addEventListener('click', () => setModeUI(b.dataset.mode));
 for (const b of $$('[data-bot-style]')) b.addEventListener('click', () => setBotStyleUI(b.dataset.botStyle));
 
@@ -789,7 +1029,11 @@ $('#cancel-wait').addEventListener('click', () => {
 // End overlay buttons
 $('#rematch-now-btn').addEventListener('click', () => {
   $('#end-overlay').hidden = true;
-  startConnection();
+  if (lastMatchWasLesson && lastMatchHello) {
+    startConnection({ ...lastMatchHello }, { isLesson: true });
+  } else {
+    startConnection();
+  }
 });
 $('#back-lobby-btn').addEventListener('click', () => returnToLobby());
 
@@ -837,6 +1081,8 @@ async function init() {
   $('#lobby-body').hidden = false;
   renderStyleCards();
   renderMapCards();
+  setTabUI('play');
+  await myBotUi.init({ user, info });
 }
 
 init();

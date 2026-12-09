@@ -194,7 +194,7 @@ function makeFighterLabelSprite(name, style, borderColor, aiText = '') {
   tex.colorSpace = T.SRGBColorSpace;
   const mat = new T.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false });
   const sprite = new T.Sprite(mat);
-  sprite.scale.set(4.5, 4.5 * (148 / 512), 1);
+  sprite.scale.set(3.4, 3.4 * (148 / 512), 1);
   sprite.userData._key = `${name}|${style}|${borderColor}|${aiText}`;
   return sprite;
 }
@@ -970,9 +970,57 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     holdBeacon.visible = false;
     root.add(holdRing, holdBeacon);
 
+    // Rally Speed-Boost Wind Aura (when opponent holds all 7 relics → +15% speed)
+    const rallyGroup = new T.Group();
+    const rallyMat = new T.MeshBasicMaterial({
+      color: 0x70f8ff,
+      transparent: true,
+      opacity: 0.68,
+      side: T.DoubleSide,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+    });
+    const rallyGoldMat = new T.MeshBasicMaterial({
+      color: 0xffe87a,
+      transparent: true,
+      opacity: 0.58,
+      side: T.DoubleSide,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+    });
+    const rallyFootRing = new T.Mesh(new T.RingGeometry(0.78, 1.05, 28), rallyMat);
+    rallyFootRing.rotation.x = -Math.PI / 2;
+    rallyFootRing.position.y = 0.09;
+    rallyGroup.add(rallyFootRing);
+
+    const rallyCone = new T.Mesh(
+      new T.CylinderGeometry(1.05, 0.66, 0.62, 16, 1, true),
+      new T.MeshBasicMaterial({
+        color: 0x62f4ff,
+        transparent: true,
+        opacity: 0.22,
+        side: T.DoubleSide,
+        depthWrite: false,
+        blending: T.AdditiveBlending,
+      })
+    );
+    rallyCone.position.y = 0.34;
+    rallyGroup.add(rallyCone);
+
+    const windArcGeo = new T.TorusGeometry(0.84, 0.042, 5, 16, Math.PI * 0.72);
+    for (let i = 0; i < 3; i++) {
+      const arc = new T.Mesh(windArcGeo, i === 1 ? rallyGoldMat : rallyMat);
+      arc.rotation.x = Math.PI / 2 + 0.24;
+      arc.rotation.z = (i / 3) * Math.PI * 2;
+      arc.position.y = 0.22 + i * 0.22;
+      rallyGroup.add(arc);
+    }
+    rallyGroup.visible = false;
+    root.add(rallyGroup);
+
     // Overhead label (Name + optional AI pill)
     const label = makeFighterLabelSprite(f.name, f.style, accentCss, '');
-    label.position.y = 2.65;
+    label.position.y = 2.75;
     root.add(label);
 
     actorsGroup.add(root);
@@ -1003,6 +1051,10 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       holdRing,
       holdRingMat,
       holdBeacon,
+      rallyGroup,
+      rallyMat,
+      rallyParticleTimer: 0,
+      wasRally: false,
       label,
       x: f.x,
       z: f.z,
@@ -1475,6 +1527,15 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
         lastHoldRingBucket[i] = -1;
       }
 
+      // Rally speed-boost activation pop & shockwave
+      const isRally = Boolean(f.rally) && !f.ko;
+      if (!initial && isRally && !rig.wasRally) {
+        spawnFloatingText(rig.x, 2.45, rig.z, '💨 GƯỢNG DẬY! +15%', '#7efeff', true);
+        spawnShockRing(rig.x, rig.z, 0x6ef6ff, { startScale: 0.45, endScale: 3.4, life: 0.38, opacity: 0.9 });
+        spawnParticles(rig.x, 0.35, rig.z, 12, 0x8efeff, { speed: 6.2, up: 2.8, gravity: 5, life: 0.42, scale: 0.95 });
+      }
+      rig.wasRally = isRally;
+
       rig.lastState = f;
     }
 
@@ -1586,6 +1647,28 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     if (rig.invulnDome.visible) {
       rig.invulnDome.rotation.y += dt * 2.2;
       rig.invulnDome.material.opacity = 0.16 + Math.sin(elapsed * 12) * 0.08;
+    }
+
+    // Rally wind aura + continuous speed-trail particles at feet
+    const rallyOn = Boolean(f.rally) && !f.ko;
+    rig.rallyGroup.visible = rallyOn;
+    if (rallyOn) {
+      rig.rallyGroup.rotation.y += dt * 9.5;
+      const pulse = 1 + Math.sin(elapsed * 14) * 0.09;
+      rig.rallyGroup.scale.set(pulse, 1, pulse);
+      rig.rallyMat.opacity = 0.56 + Math.sin(elapsed * 16) * 0.16;
+      rig.rallyParticleTimer -= dt;
+      if (rig.rallyParticleTimer <= 0) {
+        rig.rallyParticleTimer = speed > 1.5 ? 0.048 : 0.095;
+        spawnParticles(
+          rig.x + (Math.random() - 0.5) * 0.7,
+          0.18,
+          rig.z + (Math.random() - 0.5) * 0.7,
+          1,
+          Math.random() < 0.65 ? 0x7efeff : 0xffe87a,
+          { speed: 1.8, up: 2.0, gravity: 2.4, life: 0.32, scale: 0.75 }
+        );
+      }
     }
 
     // Default pose reset

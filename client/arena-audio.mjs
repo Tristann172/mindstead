@@ -204,6 +204,14 @@ export function createArenaAudio() {
       tone(urgent ? 988 : 740, 0.07, { type: 'sine', gain: urgent ? 0.07 : 0.045 });
     },
 
+    rally() {
+      if (!canPlay('rally', 700)) return;
+      // Tiếng gió rít tăng tốc + nốt sáng gượng dậy
+      noise(0.24, { gain: 0.075, filterFreq: 1650, q: 0.9 });
+      tone(440, 0.14, { type: 'triangle', gain: 0.075, slideTo: 660 });
+      tone(660, 0.22, { type: 'sine', gain: 0.085, delay: 0.07, slideTo: 990 });
+    },
+
     victory() {
       if (!canPlay('end', 800)) return;
       [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
