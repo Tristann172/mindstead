@@ -232,6 +232,15 @@ async function handleApi(req, res, path, room) {
   if (path === '/api/arena/info' && req.method === 'GET') {
     return sendJson(res, 200, arenas.getInfo());
   }
+  // Bot riêng ở Đấu Trường Cổ Vật: danh sách bot của mọi người (để chọn đấu) và bot của mình.
+  if (path === '/api/arena/bots' && req.method === 'GET') {
+    return sendJson(res, 200, { bots: arenas.listBots() });
+  }
+  if (path === '/api/arena/bot' && req.method === 'GET') {
+    const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
+    if (!user) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+    return sendJson(res, 200, arenas.myBotInfo(user));
+  }
   if (path === '/api/duel/ladder' && req.method === 'GET') {
     return sendJson(res, 200, { ladder: duels.getLadder(), live: duels.listLive(), hasBrain: Boolean(duels.brain && duels.brainInUse) });
   }
@@ -282,6 +291,20 @@ async function handleApi(req, res, path, room) {
       card: body?.card,
     });
     return sendJson(res, resObj.ok ? 200 : 409, resObj);
+  }
+
+  if (path.startsWith('/api/arena/bot/')) {
+    const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
+    if (!user) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+    const body = await readJsonBody(req);
+    const action = path.slice('/api/arena/bot/'.length);
+    let out;
+    if (action === 'create') out = arenas.createBot(user, { style: body?.style, name: body?.name });
+    else if (action === 'rename') out = arenas.renameBot(user, body?.name);
+    else if (action === 'reset') out = arenas.resetBot(user);
+    else if (action === 'drill') out = arenas.startDrill(user, { foeStyle: body?.foeStyle, map: body?.map, focus: body?.focus });
+    else return sendJson(res, 404, { error: 'Không có lệnh này.' });
+    return sendJson(res, out.ok ? 200 : 409, out);
   }
 
   if (path === '/api/duel/hero-brain/sync') {
@@ -457,8 +480,9 @@ const duels = new DuelRooms({
 });
 duels.start();
 
-// Đấu Trường Cổ Vật (1v1 đánh tay đôi): não đánh nhau của từng lối đánh ở data/arena-brains/<lối đánh>.json.
-const arenas = new ArenaRooms({ brainsDir: resolve(ROOT, 'data/arena-brains') });
+// Đấu Trường Cổ Vật (1v1 đánh tay đôi): não đánh nhau của từng lối đánh ở data/arena-brains/<lối đánh>.json,
+// bot riêng của từng người chơi ở data/arena-bots/<id người chơi>.json.
+const arenas = new ArenaRooms({ brainsDir: resolve(ROOT, 'data/arena-brains'), botsDir: resolve(ROOT, 'data/arena-bots') });
 arenas.start();
 
 const LOG_REQUESTS = process.env.LOG_REQUESTS === '1';

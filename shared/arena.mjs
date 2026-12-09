@@ -6,6 +6,7 @@
 // - Bị trúng đòn mạnh (từ DROP_DMG sát thương) thì rơi 1 cổ vật; đòn Ôm quật của Vật làm rơi 2; gục (hết máu) thì rơi hết.
 //   Gục xong 3 giây thì dậy lại ở góc của mình, đầy máu, được che chắn 1,5 giây.
 // - Mang càng nhiều cổ vật thì đi càng chậm (mỗi cổ vật chậm 3%).
+// - Gượng dậy: khi đối thủ đang giữ đủ 7 cổ vật, mình chạy nhanh hơn 15% (RALLY_SPEED) cho tới khi họ rơi bớt.
 // - Hết giờ: ai giữ nhiều cổ vật hơn thắng; bằng nhau thì ai hạ đối thủ nhiều lần hơn; vẫn bằng thì ai còn nhiều máu (%) hơn;
 //   vẫn bằng thì hoà.
 //
@@ -34,6 +35,7 @@ export const CARRY_SLOW = 0.03; // mỗi cổ vật
 export const BACKPEDAL = 0.7; // đi lùi chỉ nhanh bằng chừng này lần đi tới
 export const PRESS_BUFFER = 0.25; // bấm đòn khi đang bận thì đòn được giữ chờ trong chừng này giây
 export const BLOCK_ARC = 75; // độ: đỡ được đòn tới trong góc ±75° trước mặt
+export const RALLY_SPEED = 0.15; // đối thủ đang giữ đủ 7 cổ vật thì mình chạy nhanh hơn chừng này (để còn đuổi kịp)
 export const ACTS = ['light', 'heavy', 'dodge'];
 const MAX_EVENTS = 60;
 
@@ -179,6 +181,11 @@ function emit(state, type, data) {
 
 export const isInvuln = f => f.invuln > 0 || (f.act?.kind === 'dodge' && f.act.age < STYLES[f.style].dodge.iframes);
 export const isBusy = f => f.ko || (f.act && f.act.kind !== 'block');
+/** Đối thủ của f đang giữ đủ 7 cổ vật: f được chạy nhanh hơn (RALLY_SPEED). */
+export const isRallying = (state, f) => {
+  const foe = foeOf(state, f);
+  return !f.ko && !foe.ko && foe.relics >= RELIC_COUNT;
+};
 
 /** Đòn mà nút `kind` ('light' | 'heavy') sẽ ra lúc này (Cung ở sát đối thủ: đòn nhẹ thành cú đá). */
 export function moveFor(state, f, kind) {
@@ -458,7 +465,7 @@ function moveFighter(state, f, dt) {
     const sp = S.dodge.dist / S.dodge.time;
     vx = a.dx * sp; vz = a.dz * sp;
   } else if (a?.kind !== 'stun') {
-    const sp = S.speed * map.speedMult * (1 - CARRY_SLOW * f.relics);
+    const sp = S.speed * map.speedMult * (1 - CARRY_SLOW * f.relics) * (isRallying(state, f) ? 1 + RALLY_SPEED : 1);
     let mult = !a ? 1 : a.kind === 'block' ? 0.45 : a.phase === 'windup' ? 0.2 : a.kind === 'dodge' ? 0.3 : 0.35;
     // Đi lùi (ngược hướng mặt) chậm hơn đi tới, như ngoài đời: người đuổi luôn bắt kịp người vừa lùi vừa nhìn mình.
     const fwd = f.input.mx * Math.sin(f.face) + f.input.mz * Math.cos(f.face);
@@ -582,6 +589,7 @@ const r2 = v => Math.round(v * 100) / 100;
 /**
  * Trạng thái gửi cho client (mỗi 0,1 giây). Đồ hoạ chỉ đọc.
  *   fighters[i]: { id, side, name, style, x, z, face, hp, maxHp, stamina, relics, holdT, ko, respawn, invuln, auto,
+ *                  rally (đang được tăng tốc vì đối thủ giữ đủ 7 cổ vật),
  *                  act: null | { kind: 'light'|'heavy'|'dodge'|'block'|'stun', move?: 'light'|'heavy'|'kick', phase?, t },
  *                  cd: { light, heavy, dodge }, stats }
  *   relics: [{ id, x, z }] cổ vật đang nằm trên sân; projectiles: [{ id, owner, x, z, vx, vz, heavy }]
@@ -599,6 +607,7 @@ export function arenaPublicState(state) {
       x: r2(f.x), z: r2(f.z), face: r2(f.face),
       hp: Math.max(0, Math.round(f.hp)), maxHp: f.maxHp, stamina: Math.round(f.stamina),
       relics: f.relics, holdT: r2(f.holdT), ko: f.ko, respawn: r2(Math.max(0, f.respawn)), invuln: isInvuln(f),
+      rally: isRallying(state, f),
       act: f.act ? { kind: f.act.kind, move: f.act.move?.kind, phase: f.act.phase, t: r2(Math.max(0, f.act.t)) } : null,
       cd: { light: r2(f.cd.light), heavy: r2(f.cd.heavy), dodge: r2(f.cd.dodge) },
       stats: { ...f.stats, dealt: Math.round(f.stats.dealt), taken: Math.round(f.stats.taken) },

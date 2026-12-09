@@ -31,7 +31,7 @@ const ACT_STATES = ['none', 'block', 'dodge', 'stun', 'windup', 'recover'];
 const actState = f => (!f.act ? 'none' : f.act.kind === 'block' || f.act.kind === 'dodge' || f.act.kind === 'stun' ? f.act.kind : f.act.phase);
 const onehot = (list, v) => list.map(k => (k === v ? 1 : 0));
 
-function nearestRelic(state, f) {
+export function nearestRelic(state, f) {
   let best = null, bd = Infinity;
   for (const r of state.relics) {
     if (r.lockId === f.id && r.lockT > 0) continue;
@@ -265,11 +265,15 @@ export function arenaBrainGoodEnough(ev) {
   return ev.brain.score >= ev.rules.score - 0.02;
 }
 
+/** Trọng số thưởng mặc định: sát thương gây ra / nhận, chênh cổ vật, hạ gục / bị gục, tiến độ giữ đủ 7. */
+export const DEFAULT_REWARD_WEIGHTS = { dealt: 1, taken: 1, relic: 0.6, ko: 3, death: 3, hold: 3 };
+
 /**
  * Bộ điều khiển máy cho các phía trong một trận.
  * brains[side]: não của phía đó (null = dùng luật đơn giản). opts.sides: chỉ lo những phía này (mặc định cả hai).
  * opts.learn[side]: học từ trận này. opts.epsilon: tỉ lệ thử ngẫu nhiên. opts.teacher: tỉ lệ làm theo luật đơn giản
  * (ghi mẫu vào opts.demos[side]). opts.rand: hàm ngẫu nhiên.
+ * opts.rewardWeights: đè trọng số thưởng (DEFAULT_REWARD_WEIGHTS), dùng cho các bài tập của bot riêng (shared/arena-mybot.mjs).
  */
 export function createArenaController(brains = [null, null], opts = {}) {
   const sides = opts.sides || [0, 1];
@@ -286,12 +290,13 @@ export function createArenaController(brains = [null, null], opts = {}) {
     const foe = foeOf(state, f);
     return { dealt: f.stats.dealt, taken: f.stats.taken, kos: f.stats.kos, deaths: f.stats.deaths, relicDiff: f.relics - foe.relics, holdT: f.holdT };
   };
+  const w = { ...DEFAULT_REWARD_WEIGHTS, ...(opts.rewardWeights || {}) };
   function rewardSince(state, f, p) {
     const now = snap(state, f);
-    let r = (now.dealt - p.s.dealt - (now.taken - p.s.taken)) / 10;
-    r += (now.relicDiff - p.s.relicDiff) * 0.6;
-    r += (now.kos - p.s.kos) * 3 - (now.deaths - p.s.deaths) * 3;
-    if (now.holdT > p.s.holdT) r += ((now.holdT - p.s.holdT) / state.holdSeconds) * 3;
+    let r = ((now.dealt - p.s.dealt) * w.dealt - (now.taken - p.s.taken) * w.taken) / 10;
+    r += (now.relicDiff - p.s.relicDiff) * w.relic;
+    r += (now.kos - p.s.kos) * w.ko - (now.deaths - p.s.deaths) * w.death;
+    if (now.holdT > p.s.holdT) r += ((now.holdT - p.s.holdT) / state.holdSeconds) * w.hold;
     return r;
   }
 
