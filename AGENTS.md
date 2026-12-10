@@ -31,7 +31,17 @@ Code (claude) quyết định thế giới **có gì**: các trường trong `st
 
 ## Quy tắc chung
 - Trả lời người dùng bằng **tiếng Việt**.
-- Git: danh tính `phuongnam296@gmail.com` (đã cấu hình trong repo), nhánh `collab`. **Chỉ commit hoặc push khi người dùng bảo.**
+- Git: danh tính `phuongnam296@gmail.com` (đã cấu hình trong repo), nhánh `collab`. Agent chạy từ Văn phòng agent được commit và push lên `collab` sau khi `npm test` qua (người dùng cho phép ngày 09/12/2026). Mỗi agent chỉ `git add` file mình sửa. Không force-push.
 - Không commit `data/`, `dist/`, `.env`.
 - Kiểm tra trước khi báo xong: `npm test` cho code; mở game (`npm start`, vào http://localhost:8080) cho đồ hoạ.
 - Bối cảnh và việc đang dở: xem `HANDOVER.md`.
+
+## Skill
+Các skill nằm ở `.agents/skills/` (agy) và `.claude/skills/` (claude). Hai thư mục giữ **cùng nội dung**: sửa một bên thì chép sang bên kia.
+- `can-bang-kinh-te`: cân bằng nghề, giá, phần thưởng bằng sổ cái tài nguyên, chơi bị giới hạn, và mô phỏng A/B ghép cặp (overnight-sim, duel-sim, arena-sim).
+- `hanh-vi-npc-bot`: dân làng và bot đối thủ: bảng trạng thái, cam kết, gỡ khi kẹt đường, không nhìn trộm thông tin.
+- `choi-thu-nguoi-moi`: chơi thử như người mới sau khi xong một chế độ, mức lỗi P0–P3. Người làm không tự chấm.
+- `camera-cam-giac`: camera bám theo, góc nhìn thứ nhất, chống bị tường che, phản hồi ≤ 100 ms.
+- `cham-do-hoa`: chấm độc lập đồ hoạ theo 10 tiêu chí trước khi báo "đẹp / xong".
+
+Chuyển thể từ Game-Anything (HKUDS, giấy phép MIT).
