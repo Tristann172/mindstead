@@ -562,6 +562,7 @@ function createTradeAmenity(kind) {
 }
 
 export function createHomesteads(scene, makeLabel, loadHouse, floor = () => 0, valley = false) {
+  const map = valley ? { mapId: 'valley' } : null;
   const root = new T.Group();
   root.name = 'homesteads';
   scene.add(root);
@@ -690,7 +691,7 @@ export function createHomesteads(scene, makeLabel, loadHouse, floor = () => 0, v
     return g;
   }
 
-  const plots = plotsAt(valley ? {mapId: 'valley'} : null).map(p => {
+  const plots = plotsAt(map).map(p => {
     const g = new T.Group();
     g.position.set(p.x, floor(p.x, p.z), p.z);
     if (valley) g.rotation.y = Math.atan2((p.faceX ?? 0) - p.x, (p.faceZ ?? 0) - p.z);
@@ -721,7 +722,7 @@ export function createHomesteads(scene, makeLabel, loadHouse, floor = () => 0, v
 
   // ---- the market stall: goods sold for coins pile up here (the centre store) ----
   const stall = new T.Group();
-  const market=marketAt(valley ? {mapId:"valley"} : null);
+  const market=marketAt(map);
   stall.position.set(market.x, floor(market.x,market.z), market.z);
   stall.rotation.y = 0; // faces South (+z) into the Village Square
   stall.add(part(BOX, M.darkWood, 0, 0.55, 0, 2.2, 1.1, 0.8));
@@ -738,7 +739,7 @@ export function createHomesteads(scene, makeLabel, loadHouse, floor = () => 0, v
 
   // ---- the village notice board: P2P commissions & barter + open/closed lantern ----
   const boardGroup = new T.Group();
-  const board=noticeBoardAt(layout);
+  const board=noticeBoardAt(map);
   boardGroup.position.set(board.x, floor(board.x,board.z), board.z);
   const nbSolid = [];
   // Stone footings & twin timber posts
@@ -794,9 +795,9 @@ export function createHomesteads(scene, makeLabel, loadHouse, floor = () => 0, v
   let boardText = '';
 
   // ---- the seats at the centre fire ----
-  const centre = centerFireAt(layout);
+  const centre = centerFireAt(map);
   const seatFree = mat(0x8a6a48), seatUsed = mat(0xe0a24a, { emissive: 0x5a3000 });
-  const seats = centerSeatsAt(layout).map(s => { const m = part(CYL, seatFree, s.x, floor(s.x,s.z)+0.22, s.z, 0.38, 0.44, 0.38); root.add(m); return m; });
+  const seats = centerSeatsAt(map).map(s => { const m = part(CYL, seatFree, s.x, floor(s.x,s.z)+0.22, s.z, 0.38, 0.44, 0.38); root.add(m); return m; });
   const centreTag = makeLabel(`🔥 ${valley ? "Lửa trại bờ tây" : "Trung tâm"} · ${CENTER_SEATS.length} chỗ`, '#ffb347');
   centreTag.position.set(centre.x, floor(centre.x,centre.z)+5.6, centre.z);
   centreTag.scale.set(7, 1.3, 1);
@@ -882,7 +883,7 @@ export function createHomesteads(scene, makeLabel, loadHouse, floor = () => 0, v
   const floodGroup = new T.Group();
   const floodTex = makeFloodTexture();
   if(valley){
-    const [left,top,right,bottom]=floodBounds(layout);
+    const [left,top,right,bottom]=floodBounds(map);
     const x=(left+right)/2,z=(top+bottom)/2;
     floodGroup.scale.set((right-left)/34,1,(bottom-top)/20);
     floodGroup.position.set(x+floodGroup.scale.x,floor(x,z),z-30*floodGroup.scale.z);
