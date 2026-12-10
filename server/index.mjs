@@ -45,6 +45,7 @@ if (!ADMIN_KEY) {
 // URL prefix -> folder on disk. Only these folders are ever served.
 const MOUNTS = [
   ['/shared/', resolve(ROOT, 'shared')],
+  ['/assets/', resolve(ROOT, 'assets')],
   ['/', resolve(ROOT, 'client')],
 ];
 

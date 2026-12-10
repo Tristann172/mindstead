@@ -2,7 +2,7 @@
 // The ground (biomes, lakes, trees and rocks) is drawn once; everything that moves is drawn each update.
 import {
   BIOMES, WORLD_RADIUS, NODES, HOUSE_PLOTS, PLOT_SIZE, HAZARDS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, WOLF_DENS,
-  canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel, house2Level, isDisasterActive, isWildfireNode, canRunClinic,
+  canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel, house2Level, isDisasterActive, isWildfireNode, canRunClinic, isFloodPlot,
 } from '../shared/sim.mjs';
 
 const SPAN = WORLD_RADIUS + 4; // world units from the centre to the map edge
@@ -116,6 +116,10 @@ export function drawMap(canvas, state, opts = {}) {
   if (isDisasterActive(state, 'flood')) {
     g.fillStyle = 'rgba(42, 130, 195, 0.36)';
     g.fillRect(px(-18), px(20), 34 * unit, 20 * unit);
+    const half = PLOT_SIZE / 2 * unit;
+    for (const p of HOUSE_PLOTS) if (isFloodPlot(p.id)) {
+      g.fillRect(px(p.x) - half, px(p.z) - half, half * 2, half * 2);
+    }
   }
   // Resources: filled when something is left, hollow when picked clean; wildfire spots glow orange.
   for (const node of state.nodes) {

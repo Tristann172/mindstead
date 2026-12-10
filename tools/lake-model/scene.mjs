@@ -1,7 +1,7 @@
 import * as T from 'ben-three';
 import {makeCourier} from './character.mjs';
 import {makePhuc,makeLanh,makeMoc} from './ben-suong-models.mjs';
-import {BIOMES,GROVES,HOUSE_PLOTS,NODES,WORLD_RADIUS} from '../../shared/sim.mjs';
+import {BIOMES,GROVES,HOUSE_PLOTS,NODES,PLOT_SIZE,WORLD_RADIUS} from '../../shared/sim.mjs';
 // Pines on the side of a region that faces the open land are left out, so it can be entered from anywhere.
 const facesInside=(px,pz,cx,cz)=>{const d=Math.hypot(px-cx,pz-cz)||1,c=Math.hypot(cx,cz)||1;return ((px-cx)*-cx+(pz-cz)*-cz)/(d*c)>.45};
 
@@ -247,6 +247,7 @@ function pineTier(lobes,phase){
 }
 const pineShapes=[pineTier(8,.18),pineTier(9,0),pineTier(7,.53)];
 function pine(x,z,h){
+ if(insidePlot(x,z,h*.30))return;
  const a=rnd()*tau;mesh(tapered,bark,x,h*.35,z,h*.034,h*.7,h*.034,a);
  for(let j=0;j<5;j++){
    const t=j/5;mesh(pineShapes[j%3],material(pick(pineColors),true),x,h*(.24+t*.75),z,h*.27*(1-.82*t),h*(.40-.18*t),h*.24*(1-.82*t),a+j*.78)
@@ -305,12 +306,15 @@ for(let i=0;i<55;i++){
  const p=path.getPoint(rnd()),x=p.x+range(-1.35,1.35),z=p.z+range(-1.35,1.35);
  blob(x,.057,z,range(.08,.25),range(.03,.075),range(.08,.25),pick(rocks));
 }
-for(let i=0;i<72;i++){const x=range(-29,29),z=range(-23,24);if(inLake(x,z)||onPath(x,z,1.8)||Math.hypot(x,z)<12||(z>9&&Math.abs(x)<8))continue;
+for(let i=0;i<72;i++){const x=range(-29,29),z=range(-23,24);if(inLake(x,z)||insidePlot(x,z,1)||onPath(x,z,1.8)||Math.hypot(x,z)<12||(z>9&&Math.abs(x)<8))continue;
  const s=range(.22,.8);blob(x,.21*s,z,s,.68*s,s*.78,pick(rocks),rnd()*6);blob(x,.59*s,z,s*.5,.15*s,s*.48,0x839057)}
 section('Rừng xa và các dãy núi');
+function insidePlot(x,z,pad=0){
+ return HOUSE_PLOTS.some(p=>Math.abs(x-p.x)<PLOT_SIZE/2+pad&&Math.abs(z-p.z)<PLOT_SIZE/2+pad);
+}
 function nearPlayable(x,z,pad=2.8){
  for(const b of BIOMES)if(Math.hypot(x-b.x,z-b.z)<b.radius+pad)return true;
- for(const p of HOUSE_PLOTS)if(Math.abs(x-p.x)<3+pad&&Math.abs(z-p.z)<3+pad)return true;
+ if(insidePlot(x,z,pad))return true;
  for(const n of NODES)if(Math.hypot(x-n.x,z-n.z)<2.5+pad)return true;
  return false;
 }
@@ -320,9 +324,9 @@ for(const g of GROVES){
  for(let i=0;i<n;i++){const a=rnd()*tau,d=Math.sqrt(rnd())*(g.r-.7);pine(g.x+Math.cos(a)*d,g.z+Math.sin(a)*d,range(5.2,10.5))}
  for(let i=0;i<Math.round(g.r*5);i++){const a=rnd()*tau,d=g.r+range(-.4,.5);mesh(fernGeo,material(pick(greens),true),g.x+Math.cos(a)*d,0,g.z+Math.sin(a)*d,range(.8,1.3),range(.8,1.3),range(.8,1.3),rnd()*tau)}
 }
-for(let i=0;i<160;i++){const a=(i*.61803398875%1)*tau,r=range(85,108),px=Math.cos(a)*r,pz=Math.sin(a)*r;if(!nearPlayable(px,pz,3.0))pine(px,pz,range(5.2,11))}
+for(let i=0;i<160;i++){const a=(i*.61803398875%1)*tau,r=range(WORLD_RADIUS+5,WORLD_RADIUS+28),px=Math.cos(a)*r,pz=Math.sin(a)*r;if(!nearPlayable(px,pz,3.0))pine(px,pz,range(5.2,11))}
 for(let layer=0;layer<3;layer++){
- const v=[],idx=[],c=[];const n=160,rad=116+layer*16;
+ const v=[],idx=[],c=[];const n=160,rad=WORLD_RADIUS+13+layer*14;
  for(let i=0;i<=n;i++){const a=i/n*tau;const h=8+layer*3.2+Math.pow(.5+.5*Math.sin(a*(7+layer)+.7*layer),2)*7+Math.sin(a*17)*1.4+Math.cos(a*33)*.6;
  for(const [r,y,col] of [[rad-6,-.2,0x637567],[rad,h*.64,0x778777],[rad+2,h,0x899389]]){
  v.push(Math.cos(a)*r,y,Math.sin(a)*r);const color=new T.Color(col).lerp(new T.Color(0xb9b9b8),layer*.22);c.push(color.r,color.g,color.b)}
@@ -361,11 +365,11 @@ for(let j=0;j<1000;j++){
  const curve=pick([path,path,path,...branches]),t=rnd(),p=curve.getPoint(t),n=curve.getTangent(t),side=rnd()<.5?-1:1;
  const off=(curve===path?.94:.67)*range(.86,1.4)*side;
  const x=p.x+n.z*off,z=p.z-n.x*off;
- if(inLake(x,z)||((x+.8)/8.5)**2+((z-.8)/7.3)**2<1)continue;
+ if(inLake(x,z)||insidePlot(x,z)||((x+.8)/8.5)**2+((z-.8)/7.3)**2<1)continue;
  mesh(tuftGeo,material(pick(greens),true),x,.03,z,range(.75,1.25),range(.65,1.2),range(.75,1.25),rnd()*tau)
 }
 for(let j=0;j<90;j++){const bx=range(-24,18),bz=range(-18,21);
- if(onPath(bx,bz,1.6)||inLake(bx,bz)||((bx+.8)/8.5)**2+((bz-.8)/7.3)**2<1||(Math.abs(bx)<7&&bz>11))continue;
+ if(onPath(bx,bz,1.6)||inLake(bx,bz)||insidePlot(bx,bz,0.8)||((bx+.8)/8.5)**2+((bz-.8)/7.3)**2<1||(Math.abs(bx)<7&&bz>11))continue;
  const fGeo=pick(flowerVariants);
  for(let i=0;i<5;i++){const x=bx+range(-.65,.65),z=bz+range(-.65,.65),s=range(.8,1.35);
  mesh(fGeo,coloredFlat,x,0,z,s,s,s,rnd()*tau);

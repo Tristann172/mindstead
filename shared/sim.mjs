@@ -7,7 +7,7 @@ const NEED_RATE = 75 / DAY_SECONDS;
 export const CAMP = { x: 0, z: 0 };
 
 export const BIOMES = [
-  { id: 'lake_camp', name: 'Bờ Hồ Trăng Sương', shortName: 'Trại Hồ', x: 0, z: 0, radius: 28, speedMult: 1.0, energyMult: 1.0, nightDanger: 0.1 },
+  { id: 'lake_camp', name: 'Bờ Hồ Trăng Sương', shortName: 'Trại Hồ', x: 0, z: 0, radius: 38, speedMult: 1.0, energyMult: 1.0, nightDanger: 0.1 },
   { id: 'deep_forest', name: 'Rừng Sâu Phía Bắc', shortName: 'Rừng Sâu', x: 0, z: -58, radius: 20, speedMult: 0.92, energyMult: 1.15, nightDanger: 0.85 },
   { id: 'rocky_gorge', name: 'Bãi Đá & Khe Gió', shortName: 'Bãi Đá', x: -58, z: 0, radius: 20, speedMult: 0.9, energyMult: 1.35, nightDanger: 0.75 },
   { id: 'reed_marsh', name: 'Đầm Lầy Lau Sậy', shortName: 'Đầm Lầy', x: 0, z: 58, radius: 20, speedMult: 0.78, energyMult: 1.2, nightDanger: 0.7 },
@@ -15,7 +15,7 @@ export const BIOMES = [
 ];
 
 /** The open world: everything inside this radius is walkable, except obstacles below (no roads any more). */
-export const WORLD_RADIUS = 80;
+export const WORLD_RADIUS = 116;
 
 /** Clumps of trees between the regions: chokepoints framing the 4 biome gates + outer diagonal ridges. */
 export const GROVES = [
@@ -32,27 +32,29 @@ export const GROVES = [
 ];
 
 /** Square building plots (PLOT_SIZE wide) grouped into 4 distinct hamlets facing shared courtyards. */
-export const PLOT_SIZE = 5;
+export const PLOT_SIZE = 14;
+export const HOUSE_SITE = { scale: 1.25, z: -0.9, approachX: -2.19, approachZ: 5.05 };
 const HAMLET_GROUPS = [
   {
-    hamlet: 'Xóm Chợ', faceX: 4, faceZ: -27,
-    coords: [[-5, -23], [4, -22], [13, -24], [16, -32], [7, -34], [-3, -33]],
+    hamlet: 'Xóm Chợ',
+    coords: [[-24, -26], [-7, -27], [10, -28], [27, -31], [-24, -8, 1], [-23, 9, 1]],
   },
   {
-    hamlet: 'Xóm Bến Nước', faceX: -4, faceZ: 30,
-    coords: [[-13, 25], [-4, 24], [5, 25], [11, 33], [1, 35], [-9, 34]],
+    hamlet: 'Xóm Bến Nước',
+    coords: [[-51, 44, 2], [-9, 27, 2], [8, 27, 2], [25, 29, 2], [-36, 62, 2], [35, 72, 2]],
   },
   {
-    hamlet: 'Xóm Tiền Tiêu Tây', faceX: -39, faceZ: -20,
-    coords: [[-31, -28], [-40, -30], [-48, -26], [-45, -16], [-37, -12], [-29, -18]],
+    hamlet: 'Xóm Tiền Tiêu Tây',
+    coords: [[-55, -25], [-74, -30], [-92, -34], [-55, -53], [-72, -53], [-89, -54]],
   },
   {
-    hamlet: 'Xóm Tiền Tiêu Đông', faceX: 39, faceZ: 22,
-    coords: [[31, 26], [39, 30], [48, 28], [48, 19], [41, 13], [33, 17]],
+    hamlet: 'Xóm Tiền Tiêu Đông',
+    coords: [[48, 25, 2], [65, 29, 2], [82, 30, 2], [47, 49, 2], [64, 47, 2], [81, 50, 2]],
   },
 ];
+// Keep the slot IDs and hamlet assignment stable for existing saves.
 export const HOUSE_PLOTS = HAMLET_GROUPS.flatMap(g =>
-  g.coords.map(([x, z]) => ({ x, z, hamlet: g.hamlet, faceX: g.faceX, faceZ: g.faceZ }))
+  g.coords.map(([x, z, quarter = 0]) => ({ x, z, hamlet: g.hamlet, yaw: quarter * Math.PI / 2 }))
 ).map((p, id) => ({ id, ...p }));
 
 // Resource spots. `rate` = how much grows back per game day (continuously); an empty spot gives nothing.
@@ -166,7 +168,7 @@ export function canWalk(x, z, state = null) {
 
   // Rocky gorge obstacles
   if ((x + 58) * (x + 58) + z * z < 1.69) return false; // brazier
-  if (x < -69.5 && Math.abs(z) < 20) return false; // West cliff spires
+  if (x < -69.5 && x > -81 && Math.abs(z) < 20) return false; // West cliff spires
   if ((x + 68.5) * (x + 68.5) + (z + 1.2) * (z + 1.2) < 1.96) return false; // coal seam core
 
   // Reed marsh obstacles
@@ -179,7 +181,7 @@ export function canWalk(x, z, state = null) {
   if ((x - 63.4) * (x - 63.4) + (z + 1.0) * (z + 1.0) < 0.49) return false; // arch east pillar
   if ((x - 62.0) * (x - 62.0) + (z - 1.0) * (z - 1.0) < 0.36) return false; // tripod lantern
   if ((x - 57.2) * (x - 57.2) + (z + 8.6) * (z + 8.6) < 1.0) return false; // ancient well
-  if (x > 70.5 && Math.abs(z) < 22) return false; // East alluvial river
+  if (x > 70.5 && x < 81.5 && Math.abs(z) < 22) return false; // East alluvial river
 
   // Rockslide: rocks block one road while it lasts.
   const rs = rockslideSite(state);
@@ -302,7 +304,7 @@ function cellExtra(state, x, z) {
 
 /** A straight segment is fine if it stays walkable and out of danger zones. */
 function segmentSafe(state, ax, az, bx, bz) {
-  const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 1.2));
+  const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.4));
   for (let i = 1; i <= steps; i++) {
     const t = i / steps, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
     if (!canWalk(x, z, state) || cellExtra(state, x, z) > 0) return false;
@@ -520,7 +522,8 @@ export const isRegrowthNode = (state, nodeId) => {
   return Boolean(zone?.nodes.includes(nodeId));
 };
 export const isFloodPlot = plotId => plotId != null && HOUSE_PLOTS[plotId]?.hamlet === FLOOD_HAMLET;
-export const inFloodZone = (x, z) => x >= -18 && x <= 16 && z >= 20 && z <= 40;
+export const inFloodZone = (x, z) => (x >= -18 && x <= 16 && z >= 20 && z <= 40) ||
+  HOUSE_PLOTS.some(p => p.hamlet === FLOOD_HAMLET && Math.abs(x - p.x) <= PLOT_SIZE / 2 && Math.abs(z - p.z) <= PLOT_SIZE / 2);
 export function disasterPace(state) {
   const alive = (state?.npcs || []).filter(n => !n.dead);
   if (!alive.length) return 1;
@@ -701,6 +704,7 @@ export const isNewcomer = (state, npc) => (npc?.newUntil || 0) > worldClock(stat
 
 // ---------- houses ----------
 /** House levels: what the next level costs and what it gives. Level n => shelter n*25 %. */
+export const HOUSE_BUILD_SECONDS = 5;
 export const HOUSE_LEVELS = [
   { level: 1, name: 'Mái che', coins: 10, cost: { wood: 6, reeds: 4 }, reward: 16, perk: 'Trú bão trong nhà không mất ấm; lửa nhà sưởi được' },
   { level: 2, name: 'Giường & bếp phụ', coins: 25, cost: { wood: 8, reeds: 4, coal: 3 }, reward: 18, perk: 'Hồi sức nhanh; lửa đêm tốn ít củi hơn' },
@@ -757,11 +761,11 @@ const nextHouse = npc => HOUSE_LEVELS[houseLevel(npc)] || null;
 const canAfford = (stock, cost) => Object.entries(cost).every(([k, v]) => (stock[k] || 0) >= v);
 const spend = (stock, cost) => { for (const [k, v] of Object.entries(cost)) stock[k] = Math.max(0, (stock[k] || 0) - v); };
 export const plotOf = (state, npc) => (npc.plotId == null ? null : HOUSE_PLOTS[npc.plotId] || null);
-/** The house door: faces its hamlet courtyard (or the centre if ungrouped). */
-const housePos = plot => {
-  const fx = (plot.faceX ?? 0) - plot.x, fz = (plot.faceZ ?? 0) - plot.z;
-  const d = Math.hypot(fx, fz) || 1;
-  return { x: plot.x + (fx / d) * 2.2, z: plot.z + (fz / d) * 2.2 };
+/** The flat approach in front of the stone gate. */
+export const housePos = plot => {
+  const sin = Math.sin(plot.yaw), cos = Math.cos(plot.yaw);
+  const { approachX: x, approachZ: z } = HOUSE_SITE;
+  return { x: plot.x + x * cos + z * sin, z: plot.z - x * sin + z * cos };
 };
 /** Plots owned by living characters (main houses and second houses). */
 const takenPlots = state => {
@@ -786,7 +790,8 @@ const nearestOwnHouse = (npc, builtOnly) => {
   return best;
 };
 /** The built house the character is standing in, if any. */
-const houseHere = npc => ownHouses(npc).find(h => h.level >= 1 && Math.hypot(npc.x - h.plot.x, npc.z - h.plot.z) < 3.2) || null;
+const houseHere = npc => ownHouses(npc).find(h => h.level >= 1 &&
+  Math.abs(npc.x - h.plot.x) < PLOT_SIZE / 2 && Math.abs(npc.z - h.plot.z) < PLOT_SIZE / 2) || null;
 const atHouse = (state, npc) => Boolean(houseHere(npc));
 
 /** Gives a free plot (no charge) to a house from an old save that had none. */
@@ -3405,6 +3410,7 @@ function sittingFire(state, npc) {
 /** Fishers know the marsh and relic hunters know the ruins: no slower and no more tiring than home ground there (hazards still apply). */
 const TRADE_HOME_BIOME = { reeds: 'reed_marsh', relic: 'ancient_ruins' };
 function stepNpc(state, npc, dt) {
+  npc.houseBuildPlot = null;
   const ground = getTerrainAt(npc.x, npc.z, state);
   const tradeAtHome = skillsOn(state) && TRADE_HOME_BIOME[npc.skill] === ground.biome.id;
   const terrain = tradeAtHome ? { ...ground, speedMult: ground.hazard ? ground.speedMult : 1, energyMult: 1 } : ground;
@@ -3547,7 +3553,8 @@ function stepNpc(state, npc, dt) {
   if (!npc.action) selectNextRLAction(state, npc);
   npc.actionElapsed += dt;
   const inClinic = String(npc.task || '').startsWith('clinic:') || npc.rest?.at === 'clinic';
-  if (npc.actionElapsed > (inClinic ? 90 : 48) && !npc.carry) { finishRLStep(state, npc, REWARDS.timeout, 'Hết giờ hoàn thành mục tiêu'); return; }
+  const timeout = npc.task === 'build_or_garden' ? WORLD_RADIUS : inClinic ? 90 : 48;
+  if (npc.actionElapsed > timeout && !npc.carry) { finishRLStep(state, npc, REWARDS.timeout, 'Hết giờ hoàn thành mục tiêu'); return; }
 
   if (npc.task?.startsWith('clinic:')) {
     const reqId = Number(npc.task.split(':')[1]);
@@ -3669,8 +3676,9 @@ function stepNpc(state, npc, dt) {
           finishRLStep(state, npc, 6, `Mua ô đất số ${target.id + 1}`);
           return;
         }
+        npc.houseBuildPlot = target.id;
         npc.work += dt; npc.activity = 'Dựng nhà phụ';
-        if (npc.work >= 5) {
+        if (npc.work >= HOUSE_BUILD_SECONDS) {
           npc.work = 0;
           for (const [k, v] of Object.entries(SECOND_HOUSE.cost)) npc.stock[k] -= v;
           npc.coins -= price + extra; npc.plot2Id = target.id; npc.plot2Paid = price;
@@ -3690,8 +3698,9 @@ function stepNpc(state, npc, dt) {
       }
       if (plan === 'house') {
         const next = nextHouse(npc);
+        npc.houseBuildPlot = npc.plotId;
         npc.work += dt; npc.activity = `Xây ${next.name}`;
-        if (npc.work >= 5) {
+        if (npc.work >= HOUSE_BUILD_SECONDS) {
           npc.work = 0;
           for (const [k, v] of Object.entries(next.cost)) npc.stock[k] -= v;
           npc.coins -= next.coins;
@@ -3704,8 +3713,9 @@ function stepNpc(state, npc, dt) {
       }
       if (plan === 'second_up') {
         const up = nextSecondLevel(npc);
+        npc.houseBuildPlot = npc.plot2Id;
         npc.work += dt; npc.activity = `Nâng ${up.name}`;
-        if (npc.work >= 5) {
+        if (npc.work >= HOUSE_BUILD_SECONDS) {
           npc.work = 0;
           spend(npc.stock, up.cost); npc.coins -= up.coins; npc.house2Level = up.level;
           log(state, `${npc.name} nâng nhà phụ lên cấp ${up.level}.`);

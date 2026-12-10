@@ -7,7 +7,7 @@ import {
   rockslideSite, forecastText, forecastIn, wolvesOut, CRAFT_COSTS, cheapestFreePlot, TORCH, DAY_SECONDS,
   SKILL_INFO, isNewcomer, SPOIL_RATES, ECONOMY, skillsOn, formatCoins, coinsOf,
   MASTERY, masteryRank, PERKS, RECIPES, canCraft, SKILL_KEYS,
-  DISASTER_DEFS, isDisasterActive, canRunClinic, tripRationsCap, TRIP_RATIONS, HOUSE_PLOTS, CLINIC_RULES,
+  DISASTER_DEFS, isDisasterActive, canRunClinic, tripRationsCap, TRIP_RATIONS, HOUSE_PLOTS, PLOT_SIZE, CLINIC_RULES,
 } from '../shared/sim.mjs';
 import { drawMap, mapToWorld, MAP_LEGEND } from './minimap.mjs';
 import { SPEED_STEPS, FEEDBACK_DELTA } from '../shared/commands.mjs';
@@ -920,7 +920,7 @@ function renderCrafting(npc) {
   const items = [
     ...tradeItems,
     {
-      icon: '🟫', name: 'Ô đất', done: npc.plotId != null, needs: Number.isFinite(cheapest) ? chip(coins, cheapest, '🪙') : '<span class="need no">Hết ô trống</span>',
+      icon: '🟫', name: `Lô xây nhà ${PLOT_SIZE} × ${PLOT_SIZE}`, done: npc.plotId != null, needs: Number.isFinite(cheapest) ? chip(coins, cheapest, '🪙') : '<span class="need no">Hết lô trống</span>',
       perk: 'Phải mua đất trước khi xây (6–20 xu, ô gần tài nguyên và chợ đắt hơn).', ok: coins >= cheapest,
     },
     ...HOUSE_LEVELS.map(l => ({

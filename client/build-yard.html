@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sân Tập Xây Nhà · Mindstead</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root{color-scheme:dark;font:16px system-ui,sans-serif;background:#151e19;color:#f5edda;--muted:#b7c3ac;--line:#3c493e;--paper:#242f26;--accent:#e8c389}
+    *{box-sizing:border-box}
+    body{margin:0}
+    [hidden]{display:none!important}
+    main{max-width:1440px;margin:auto;padding:clamp(16px,3vw,44px)}
+    header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:8px 0 22px}
+    h1{font:normal clamp(32px,5vw,60px)/1.04 Georgia,serif;margin:0;letter-spacing:-.035em}
+    header nav{display:flex;flex-wrap:wrap;gap:8px 15px}
+    h2{font:normal 26px Georgia,serif;margin:0 0 14px}
+    a{color:var(--accent);text-underline-offset:4px}
+    button,select{font:inherit;color:inherit;background:#303c30;border:1px solid #52604f;border-radius:6px;padding:8px 10px;min-height:40px}
+    button:not(:disabled),select{cursor:pointer}
+    button:disabled{opacity:.55}
+    button[aria-pressed=true]{background:#506254}
+    :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+    .layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,310px);gap:18px}
+    .stage,.lesson{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--paper)}
+    .scene{height:clamp(380px,62vh,720px);position:relative;background:#afbea0}
+    canvas{width:100%;height:100%;display:block;cursor:grab;touch-action:pan-y pinch-zoom}
+    canvas[data-dragging]{cursor:grabbing}
+    canvas:focus-visible{outline-offset:-3px}
+    .scene-controls{position:absolute;right:10px;top:10px;display:flex;flex-wrap:wrap;gap:6px}
+    .scene-controls button,.scene-controls select{background:#26352c;color:#f5edda}
+    .scene-controls button[aria-pressed=true]{background:#506254}
+    .scene-note{color:#16231b;position:absolute;bottom:10px;left:12px;background:#e5ead5e8;border-radius:6px;padding:7px 10px;font-size:.82rem}
+    .replay{padding:12px 14px;display:grid;gap:8px}
+    .replay-controls{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+    .replay output{margin-inline-start:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+    input[type=range]{width:100%;margin:0;accent-color:var(--accent)}
+    #event{margin:0;min-height:2.8em;color:var(--muted)}
+    .lesson{padding:18px;align-self:start}
+    .lesson label:not(.check){display:grid;gap:5px;margin-top:12px;color:var(--muted);font-size:.88rem}
+    .check{display:flex;gap:7px;align-items:center;margin:14px 0}
+    .primary{width:100%;font-weight:700;background:var(--accent);color:#252318;border-color:var(--accent)}
+    #build-status{font-size:.86rem;color:var(--muted);margin:8px 0 16px;min-height:2.5em}
+    .house-controls{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 14px}
+    .house-controls button:last-of-type,.house-controls small{grid-column:1/-1}
+    #builder-cross,#builder-rise{grid-column:1/-1}
+    .house-controls small{color:var(--muted);font-size:.8rem}
+    .phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:6px}
+    .phases button{text-align:left;font-size:.82rem}
+    .phases button[aria-current=step]{border-color:var(--accent);color:var(--accent)}
+    .phases button span{display:block;color:var(--muted);font-size:.75rem;margin-top:3px}
+    .utility{border-top:1px solid var(--line);padding-top:12px;margin-bottom:14px}
+    .utility output{display:block;color:var(--muted);font-size:.82rem;margin-bottom:8px}
+    .utility p{color:var(--muted);font-size:.82rem;margin:6px 0}
+    .utility-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+    .chest-controls{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+    .chest-controls output{grid-column:1/-1;margin:2px 0}
+    .chest-transfers{grid-template-columns:minmax(0,1fr) auto auto}
+    dl{margin:0 0 16px;display:grid;grid-template-columns:repeat(5,1fr);gap:5px}
+    dl div{border-top:1px solid var(--line);padding-top:7px}
+    dt{font-size:.79rem;color:var(--muted)}dd{font-size:1.18rem;margin:3px 0 0;font-variant-numeric:tabular-nums}
+    ul{margin:0;padding:10px 0 0;border-top:1px solid var(--line);list-style:none}
+    li{font-size:.91rem;padding:4px 0;color:var(--muted)}
+    li[data-met=true]{color:#d0efaa}
+    @media(max-width:740px){
+      header{align-items:start;flex-direction:column;margin-bottom:16px}
+      .layout{grid-template-columns:1fr}
+      .scene{height:clamp(270px,82vw,430px)}
+      .scene-controls{left:8px;right:8px;top:8px}
+      .scene-controls button,.scene-controls select{padding-inline:8px;font-size:.85rem}
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header><h1>Sân Tập Xây Nhà</h1><nav><a href="./build-yard.html?sample=red-roof-porch-house">Nhà mái đỏ có hiên</a><a href="./build-yard.html?sample=lakeside-porch-house">Nhà hiên soi bóng</a><a href="./index.html">Về Mindstead</a></nav></header>
+    <div class="layout">
+      <section class="stage" aria-label="Sân xây 3D và phát lại">
+        <div class="scene">
+          <canvas id="yard" tabindex="0" aria-label="Sân xây 3D. Kéo hoặc dùng phím mũi tên để xoay. Cuộn chuột để thu phóng."></canvas>
+          <div class="scene-controls">
+            <button id="camera" type="button">Đổi góc nhìn</button>
+            <button id="roof" type="button" aria-pressed="false">Ẩn mái</button>
+            <select id="floor-view" aria-label="Tầng đang xem" hidden>
+              <option value="0">Toàn nhà</option><option value="1">Xem tầng 1</option><option value="2">Xem tầng 2</option>
+            </select>
+            <button id="zoom" type="button" aria-pressed="false">Xem gần</button>
+            <button id="npc-view" type="button" aria-pressed="false" hidden disabled>Góc nhìn An Kha</button>
+          </div>
+          <div class="scene-note" id="scene-note">Viền sáng đánh dấu khu xây</div>
+        </div>
+        <div class="replay">
+          <nav id="phase-nav" class="phases" aria-label="Xem các giai đoạn xây" hidden></nav>
+          <label for="timeline" hidden>Dòng thời gian</label>
+          <input id="timeline" aria-label="Dòng thời gian" type="range" min="0" max="0" value="0" disabled>
+          <div class="replay-controls">
+            <button id="previous" type="button" disabled>← Bước trước</button>
+            <button id="play" type="button" disabled>Phát</button>
+            <button id="next" type="button" disabled>Bước sau →</button>
+            <select id="piece-speed" aria-label="Tốc độ lắp theo cụm" hidden>
+              <option value="650" selected>1×</option><option value="325">2×</option><option value="160">4×</option>
+            </select>
+            <output id="steps" for="timeline">0 / 0</output>
+          </div>
+          <p id="event" aria-live="polite">Sân xây đang chuẩn bị công trình.</p>
+        </div>
+      </section>
+      <aside class="lesson" aria-labelledby="lesson-title">
+        <h2 id="lesson-title">Đề bài</h2>
+        <label id="house-choice-label" hidden>Mẫu nhà<select id="house-choice"></select></label>
+        <label id="lesson-choice">Kiểu nhà
+          <select id="lesson">
+            <option value="0">3 × 3 · Một phòng</option>
+            <option value="1">5 × 5 · Một phòng</option>
+            <option value="2">7 × 7 · Hai phòng</option>
+          </select>
+        </label>
+        <label id="side-choice">Hướng cửa ngoài
+          <select id="side">
+            <option value="0">Nam</option><option value="1">Đông</option>
+            <option value="2">Bắc</option><option value="3">Tây</option>
+          </select>
+        </label>
+        <label class="check" id="repair-choice"><input id="repair" type="checkbox"> Thử thách sửa cửa bị chặn</label>
+        <button id="start" class="primary" type="button" disabled>Bắt đầu xây</button>
+        <p id="build-status" role="status">Đang chuẩn bị công trình…</p>
+        <section id="utility-panel" class="utility" aria-label="Tiện ích cho An Kha" hidden>
+          <output id="utility-stats"></output>
+          <div class="utility-controls">
+            <select id="utility-choice" aria-label="Tiện ích đã mở" disabled></select>
+            <button id="utility-use" type="button" disabled>Thử</button>
+          </div>
+          <p id="utility-feedback" role="status">Hoàn thành móng để mở kho vật liệu.</p>
+        </section>
+        <section id="shared-chests" class="utility" aria-label="Kho chung hai rương" hidden>
+          <div class="chest-controls">
+            <button id="chest-left" type="button" aria-pressed="false">Rương trái</button>
+            <button id="chest-right" type="button" aria-pressed="false">Rương phải</button>
+            <output id="chest-stock" aria-live="polite"></output>
+          </div>
+          <div id="chest-actions" hidden>
+            <div class="utility-controls chest-transfers">
+              <select id="chest-item" aria-label="Đồ chuyển giữa kho và rương">
+                <option value="timber">Gỗ</option><option value="boards">Ván</option>
+              </select>
+              <button id="chest-store" type="button">Cất 1</button>
+              <button id="chest-take" type="button">Lấy 1</button>
+            </div>
+          </div>
+        </section>
+        <div id="house-controls" class="house-controls" hidden>
+          <button id="front-door" type="button" aria-pressed="false" disabled>Mở cửa chính</button>
+          <button id="porch-door" type="button" aria-pressed="false" disabled>Mở cửa hiên</button>
+          <button id="builder-cross" type="button" disabled>Cho An Kha vào nhà</button>
+          <button id="builder-rise" type="button" hidden>Rời giường</button>
+          <small id="door-fit"></small>
+        </div>
+        <dl>
+          <div><dt>Tường</dt><dd id="walls-left"></dd></div>
+          <div><dt>Cửa</dt><dd id="doors-left"></dd></div>
+          <div><dt>Mái</dt><dd id="roof-left"></dd></div>
+          <div><dt>Giàn</dt><dd id="scaffold-display"></dd></div>
+          <div><dt>Điểm</dt><dd id="score"></dd></div>
+        </dl>
+        <ul aria-label="Điều kiện hoàn thành">
+          <li id="foundation"></li><li id="supports"></li><li id="cover"></li>
+          <li id="scaffold-clear"></li><li id="enclosure"></li><li id="route"></li>
+        </ul>
+      </aside>
+    </div>
+  </main>
+  <script type="module" src="./build-yard.mjs"></script>
+</body>
+</html>

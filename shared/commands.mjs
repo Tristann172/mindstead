@@ -21,10 +21,11 @@ import {
   RECIPES,
   DISASTER_DEFS,
   triggerDisaster,
+  WORLD_RADIUS,
 } from './sim.mjs';
 
 export const FEEDBACK_DELTA = 15;
-export const MAP_LIMIT = 90;
+export const MAP_LIMIT = WORLD_RADIUS;
 export const SPEED_STEPS = [1, 4, 10, 20];
 export const PRIORITY_VALUES = ['balanced', 'water', 'food', 'shelter', 'coal'];
 

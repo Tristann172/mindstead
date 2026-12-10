@@ -2,7 +2,7 @@
 // building plots and the houses on them (by level), the seats at the centre fire,
 // the extra fruit bushes / wood piles (they shrink as they are picked) and polluted lakes.
 import * as T from 'ben-three';
-import { HOUSE_PLOTS, PLOT_SIZE, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, isPolluted, houseLevel, house2Level, plotPrice, centerOpen, lakeAt, canRunClinic } from '../shared/sim.mjs';
+import { HOUSE_PLOTS, PLOT_SIZE, HOUSE_SITE, HOUSE_BUILD_SECONDS, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, isPolluted, houseLevel, house2Level, plotPrice, centerOpen, lakeAt, canRunClinic } from '../shared/sim.mjs';
 
 const mat = (color, extra = {}) => new T.MeshStandardMaterial({ color, roughness: 0.92, ...extra });
 const M = {
@@ -511,7 +511,19 @@ function plotOutline() {
   return geo;
 }
 
-export function createHomesteads(scene, makeLabel) {
+// The shelter already has its main roof at level 1. The porch and finish follow with the upgrades.
+const HOMESTEAD_PARTS = [[], [1, 2, 3, 4, 5, 6, 8, 9], [7], [10], [11]];
+
+function makeHomestead(model) {
+  const group = new T.Group();
+  const stages = HOMESTEAD_PARTS.map(ids => ids.map(id => model.meshes.get(id).clone(true)));
+  group.add(...stages.flat());
+  group.scale.setScalar(HOUSE_SITE.scale);
+  group.position.z = HOUSE_SITE.z;
+  return { group, stages };
+}
+
+export function createHomesteads(scene, makeLabel, houseModel) {
   const root = new T.Group();
   root.name = 'homesteads';
   scene.add(root);
@@ -533,25 +545,21 @@ export function createHomesteads(scene, makeLabel) {
     s.add(part(BOX, clinicCrossMat, 0, 1.75, 0.06, 0.16, 0.52, 0.04));
     s.add(part(BOX, clinicCrossMat, 0, 1.75, -0.06, 0.52, 0.16, 0.04));
     s.add(part(BOX, clinicCrossMat, 0, 1.75, -0.06, 0.16, 0.52, 0.04));
-    s.position.set(1.75, 0, 1.75);
+    s.position.set(5.7, 0, 4.9);
     s.visible = false;
     return s;
   }
   const plots = HOUSE_PLOTS.map(p => {
     const g = new T.Group();
     g.position.set(p.x, 0, p.z);
-    // The door faces its hamlet courtyard (or the centre if ungrouped).
-    g.rotation.y = Math.atan2((p.faceX ?? 0) - p.x, (p.faceZ ?? 0) - p.z);
+    g.rotation.y = p.yaw;
     const line = new T.Mesh(outlineGeo, freeLine);
     line.position.y = 0.1;
     const fill = new T.Mesh(fillGeo, fillMat);
     fill.position.y = 0.08;
-    // Everything stays inside the square: a slightly smaller house at the back, garden and hearth in front.
-    const house = makeHouse();
-    house.group.scale.setScalar(0.8);
-    house.group.position.z = -0.55;
-    const hearth = makeHearth(); hearth.position.set(1.25, 0, 1.6);
-    const garden = makeGarden(); garden.position.set(-1.25, 0, 1.5); garden.scale.set(0.95, 1, 0.6);
+    const house = makeHomestead(houseModel);
+    const hearth = makeHearth(); hearth.position.set(5.75, 0, 1.8);
+    const garden = makeGarden(); garden.position.set(-5.75, 0, 1.65);
     const clinicSign = makeClinicSign();
     g.add(line, fill, house.group, hearth, garden, clinicSign);
     root.add(g);
@@ -730,37 +738,39 @@ export function createHomesteads(scene, makeLabel) {
     piles.forEach((b, i) => { const k = Math.min(1, kinds[i] / 30); b.visible = kinds[i] > 0; b.scale.set(0.12 + 0.2 * k, 0.08 + 0.22 * k, 0.12 + 0.2 * k); });
     // Main houses (any level) and second houses (level 1-3, no hearth / garden).
     const owners = new Map();
+    const builders = new Map();
     for (const npc of state.npcs) {
       if (npc.dead) continue;
       if (npc.plotId != null) owners.set(npc.plotId, { npc, second: false });
       if (npc.plot2Id != null) owners.set(npc.plot2Id, { npc, second: true });
+      if (npc.houseBuildPlot != null && npc.task === 'build_or_garden' && npc.phase === 'work' && !builders.has(npc.houseBuildPlot)) {
+        builders.set(npc.houseBuildPlot, npc);
+      }
     }
     for (const pl of plots) {
       const own = owners.get(pl.p.id);
       const owner = own?.npc;
       const level = owner ? (own.second ? house2Level(owner) : houseLevel(owner)) : 0;
       pl.line.material = owner ? takenLine : freeLine;
-      pl.house.levels.forEach((g, i) => { g.visible = level > i; });
-      if (level >= 4) {
-        pl.house.smoke.forEach((puff, i) => {
-          const t = (elapsed * 0.38 + i / 3 + pl.p.id * 0.17) % 1;
-          puff.position.set(0.92 + Math.sin(elapsed * 1.4 + i * 2) * 0.10 * t, 4.35 + t * 1.15, -0.66 + t * 0.14);
-          puff.scale.setScalar(0.11 + t * 0.17 * (1 - t * 0.45));
-        });
-      }
+      const renderLevel = own?.second && level === 3 ? 4 : level;
+      const worker = builders.get(pl.p.id);
+      const progress = worker && (!owner || worker === owner) ? worker.work / HOUSE_BUILD_SECONDS : 0;
+      pl.house.stages.forEach((parts, i) => parts.forEach((part, j) => {
+        part.visible = i <= renderLevel || (i === renderLevel + 1 && progress >= (j + 1) / (parts.length + 1));
+      }));
       pl.hearth.visible = Boolean(owner?.hasHearth) && !own.second && level >= 1;
       pl.garden.visible = Boolean(owner?.hasGarden) && !own.second && level >= 1;
       const isClinic = Boolean(owner) && !own.second && canRunClinic(state, owner);
       pl.clinicSign.visible = isClinic;
       // Owned: owner and level (plus clinic badge for master healers); free: its price.
       const text = owner ? (own.second ? `${owner.name} · nhà phụ cấp ${level}` : isClinic ? `🏥 Trạm xá · ${owner.name} · cấp ${level}` : level ? `${owner.name} · nhà cấp ${level}` : `${owner.name} · đất đã mua`)
-        : `Ô ${pl.p.id + 1} · 🪙 ${plotPrice(pl.p.id)}`;
+        : `Lô ${pl.p.id + 1} · ${PLOT_SIZE} × ${PLOT_SIZE} · 🪙 ${plotPrice(pl.p.id)}`;
       if (text !== pl.tagText) {
         if (pl.tag) { pl.g.remove(pl.tag); pl.tag.material.map.dispose(); pl.tag.material.dispose(); pl.tag = null; }
         if (text) {
           pl.tag = makeLabel(text, isClinic ? '#6ef2c2' : owner ? '#ffb347' : '#cfd8c4');
-          pl.tag.position.y = owner ? 4.4 : 1.6;
-          pl.tag.scale.set(owner ? 6.4 : 4.2, owner ? 1.2 : 0.8, 1);
+          pl.tag.position.y = level ? 6.3 : 1.6;
+          pl.tag.scale.set(owner ? 7.3 : 6.4, 1.05, 1);
           pl.g.add(pl.tag);
         }
         pl.tagText = text;

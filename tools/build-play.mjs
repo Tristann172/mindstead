@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
-const [page, license, core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game, glb] = await Promise.all([
+const [page, license, core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game, houseGlb, glb, homesteadGlb] = await Promise.all([
   read('client/index.html'),
   read('client/vendor/three/LICENSE.txt'),
   read('client/vendor/three/three.core.js'),
@@ -19,17 +19,21 @@ const [page, license, core, three, dqn, sim, commands, motion, homesteads, minim
   read('client/session.mjs'),
   read('client/auth.mjs'),
   read('client/game.mjs'),
+  read('client/house-glb.mjs'),
   readFile(new URL('client/model/bo-ho-trang-suong.glb', root)),
+  readFile(new URL('assets/models/ruins-indigo-court-house.glb', root)),
 ]);
 
-const source = JSON.stringify({ core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game }).replaceAll('<', '\\u003c');
+const source = JSON.stringify({ core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game, houseGlb }).replaceAll('<', '\\u003c');
 const glbB64 = gzipSync(glb).toString('base64');
+const homesteadB64 = gzipSync(homesteadGlb).toString('base64');
 
 const script = `<!--
 ${license}
 --><script type="module">
 globalThis.__MINDSTEAD_OFFLINE__=true;
 globalThis.__LAKE_GLB_B64__=${JSON.stringify(glbB64)};
+globalThis.__HOMESTEAD_GLB_B64__=${JSON.stringify(homesteadB64)};
 const source=${source};
 const urls=[];
 function moduleUrl(name,dependencies={}) {
@@ -50,7 +54,8 @@ try {
   const motion=moduleUrl('motion');
   const homesteads=moduleUrl('homesteads',{'ben-three':three,'../shared/sim.mjs':sim});
   const minimap=moduleUrl('minimap',{'../shared/sim.mjs':sim});
-  const world=moduleUrl('world',{'ben-three':three,'../shared/sim.mjs':sim,'./motion.mjs':motion,'./homesteads.mjs':homesteads});
+  const houseGlb=moduleUrl('houseGlb');
+  const world=moduleUrl('world',{'ben-three':three,'../shared/sim.mjs':sim,'./motion.mjs':motion,'./homesteads.mjs':homesteads,'./house-glb.mjs':houseGlb});
   const session=moduleUrl('session',{'../shared/sim.mjs':sim,'../shared/commands.mjs':commands});
   const auth=moduleUrl('auth',{'../shared/sim.mjs':sim});
   await import(moduleUrl('game',{'../shared/sim.mjs':sim,'../shared/commands.mjs':commands,'./world.mjs':world,'./session.mjs':session,'./auth.mjs':auth,'./minimap.mjs':minimap}));
@@ -65,7 +70,7 @@ try {
 
 const entry = /<script type="importmap">[^<]*<\/script>\r?\n<script type="module" src="\.\/game\.mjs"><\/script>/;
 if (!entry.test(page)) throw Error('Game entry point was not found in client/index.html');
-const built = page.replace(entry, () => script);
+const built = page.replace(/^ *<a id="build-yard-link"[^\n]*\r?\n/m, '').replace(entry, () => script);
 
 await mkdir(new URL('dist/', root), { recursive: true });
 await writeFile(new URL('dist/play.html', root), built);

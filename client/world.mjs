@@ -1,10 +1,11 @@
 import * as T from 'ben-three';
 import {
   BIOMES, NODES, DAY_SECONDS, daylightAt, HAZARDS, ROCKSLIDE_BLOCK, hazardRadius, rockslideSite,
-  FORECAST_LEAD, forecastIn, WOLF_DENS, LOOK_COUNT, FIRST_PLAYER_NPC_ID,
+  FORECAST_LEAD, forecastIn, WOLF_DENS, LOOK_COUNT, FIRST_PLAYER_NPC_ID, WORLD_RADIUS,
 } from '../shared/sim.mjs';
 import { ease } from './motion.mjs';
 import { createHomesteads } from './homesteads.mjs';
+import { decodeHouseModel } from './house-glb.mjs';
 
 const LIGHT_POOL_SIZE = 2;
 const RIG_JOINTS = new Set([
@@ -22,12 +23,12 @@ const RIG_JOINTS = new Set([
   'Water bucket',
 ]);
 
-async function loadGlbBuffer() {
-  if (typeof globalThis.__LAKE_GLB_B64__ === 'string') {
-    const packed = Uint8Array.from(atob(globalThis.__LAKE_GLB_B64__), c => c.charCodeAt(0));
+async function loadGlbBuffer(path, offline) {
+  if (typeof offline === 'string') {
+    const packed = Uint8Array.from(atob(offline), c => c.charCodeAt(0));
     return await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   }
-  const res = await fetch('./model/bo-ho-trang-suong.glb');
+  const res = await fetch(path);
   if (!res.ok) throw new Error(`Không tải được mô hình 3D (${res.status})`);
   return await res.arrayBuffer();
 }
@@ -121,7 +122,11 @@ function bakeActorRig(root, jointMat) {
 export const LIGHT_INVENTORY = [];
 
 export async function createWorld(canvas, options = {}) {
-  const bin = await loadGlbBuffer();
+  const [bin, houseBin] = await Promise.all([
+    loadGlbBuffer('./model/bo-ho-trang-suong.glb', globalThis.__LAKE_GLB_B64__),
+    loadGlbBuffer('/assets/models/ruins-indigo-court-house.glb', globalThis.__HOMESTEAD_GLB_B64__),
+  ]);
+  const houseModel = decodeHouseModel(T, houseBin);
   const head = new DataView(bin);
   const jsonLen = head.getUint32(12, true);
   const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(bin, 20, jsonLen)));
@@ -757,7 +762,7 @@ export async function createWorld(canvas, options = {}) {
   }
 
   // Plots & houses, centre seats, extra fruit bushes / wood piles, polluted lakes.
-  const homesteads = createHomesteads(scene, makeLabel);
+  const homesteads = createHomesteads(scene, makeLabel, houseModel);
 
   // Graves for characters that died (hidden body, small stone marker where they fell).
   const graveGeo = new T.BoxGeometry(0.7, 1.0, 0.22);
@@ -861,8 +866,13 @@ export async function createWorld(canvas, options = {}) {
     const rightX = Math.cos(yaw);
     const rightZ = -Math.sin(yaw);
     const panSpeed = Math.max(15, camDist * 0.72) * dt;
-    focus.x = Math.max(-92, Math.min(92, focus.x + (fwdX * nf + rightX * nr) * panSpeed));
-    focus.z = Math.max(-88, Math.min(88, focus.z + (fwdZ * nf + rightZ * nr) * panSpeed));
+    focus.x += (fwdX * nf + rightX * nr) * panSpeed;
+    focus.z += (fwdZ * nf + rightZ * nr) * panSpeed;
+    const radius = Math.hypot(focus.x, focus.z);
+    if (radius > WORLD_RADIUS) {
+      focus.x *= WORLD_RADIUS / radius;
+      focus.z *= WORLD_RADIUS / radius;
+    }
     focus.y = 1.45;
   }
 
@@ -1229,7 +1239,7 @@ export async function createWorld(canvas, options = {}) {
   );
 
   function changeZoom(ratio) {
-    dist = Math.max(8, Math.min(145, dist * ratio));
+    dist = Math.max(8, Math.min(WORLD_RADIUS * 1.8, dist * ratio));
   }
 
   function setYaw(newYaw) {
