@@ -277,7 +277,7 @@
       <span>Nhà <strong id="shelter"></strong> · Vườn <strong id="garden"></strong> · Bếp <strong id="hearth"></strong></span>
     </div>
     <div class="hud-row3">
-      <button id="forecast-pill" class="pill warn" type="button" title="Dấu hiệu biến cố sắp tới" hidden></button>
+      <span id="forecast-pill" class="pill warn" title="Dấu hiệu biến cố sắp tới" hidden></span>
       <span id="wolf-pill" class="pill wolf" hidden>🐺 Sói đang đi săn</span>
       <button id="revive-pill" class="pill dead" type="button" title="Mở bảng hồi sinh" hidden>☠ Nhân vật đã mất · Sống lại?</button>
     </div>
@@ -312,6 +312,7 @@
     <button id="speed" aria-pressed="false">1×</button>
     <button id="clinic-toggle" type="button" aria-expanded="false">🏥 Trạm xá</button>
     <button id="board-toggle" type="button" aria-expanded="false">📋 Ủy thác</button>
+    <a href="./forest.html" style="font:inherit;font-size:12.5px;color:#f3ead6;text-decoration:none;background:rgba(28,44,36,0.84);border:1px solid rgba(124,152,130,0.55);border-radius:8px;padding:6px 10px;min-height:34px;display:inline-flex;align-items:center">🌲 Rừng Ánh Sáng</a>
     <a id="build-yard-link" href="./build-yard.html" style="font:inherit;font-size:12.5px;color:#f3ead6;text-decoration:none;background:rgba(28,44,36,0.84);border:1px solid rgba(124,152,130,0.55);border-radius:8px;padding:6px 10px;min-height:34px;display:inline-flex;align-items:center">Sân Tập Xây Nhà</a>
     <button id="rank-toggle" type="button" aria-expanded="false">🏆 Xếp hạng</button>
     <button id="drawer-toggle" type="button" aria-expanded="false">RL &amp; Cài đặt</button>
@@ -442,7 +443,6 @@
           <option value="storm">Đêm Bão Lớn</option>
           <option value="fog">Sương Mù Dày</option>
           <option value="drought">Hạn Hán</option>
-          <option value="rockslide">Đá Lở</option>
           <option value="none">Trời yên</option>
         </select>
       </label>

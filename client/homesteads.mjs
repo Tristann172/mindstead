@@ -2,7 +2,8 @@
 // building plots and the houses on them (by level), the seats at the centre fire,
 // the extra fruit bushes / wood piles (they shrink as they are picked) and polluted lakes.
 import * as T from 'ben-three';
-import { HOUSE_PLOTS, PLOT_SIZE, HOUSE_SITE, HOUSE_BUILD_SECONDS, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, isPolluted, houseLevel, house2Level, plotPrice, centerOpen, lakeAt, canRunClinic } from '../shared/sim.mjs';
+import { BUILDABLE_PLOTS, PLOT_SIZE, HOUSE_SITE, HOUSE_BUILD_SECONDS, NODES, CENTER_SEATS, OUTPOST_FIRES, MARKET, NOTICE_BOARD,
+  isPolluted, houseLevel, house2Level, plotPrice, centerOpen, lakeAt, canRunClinic, houseDesignForPlot, plotAmenity, homeSource } from '../shared/sim.mjs';
 
 const mat = (color, extra = {}) => new T.MeshStandardMaterial({ color, roughness: 0.92, ...extra });
 const M = {
@@ -517,13 +518,38 @@ const HOMESTEAD_PARTS = [[], [1, 2, 3, 4, 5, 6, 8, 9], [7], [10], [11]];
 function makeHomestead(model) {
   const group = new T.Group();
   const stages = HOMESTEAD_PARTS.map(ids => ids.map(id => model.meshes.get(id).clone(true)));
+  if (model.meshes.has(12)) stages[4].push(model.meshes.get(12).clone(true));
   group.add(...stages.flat());
   group.scale.setScalar(HOUSE_SITE.scale);
   group.position.z = HOUSE_SITE.z;
   return { group, stages };
 }
 
-export function createHomesteads(scene, makeLabel, houseModel) {
+function createTradeAmenity(kind) {
+  const g = new T.Group();
+  if (kind === 'water') {
+    g.add(part(CYL, M.stone, 0, 0.27, 0, 0.63, 0.54, 0.63), part(CYL, M.darkWood, 0, 0.58, 0, 0.49, 0.06, 0.49));
+    for (const x of [-0.55, 0.55]) g.add(part(BOX, M.wood, x, 0.79, 0, 0.11, 1.57, 0.14));
+    g.add(part(BOX, M.darkWood, 0, 1.56, 0, 1.23, 0.11, 0.18));
+  } else if (kind === 'food' || kind === 'herbs') {
+    g.add(makeGarden());
+  } else if (kind === 'wood' || kind === 'reeds') {
+    g.add(part(BOX, M.darkWood, 0, 0.16, 0, 1.32, 0.22, 1.13));
+    for (const [x, y] of [[-0.38, 0.37], [0, 0.37], [0.38, 0.37], [-0.2, 0.68], [0.2, 0.68]]) {
+      const log = part(CYL, kind === 'wood' ? M.log : M.wood, x, y, 0, 0.19, 1.29, 0.19);
+      log.rotation.x = Math.PI / 2;
+      g.add(log, part(CYL, M.wood, x, y, 0.654, 0.165, 0.035, 0.165));
+      g.children.at(-1).rotation.x = Math.PI / 2;
+    }
+  } else {
+    for (const x of [-0.51, 0.51]) g.add(part(BOX, M.darkWood, x, 0.43, 0, 0.12, 0.86, 0.58));
+    g.add(part(BOX, M.wood, 0, 0.9, 0, 1.38, 0.15, 0.72),
+      part(BOX, kind === 'coal' ? M.stone : M.darkWood, 0.28, 1.05, 0, 0.32, 0.20, 0.35));
+  }
+  return g;
+}
+
+export function createHomesteads(scene, makeLabel, loadHouse) {
   const root = new T.Group();
   root.name = 'homesteads';
   scene.add(root);
@@ -549,21 +575,22 @@ export function createHomesteads(scene, makeLabel, houseModel) {
     s.visible = false;
     return s;
   }
-  const plots = HOUSE_PLOTS.map(p => {
+  const plots = BUILDABLE_PLOTS.map(p => {
     const g = new T.Group();
     g.position.set(p.x, 0, p.z);
-    g.rotation.y = p.yaw;
+    const layout = new T.Group();
+    layout.rotation.y = p.yaw;
     const line = new T.Mesh(outlineGeo, freeLine);
     line.position.y = 0.1;
     const fill = new T.Mesh(fillGeo, fillMat);
     fill.position.y = 0.08;
-    const house = makeHomestead(houseModel);
-    const hearth = makeHearth(); hearth.position.set(5.75, 0, 1.8);
-    const garden = makeGarden(); garden.position.set(-5.75, 0, 1.65);
+    const hearth = makeHearth(); hearth.position.set(7.1, 0, 1.8);
+    const garden = makeGarden(); garden.position.set(-6.7, 0, -1.15);
     const clinicSign = makeClinicSign();
-    g.add(line, fill, house.group, hearth, garden, clinicSign);
+    layout.add(hearth, garden, clinicSign);
+    g.add(line, fill, layout);
     root.add(g);
-    return { p, g, line, house, hearth, garden, clinicSign, tag: null, tagText: '' };
+    return { p, g, layout, line, hearth, garden, clinicSign, tag: null, tagText: '', modelId: null, house: null, amenity: null };
   });
 
   // ---- the market stall: goods sold for coins pile up here (the centre store) ----
@@ -755,15 +782,45 @@ export function createHomesteads(scene, makeLabel, houseModel) {
       const renderLevel = own?.second && level === 3 ? 4 : level;
       const worker = builders.get(pl.p.id);
       const progress = worker && (!owner || worker === owner) ? worker.work / HOUSE_BUILD_SECONDS : 0;
-      pl.house.stages.forEach((parts, i) => parts.forEach((part, j) => {
+      const builder = owner ?? worker;
+      const design = builder && (level || progress ? houseDesignForPlot(pl.p, builder) : null);
+      const id = design?.id ?? null;
+      if (pl.modelId !== id) {
+        pl.house?.group.removeFromParent();
+        pl.house = null;
+        pl.modelId = id;
+        if (id) loadHouse(id).then(model => {
+          if (pl.modelId !== id || pl.house) return;
+          pl.house = makeHomestead(model);
+          pl.layout.add(pl.house.group);
+        }).catch(error => console.error('Không tải được nhà', id, error));
+      }
+      pl.house?.stages.forEach((parts, i) => parts.forEach((part, j) => {
         part.visible = i <= renderLevel || (i === renderLevel + 1 && progress >= (j + 1) / (parts.length + 1));
       }));
+      const amenity = owner && !own.second && (level >= 3 || (level >= 1 && homeSource(state, owner))) ? plotAmenity(pl.p, owner) : null;
+      if (pl.amenity?.kind !== amenity?.kind) {
+        pl.amenity?.group.removeFromParent();
+        pl.amenity = null;
+        if (amenity) {
+          const group = new T.Group();
+          const station = createTradeAmenity(amenity.kind);
+          station.position.set(amenity.x, 0, amenity.z);
+          group.add(station);
+          if (amenity.spare) {
+            const planter = part(BOX, M.wood, amenity.x, 0.15, -2.65, 0.85, 0.30, 0.62);
+            group.add(planter, part(ROCK, M.leaf, amenity.x, 0.39, -2.65, 0.42, 0.45, 0.33));
+          }
+          pl.layout.add(group);
+          pl.amenity = { kind: amenity.kind, group };
+        }
+      }
       pl.hearth.visible = Boolean(owner?.hasHearth) && !own.second && level >= 1;
       pl.garden.visible = Boolean(owner?.hasGarden) && !own.second && level >= 1;
       const isClinic = Boolean(owner) && !own.second && canRunClinic(state, owner);
       pl.clinicSign.visible = isClinic;
       // Owned: owner and level (plus clinic badge for master healers); free: its price.
-      const text = owner ? (own.second ? `${owner.name} · nhà phụ cấp ${level}` : isClinic ? `🏥 Trạm xá · ${owner.name} · cấp ${level}` : level ? `${owner.name} · nhà cấp ${level}` : `${owner.name} · đất đã mua`)
+      const text = owner ? (own.second ? `${owner.name} · nhà phụ cấp ${level}` : isClinic ? `🏥 Trạm xá · ${owner.name} · cấp ${level}` : level ? `${owner.name} · ${design.name} · cấp ${level}` : `${owner.name} · đất đã mua`)
         : `Lô ${pl.p.id + 1} · ${PLOT_SIZE} × ${PLOT_SIZE} · 🪙 ${plotPrice(pl.p.id)}`;
       if (text !== pl.tagText) {
         if (pl.tag) { pl.g.remove(pl.tag); pl.tag.material.map.dispose(); pl.tag.material.dispose(); pl.tag = null; }

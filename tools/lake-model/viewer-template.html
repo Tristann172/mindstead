@@ -76,7 +76,6 @@ small{margin-right:auto;color:#c3d3c4}
         <option value="storm">Đêm Bão Lớn</option>
         <option value="fog">Sương Mù Dày</option>
         <option value="drought">Hạn Hán</option>
-        <option value="rockslide">Đá Lở</option>
         <option value="none">Trời yên</option>
       </select>
       <button id="trigger-incident" type="button">Kích hoạt</button>
@@ -135,7 +134,11 @@ const scriptURL=src=>URL.createObjectURL(new Blob([src],{type:'text/javascript'}
 try{
  const core=scriptURL(modules[0]);
  const T=await import(scriptURL(modules[1].replaceAll("'./three.core.js'",JSON.stringify(core))));
- const sim=await import(scriptURL(modules[2]));
+ const dqn=scriptURL(modules[3]), solids=scriptURL(modules[4]), lakeside=scriptURL(modules[5]);
+ const biome=scriptURL(modules[6].replaceAll("'./lakeside-house-designs.mjs'",JSON.stringify(lakeside)));
+ const sim=await import(scriptURL(modules[2].replaceAll("'./dqn.mjs'",JSON.stringify(dqn))
+   .replaceAll("'./map-solids.mjs'",JSON.stringify(solids)).replaceAll("'./lakeside-house-designs.mjs'",JSON.stringify(lakeside))
+   .replaceAll("'./biome-house-designs.mjs'",JSON.stringify(biome))));
 
  const packed=Uint8Array.from(atob('MODEL_DATA'),c=>c.charCodeAt(0));
  const bin=await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
@@ -181,19 +184,16 @@ try{
  const batches=doc.meshes.map(()=>[]),id=new T.Matrix4();
  function visit(i,parent){const n=doc.nodes[i],m=new T.Matrix4().compose(new T.Vector3().fromArray(n.translation||[0,0,0]),new T.Quaternion().fromArray(n.rotation||[0,0,0,1]),new T.Vector3().fromArray(n.scale||[1,1,1])).premultiply(parent);
   if(n.mesh!==undefined)batches[n.mesh].push(m);for(const j of n.children||[])visit(j,m);}
- const residents=[],parts=[],rockslideParts=[];
+ const residents=[],parts=[];
  const population=doc.scenes[0].nodes.find(i=>doc.nodes[i].name.startsWith('An Kha,'));
- const rockslideNode=doc.scenes[0].nodes.find(i=>doc.nodes[i].name==='Đá lở chặn đường');
  function rig(i,bag=parts){
   const n=doc.nodes[i],o=new T.Group();o.name=n.name||'';
   o.position.fromArray(n.translation||[0,0,0]);o.scale.fromArray(n.scale||[1,1,1]);o.quaternion.fromArray(n.rotation||[0,0,0,1]);
   if(n.mesh!==undefined)bag.push([o,n.mesh]);
   for(const child of n.children||[])o.add(rig(child,bag));return o;
  }
- const rockslideGroup=new T.Group();rockslideGroup.visible=false;world.add(rockslideGroup);
  for(const i of doc.scenes[0].nodes){
   if(i===population){for(const child of doc.nodes[i].children){const o=rig(child,parts);world.add(o);residents.push(o)}continue;}
-  if(i===rockslideNode){rockslideGroup.add(rig(i,rockslideParts));continue;}
   visit(i,id);
  }
 
@@ -231,11 +231,10 @@ try{
   const matName=mMeta.name;
   const kind=matName==='bo-ho-trang-suong-concept.png'?'water':['ffa325','f07826','ffcd3a','ffe476'].includes(matName)?'fire':foliage.has(matName)?'wind':null;
 
-  if(parts.some(([,mi])=>mi===i)||rockslideParts.some(([,mi])=>mi===i)){
+  if(parts.some(([,mi])=>mi===i)){
    let pMat=mat;
    if(g.attributes.color){pMat=mat.clone();pMat.vertexColors=true}
    for(const [parent,meshIndex] of parts)if(meshIndex===i){const part=new T.Mesh(g,pMat);part.castShadow=true;parent.add(part)}
-   for(const [parent,meshIndex] of rockslideParts)if(meshIndex===i){const part=new T.Mesh(g,pMat);part.castShadow=true;part.receiveShadow=true;parent.add(part)}
   }
   if(!batches[i].length)return;
 
@@ -328,16 +327,7 @@ try{
   }
  }
 
- // Soft feathered radial-gradient mist clouds for Ancient Ruins west colonnade hazard
- const mistCanvas=document.createElement('canvas');mistCanvas.width=mistCanvas.height=128;
- const mctx=mistCanvas.getContext('2d'),grad=mctx.createRadialGradient(64,64,4,64,64,64);
- grad.addColorStop(0,'rgba(202,226,232,0.44)');grad.addColorStop(.55,'rgba(190,218,226,0.22)');grad.addColorStop(1,'rgba(184,214,222,0)');
- mctx.fillStyle=grad;mctx.fillRect(0,0,128,128);
- const mistTex=new T.CanvasTexture(mistCanvas);mistTex.colorSpace=T.SRGBColorSpace;
- const mistMat=new T.MeshBasicMaterial({map:mistTex,transparent:true,depthWrite:false,side:T.DoubleSide});
- for(const [mx,my,mz,sz] of [[51.2,.20,-3.6,7.4],[50.4,.26,.4,8.2],[52.6,.22,3.8,7.6],[51.8,.32,-1.6,6.8],[49.8,.28,2.1,6.5]]){
-  const d=new T.Mesh(new T.PlaneGeometry(sz,sz),mistMat);d.rotation.x=-Math.PI/2;d.position.set(mx,my,mz);world.add(d);
- }
+
 
  // Dynamic player warning beacons
  const beaconGroup=new T.Group();world.add(beaconGroup);
@@ -550,7 +540,6 @@ try{
   syncActors(dt);
 
   const inc=state.incident?.type||'none';
-  rockslideGroup.visible=inc==='rockslide';
   for(let i=0;i<beaconPool.length;i++)beaconPool[i].visible=false;
   for(let i=0;i<(state.beacons?.length||0);i++){
    const m=getBeaconMesh(i),b=state.beacons[i];m.visible=true;m.position.set(b.x,0,b.z);

@@ -1,8 +1,8 @@
 // Top-down map of the world drawn on a 2D canvas: a small corner map and a large map view.
 // The ground (biomes, lakes, trees and rocks) is drawn once; everything that moves is drawn each update.
 import {
-  BIOMES, WORLD_RADIUS, NODES, HOUSE_PLOTS, PLOT_SIZE, HAZARDS, OUTPOST_FIRES, MARKET, NOTICE_BOARD, WOLF_DENS,
-  canWalk, lakeAt, getBiomeAt, isPolluted, rockslideSite, hazardRadius, houseLevel, house2Level, isDisasterActive, isWildfireNode, canRunClinic, isFloodPlot,
+  BIOMES, WORLD_RADIUS, NODES, BUILDABLE_PLOTS, PLOT_SIZE, OUTPOST_FIRES, MARKET, NOTICE_BOARD, WOLF_DENS,
+  canWalk, lakeAt, getBiomeAt, isPolluted, houseLevel, house2Level, isDisasterActive, isWildfireNode, canRunClinic, isFloodPlot,
 } from '../shared/sim.mjs';
 
 const SPAN = WORLD_RADIUS + 4; // world units from the centre to the map edge
@@ -77,11 +77,6 @@ export function drawMap(canvas, state, opts = {}) {
   g.strokeStyle = 'rgba(240,215,160,0.5)'; g.lineWidth = Math.max(1, size / 220);
   g.beginPath(); g.arc(px(0), px(0), WORLD_RADIUS * unit, 0, Math.PI * 2); g.stroke();
 
-  // Danger zones.
-  for (const h of HAZARDS) {
-    g.fillStyle = 'rgba(214,92,52,0.28)'; g.strokeStyle = 'rgba(255,140,90,0.85)';
-    g.beginPath(); g.arc(px(h.x), px(h.z), hazardRadius(state, h) * unit, 0, Math.PI * 2); g.fill(); g.stroke();
-  }
   // Fires.
   for (const f of OUTPOST_FIRES) {
     g.fillStyle = '#ffb347';
@@ -94,7 +89,7 @@ export function drawMap(canvas, state, opts = {}) {
     if (n.plotId != null) owners.set(n.plotId, { n, level: houseLevel(n) });
     if (n.plot2Id != null) owners.set(n.plot2Id, { n, level: house2Level(n) });
   }
-  for (const p of HOUSE_PLOTS) {
+  for (const p of BUILDABLE_PLOTS) {
     const own = owners.get(p.id);
     const half = (PLOT_SIZE / 2) * unit;
     g.lineWidth = Math.max(1, size / 260);
@@ -117,7 +112,7 @@ export function drawMap(canvas, state, opts = {}) {
     g.fillStyle = 'rgba(42, 130, 195, 0.36)';
     g.fillRect(px(-18), px(20), 34 * unit, 20 * unit);
     const half = PLOT_SIZE / 2 * unit;
-    for (const p of HOUSE_PLOTS) if (isFloodPlot(p.id)) {
+    for (const p of BUILDABLE_PLOTS) if (isFloodPlot(p.id)) {
       g.fillRect(px(p.x) - half, px(p.z) - half, half * 2, half * 2);
     }
   }
@@ -137,21 +132,6 @@ export function drawMap(canvas, state, opts = {}) {
   g.fillRect(px(MARKET.x) - unit, px(MARKET.z) - unit, unit * 2, unit * 2);
   g.fillStyle = '#7be3d4';
   g.fillRect(px(NOTICE_BOARD.x) - unit * 0.9, px(NOTICE_BOARD.z) - unit * 0.9, unit * 1.8, unit * 1.8);
-
-  // Rockslide: blocked road (red) or the warning before it (dashed orange).
-  const rs = rockslideSite(state);
-  const warn = state.forecast?.type === 'rockslide' ? state.forecast.site : null;
-  for (const [site, color, dashed] of [[rs, '#ff4a35', false], [warn, '#ffa22a', true]]) {
-    if (!site) continue;
-    g.save();
-    g.strokeStyle = color; g.lineWidth = Math.max(1.5, size / 150);
-    if (dashed) g.setLineDash([size / 80, size / 120]);
-    g.beginPath(); g.arc(px(site.x), px(site.z), site.radius * unit, 0, Math.PI * 2); g.stroke();
-    const k = site.radius * unit * 0.6;
-    g.beginPath(); g.moveTo(px(site.x) - k, px(site.z) - k); g.lineTo(px(site.x) + k, px(site.z) + k);
-    g.moveTo(px(site.x) + k, px(site.z) - k); g.lineTo(px(site.x) - k, px(site.z) + k); g.stroke();
-    g.restore();
-  }
 
   // Wolves (only while they are out of their dens).
   for (const w of state.wolves || []) {

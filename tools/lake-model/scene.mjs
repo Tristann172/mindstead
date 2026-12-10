@@ -1,11 +1,16 @@
 import * as T from 'ben-three';
 import {makeCourier} from './character.mjs';
 import {makePhuc,makeLanh,makeMoc} from './ben-suong-models.mjs';
-import {BIOMES,GROVES,HOUSE_PLOTS,NODES,PLOT_SIZE,WORLD_RADIUS} from '../../shared/sim.mjs';
+import {BIOMES,GROVES,NODES,WORLD_RADIUS} from '../../shared/sim.mjs';
 // Pines on the side of a region that faces the open land are left out, so it can be entered from anywhere.
 const facesInside=(px,pz,cx,cz)=>{const d=Math.hypot(px-cx,pz-cz)||1,c=Math.hypot(cx,cz)||1;return ((px-cx)*-cx+(pz-cz)*-cz)/(d*c)>.45};
 
 export const scene=new T.Group();
+export const mapSolids=[];
+function solid(x,z,r,clearance=r){
+ if(Math.hypot(x,z)>WORLD_RADIUS+clearance)return;
+ mapSolids.push([x,z,r,clearance].map(n=>Math.round(n*100)/100));
+}
 let zone=scene,seed=9275;
 const rnd=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
 const range=(a,b)=>a+(b-a)*rnd(), pick=a=>a[Math.floor(rnd()*a.length)], tau=2*Math.PI;
@@ -24,7 +29,10 @@ const cube=new T.BoxGeometry(),stone=new T.IcosahedronGeometry(1,0),round=new T.
 const tube=new T.CylinderGeometry(1,1,1,9,1), tapered=new T.CylinderGeometry(.78,1,1,8);
 const point=new T.ConeGeometry(1,1,7);
 const box=(x,y,z,w,h,d,col,ry=0)=>mesh(cube,col,x,y,z,w,h,d,ry);
-const blob=(x,y,z,w,h,d,col,ry=0)=>mesh(stone,col,x,y,z,w,h,d,ry);
+function blob(x,y,z,w,h,d,col,ry=0){
+ if(y-h*.78<.25&&Math.min(w,d)>=.54&&h>=.41&&h<14)solid(x,z,Math.min(w,d)*.82,Math.max(w,d));
+ return mesh(stone,col,x,y,z,w,h,d,ry);
+}
 const cyl=(x,y,z,r,h,col)=>mesh(tube,col,x,y,z,r,h,r);
 const vec=a=>new T.Vector3(...a);
 function beam(a,b,r,col,geo=tube){
@@ -247,7 +255,7 @@ function pineTier(lobes,phase){
 }
 const pineShapes=[pineTier(8,.18),pineTier(9,0),pineTier(7,.53)];
 function pine(x,z,h){
- if(insidePlot(x,z,h*.30))return;
+ solid(x,z,h*.052,h*.31);
  const a=rnd()*tau;mesh(tapered,bark,x,h*.35,z,h*.034,h*.7,h*.034,a);
  for(let j=0;j<5;j++){
    const t=j/5;mesh(pineShapes[j%3],material(pick(pineColors),true),x,h*(.24+t*.75),z,h*.27*(1-.82*t),h*(.40-.18*t),h*.24*(1-.82*t),a+j*.78)
@@ -268,6 +276,7 @@ function crown(x,y,z,r){
    sprig(x+r*d*Math.sin(a),yy,z+r*d*Math.cos(a),r*range(.28,.54),r*.31,pick(greens),a,range(.8,1.8))
  }}
 for(const [x,z,s] of [[-19,5,1],[-21,8,.89],[-17.4,3.7,.83],[-21,1,.8]]){
+ solid(x,z,.29*s,2.75*s);
  beam([x,0,z],[x+.17,2.7*s,z],.23*s,bark,tapered);
  for(let k=0;k<6;k++){const a=k*tau/6+.3,d=range(.85,1.48)*s,h=range(2.6,3.7)*s;
  const bx=x+Math.cos(a)*d,bz=z+Math.sin(a)*d;
@@ -275,7 +284,7 @@ for(const [x,z,s] of [[-19,5,1],[-21,8,.89],[-17.4,3.7,.83],[-21,1,.8]]){
  for(let j=0;j<5;j++){const b=rnd()*tau;blob(bx+.77*s*Math.cos(b),h-.26*s,bz+.77*s*Math.sin(b),.167*s,.18*s,.17*s,pick(fruitColors))}}
 }
 for(let j=0;j<31;j++){const x=range(-21,-13),z=range(7.3,15);if(onPath(x,z,1.15))continue;
- const r=range(.6,1.12);crown(x,.61,z,r);for(let i=0;i<16;i++){const a=rnd()*tau;blob(x+r*.88*Math.cos(a),range(.45,.92),z+r*.82*Math.sin(a),.092,.104,.094,pick(berries))}}
+ const r=range(.6,1.12);solid(x,z,r*.57,r*1.15);crown(x,.61,z,r);for(let i=0;i<16;i++){const a=rnd()*tau;blob(x+r*.88*Math.cos(a),range(.45,.92),z+r*.82*Math.sin(a),.092,.104,.094,pick(berries))}}
 section('Bốn luống rau');
 for(const [xx,zz,kind] of [[-3.85,13.2,0],[.65,13.2,1],[-3.85,16.6,2],[.65,16.6,3]]){
  box(xx,.095,zz,3.89,.18,2.7,0x715438);
@@ -306,15 +315,11 @@ for(let i=0;i<55;i++){
  const p=path.getPoint(rnd()),x=p.x+range(-1.35,1.35),z=p.z+range(-1.35,1.35);
  blob(x,.057,z,range(.08,.25),range(.03,.075),range(.08,.25),pick(rocks));
 }
-for(let i=0;i<72;i++){const x=range(-29,29),z=range(-23,24);if(inLake(x,z)||insidePlot(x,z,1)||onPath(x,z,1.8)||Math.hypot(x,z)<12||(z>9&&Math.abs(x)<8))continue;
+for(let i=0;i<72;i++){const x=range(-29,29),z=range(-23,24);if(inLake(x,z)||onPath(x,z,1.8)||Math.hypot(x,z)<12||(z>9&&Math.abs(x)<8))continue;
  const s=range(.22,.8);blob(x,.21*s,z,s,.68*s,s*.78,pick(rocks),rnd()*6);blob(x,.59*s,z,s*.5,.15*s,s*.48,0x839057)}
 section('Rừng xa và các dãy núi');
-function insidePlot(x,z,pad=0){
- return HOUSE_PLOTS.some(p=>Math.abs(x-p.x)<PLOT_SIZE/2+pad&&Math.abs(z-p.z)<PLOT_SIZE/2+pad);
-}
 function nearPlayable(x,z,pad=2.8){
  for(const b of BIOMES)if(Math.hypot(x-b.x,z-b.z)<b.radius+pad)return true;
- if(insidePlot(x,z,pad))return true;
  for(const n of NODES)if(Math.hypot(x-n.x,z-n.z)<2.5+pad)return true;
  return false;
 }
@@ -365,11 +370,11 @@ for(let j=0;j<1000;j++){
  const curve=pick([path,path,path,...branches]),t=rnd(),p=curve.getPoint(t),n=curve.getTangent(t),side=rnd()<.5?-1:1;
  const off=(curve===path?.94:.67)*range(.86,1.4)*side;
  const x=p.x+n.z*off,z=p.z-n.x*off;
- if(inLake(x,z)||insidePlot(x,z)||((x+.8)/8.5)**2+((z-.8)/7.3)**2<1)continue;
+ if(inLake(x,z)||((x+.8)/8.5)**2+((z-.8)/7.3)**2<1)continue;
  mesh(tuftGeo,material(pick(greens),true),x,.03,z,range(.75,1.25),range(.65,1.2),range(.75,1.25),rnd()*tau)
 }
 for(let j=0;j<90;j++){const bx=range(-24,18),bz=range(-18,21);
- if(onPath(bx,bz,1.6)||inLake(bx,bz)||insidePlot(bx,bz,0.8)||((bx+.8)/8.5)**2+((bz-.8)/7.3)**2<1||(Math.abs(bx)<7&&bz>11))continue;
+ if(onPath(bx,bz,1.6)||inLake(bx,bz)||((bx+.8)/8.5)**2+((bz-.8)/7.3)**2<1||(Math.abs(bx)<7&&bz>11))continue;
  const fGeo=pick(flowerVariants);
  for(let i=0;i<5;i++){const x=bx+range(-.65,.65),z=bz+range(-.65,.65),s=range(.8,1.35);
  mesh(fGeo,coloredFlat,x,0,z,s,s,s,rnd()*tau);
@@ -484,14 +489,6 @@ function organicWater(outline,cx,cz,y=.10,rippleCount=110,rockSkipFn=null){
  return {bankPts,inside};
 }
 
-function warningX(x,z,ry=0){
- const g=new T.Group();g.position.set(x,0,z);g.rotation.y=ry;zone.add(g);
- const post=new T.Mesh(tube,material(bark));post.position.set(0,.78,0);post.scale.set(.085,1.56,.085);g.add(post);
- for(const ang of [.64,-.64]){
-  const slat=new T.Mesh(cube,material(wood));slat.position.set(0,1.18,.09);slat.scale.set(.95,.14,.07);slat.rotation.z=ang;g.add(slat);
- }
- const lash=new T.Mesh(cube,material(rope));lash.position.set(0,1.18,.1);lash.scale.set(.2,.2,.12);g.add(lash);
-}
 function fireRing(cx,cz,r=1.05){
  for(let j=0;j<13;j++){const a=j*tau/13;blob(cx+Math.cos(a)*r,.18,cz+Math.sin(a)*r,.36,.28,.31,pick(rocks),a)}
  for(let j=0;j<4;j++)log(cx,.24+j*.07,cz,1.42,.11,j*1.04);
@@ -575,7 +572,6 @@ section('Rừng sâu phía Bắc');
    if(k===1||k===2)mesh(point,0x271e2b,segs[k][0],segs[k][1]+.14,segs[k][2],.055,.22,.055).rotation.z=range(-.4,.4);
   }
  }
- warningX(-8.0,-55.4,.32);warningX(-8.0,-60.6,-.32);
  // Lush ground ferns, wildflowers, mossy rocks & dense multi-ring ancient pines
  for(let i=0;i<42;i++){
   const a=rnd()*tau,r=range(8.0,19.5),x=cx+Math.cos(a)*r,z=cz+Math.sin(a)*r;
@@ -634,13 +630,12 @@ section('Bãi đá và khe gió phía Tây');
   beam([px+.55,.04,pz+.45],[px+.35,.72,pz+.25],.035,wood);
   box(px+.35,.72,pz+.25,.42,.08,.08,0x585f68,.6);
  }
- // North rockslide rubble & 3 double-plank warning posts (-58, -12.5)
+ // Loose stone scree (-58, -12.5)
  for(let i=0;i<22;i++){
   const rx=-66+i*.75,rz=-13.2+Math.sin(i*1.4)*2.4,r=range(.45,1.05);
   blob(rx,.38*r,rz,r,.72*r,r*.82,pick(rocks),i);
   if(i%4===0)mesh(pick(flowerVariants),coloredFlat,rx+range(-.4,.4),.02,rz+.8,1,1,1,rnd()*tau);
  }
- warningX(-61.8,-10.2,.25);warningX(-58,-11.2,0);warningX(-54.2,-10.2,-.25);
  // East split-rail gate fences + mossy boulders + flower clumps
  for(const gz of [-3.2,3.2]){
   cyl(-44,.6,gz,.2,1.2,bark);box(-44,.52,gz+(gz<0?-.9:.9),.16,.14,1.8,wood);box(-44,.9,gz+(gz<0?-.9:.9),.16,.14,1.8,wood);
@@ -658,12 +653,8 @@ section('Bãi đá và khe gió phía Tây');
  }
 }
 
-section('Đá lở chặn đường');
-{
- const rx=-41,rz=-41;
- for(let i=0;i<14;i++){const a=i/14*tau,rr=.7+(i%3)*1.15,sz=.75+(i%3)*.38;blob(rx+Math.cos(a)*rr,.44*sz,rz+Math.sin(a)*rr,sz,.78*sz,sz*.88,pick(rocks),a)}
- warningX(rx+2.0,rz+2.8,.6);warningX(rx-2.2,rz-2.4,-.6);
-}
+// Keep the scenery seed sequence after removing the former collapse prop.
+for(let i=0;i<14;i++)rnd();
 
 // =====================================================================
 // BIOME 4: ĐẦM LẦY LAU SẬY PHÍA NAM (0, +58) — 1:1 with dam-lay-lau-say/*.jpg

@@ -1,5 +1,8 @@
 // Flat-world 5-biome level data, waypoint navigation, incidents, and a per-NPC Deep Q-Network (shared/dqn.mjs).
 import { createBrain, predictQ, remember, nudge, serializeBrain, deserializeBrain, untrained, extractTopWeights, applyInheritedWeights } from './dqn.mjs';
+import { MAP_SOLIDS } from './map-solids.mjs';
+import { LAKESIDE_HOUSES } from './lakeside-house-designs.mjs';
+import { BIOME_HOUSES } from './biome-house-designs.mjs';
 
 export const DAY_SECONDS = 24 * 60;
 const NEED_RATE = 75 / DAY_SECONDS;
@@ -32,30 +35,113 @@ export const GROVES = [
 ];
 
 /** Square building plots (PLOT_SIZE wide) grouped into 4 distinct hamlets facing shared courtyards. */
-export const PLOT_SIZE = 14;
-export const HOUSE_SITE = { scale: 1.25, z: -0.9, approachX: -2.19, approachZ: 5.05 };
+export const PLOT_SIZE = 20;
+export const HOUSE_SITE = { scale: 1.25, z: -0.9, approachX: -1.8, approachZ: 6.1 };
+export const HOMESTEAD_MODELS = Object.values({ ...LAKESIDE_HOUSES, ...BIOME_HOUSES });
+const modelsByBiome = new Map();
+for (const model of HOMESTEAD_MODELS) {
+  if (!modelsByBiome.has(model.biome)) modelsByBiome.set(model.biome, new Map());
+  modelsByBiome.get(model.biome).set(model.design.style, model);
+}
+const tradeHouse = { wood: 'workshop', coal: 'workshop', herbs: 'garden', food: 'garden', reeds: 'fishing', relic: 'lantern', water: 'tea', support: 'tea' };
+export function houseDesignForPlot(plot, npc) {
+  const biome = Math.hypot(plot.x, plot.z) < 48 ? 'lake_camp' : getBiomeAt(plot.x, plot.z).id;
+  const models = modelsByBiome.get(biome);
+  return models.get(tradeHouse[npc?.skill] ?? 'tea');
+}
 const HAMLET_GROUPS = [
   {
     hamlet: 'Xóm Chợ',
-    coords: [[-24, -26], [-7, -27], [10, -28], [27, -31], [-24, -8, 1], [-23, 9, 1]],
+    coords: [[-39, -57, 138], [-67, -31, 57], [37, -57, -35], [32, -82, 26], [62, -54, -58], [62, -79, -13]],
   },
   {
     hamlet: 'Xóm Bến Nước',
-    coords: [[-51, 44, 2], [-9, 27, 2], [8, 27, 2], [25, 29, 2], [-36, 62, 2], [35, 72, 2]],
+    coords: [[-39, 46, 110], [-31, 71, 159], [38, 23, -114], [33, 62, -142], [37, 87, 172], [12, 90, -178]],
   },
   {
     hamlet: 'Xóm Tiền Tiêu Tây',
-    coords: [[-55, -25], [-74, -30], [-92, -34], [-55, -53], [-72, -53], [-89, -54]],
+    coords: [[-92, -39, 82], [-64, -60, -19], [-46, -85, 33], [-84, 35, 63], [-64, 61, 126], [-91, 10, 101]],
   },
   {
     hamlet: 'Xóm Tiền Tiêu Đông',
-    coords: [[48, 25, 2], [65, 29, 2], [82, 30, 2], [47, 49, 2], [64, 47, 2], [81, 50, 2]],
+    coords: [[66, 33, -118], [91, 34, -83], [81, 59, -132], [92, -18, -66], [87, -43, -39], [7, -94, 15]],
   },
 ];
 // Keep the slot IDs and hamlet assignment stable for existing saves.
 export const HOUSE_PLOTS = HAMLET_GROUPS.flatMap(g =>
-  g.coords.map(([x, z, quarter = 0]) => ({ x, z, hamlet: g.hamlet, yaw: quarter * Math.PI / 2 }))
+  g.coords.map(([x, z, degrees]) => ({ x, z, hamlet: g.hamlet, yaw: degrees * Math.PI / 180 }))
 ).map((p, id) => ({ id, ...p }));
+
+const SOLID_CELL = 4;
+const solidGrid = new Map();
+const solidKey = (x, z) => x + z * 1024;
+for (const solid of MAP_SOLIDS) {
+  const [x, z, r] = solid;
+  for (let a = Math.floor((x - r) / SOLID_CELL); a <= Math.floor((x + r) / SOLID_CELL); a++) {
+    for (let b = Math.floor((z - r) / SOLID_CELL); b <= Math.floor((z + r) / SOLID_CELL); b++) {
+      const key = solidKey(a, b);
+      if (!solidGrid.has(key)) solidGrid.set(key, []);
+      solidGrid.get(key).push(solid);
+    }
+  }
+}
+
+export function plotFitsLand(plot) {
+  const h = PLOT_SIZE / 2;
+  if (MAP_SOLIDS.some(([x, z, , r]) =>
+    Math.hypot(Math.max(0, Math.abs(plot.x - x) - h), Math.max(0, Math.abs(plot.z - z) - h)) <= r + 0.6)) return false;
+  for (let x = -h; x <= h; x++) for (let z = -h; z <= h; z++) {
+    if (!canWalk(plot.x + x, plot.z + z) || lakeAt(plot.x + x, plot.z + z)) return false;
+  }
+  return true;
+}
+
+function houseBounds(plot, npc, level) {
+  const { width, front, landing, style } = houseDesignForPlot(plot, npc).design;
+  const { scale, z } = HOUSE_SITE;
+  const half = width * scale / 2 + 0.17;
+  const wing = (style === 'workshop' || style === 'garden') && level >= 2;
+  const bounds = [[-half, half, -front * scale + z - 0.17, front * scale + z + 0.22]];
+  if (level >= 2 && (style === 'tea' || style === 'fishing')) bounds.push([-half, half, front * scale + z, landing * scale + z + 0.21]);
+  if (wing) bounds.push([half - 0.25, half + 2.35, -2.48 + z, 2.86 + z]);
+  return bounds;
+}
+
+function insideHouse(plot, npc, level, x, z, pad = 0) {
+  const dx = x - plot.x, dz = z - plot.z;
+  if (Math.abs(dx) > 10 || Math.abs(dz) > 10) return false;
+  const cos = Math.cos(plot.yaw), sin = Math.sin(plot.yaw);
+  const u = dx * cos - dz * sin, v = dx * sin + dz * cos;
+  return houseBounds(plot, npc, level).some(([x0, x1, z0, z1]) =>
+    u > x0 - pad && u < x1 + pad && v > z0 - pad && v < z1 + pad);
+}
+
+export const NPC_HIT_RADIUS = 0.52;
+function houseBlocks(state, x, z) {
+  for (const n of state?.npcs ?? []) {
+    if (n.dead) continue;
+    const main = HOUSE_PLOTS[n.plotId], second = HOUSE_PLOTS[n.plot2Id];
+    const level = houseLevel(n);
+    if (main && level) {
+      if (insideHouse(main, n, level, x, z, 0.21)) return true;
+      if (Math.abs(x - main.x) <= 10 && Math.abs(z - main.z) <= 10) {
+        if (n.hasHearth && blocksAt(main, 7.1, 1.8, 0.69, x, z)) return true;
+        if (n.hasGarden && blocksAt(main, -6.7, -1.15, 1.2, x, z)) return true;
+        if (level >= 3 || (HOME_SOURCES[n.skill] && hasPerk(state, n, n.skill))) {
+          const amenity = plotAmenity(main, n);
+          if (blocksAt(main, amenity.x, amenity.z, 1.18, x, z)) return true;
+        }
+      }
+    }
+    if (second && insideHouse(second, n, house2Level(n), x, z, 0.21)) return true;
+  }
+  return false;
+}
+
+function blocksAt(plot, u, v, radius, x, z) {
+  const point = pointOnPlot(plot, u, v);
+  return (x - point.x) ** 2 + (z - point.z) ** 2 < radius * radius;
+}
 
 // Resource spots. `rate` = how much grows back per game day (continuously); an empty spot gives nothing.
 // Water spots are lakes: they never run dry (except in a drought) but can get polluted.
@@ -86,13 +172,6 @@ export const NODES = [
 ];
 export const WATER_NODE_IDS = NODES.filter(n => n.kind === 'water').map(n => n.id);
 
-export const HAZARDS = [
-  { id: 'bramble_hazard', name: 'Bụi gai độc', x: -10.5, z: -58, radius: 5.0, biomeId: 'deep_forest', speedMult: 0.72, energyDrain: 2.2 },
-  { id: 'rockslide_hazard', name: 'Vùng đá lở', x: -58, z: -12.5, radius: 5.0, biomeId: 'rocky_gorge', speedMult: 0.75, energyDrain: 2.0 },
-  { id: 'mud_hazard', name: 'Bãi bùn lầy', x: -10.5, z: 58.2, radius: 5.6, biomeId: 'reed_marsh', speedMult: 0.56, energyDrain: 1.8 },
-  { id: 'ruins_mist_hazard', name: 'Hành lang sương lạnh', x: 51.5, z: -1.0, radius: 5.2, biomeId: 'ancient_ruins', speedMult: 0.82, energyDrain: 2.4 },
-];
-
 export const OUTPOST_FIRES = [
   { id: 'camp_hearth', x: -1, z: 2.0, radius: 8.5, warmthRate: 5, biomeId: 'lake_camp' },
   { id: 'forest_fire', x: 0, z: -58, radius: 5.5, warmthRate: 12, biomeId: 'deep_forest' },
@@ -101,26 +180,7 @@ export const OUTPOST_FIRES = [
   { id: 'ruins_lantern', x: 62, z: 0, radius: 4.8, warmthRate: 8, biomeId: 'ancient_ruins' },
 ];
 
-export const ROCKSLIDE_BLOCK = { x: -41, z: 2, radius: 5.5 };
-/** Chokepoint passes & diagonal flank trails where rocks can come down. */
-export const ROCKSLIDE_SITES = [
-  { x: -2, z: -42, name: 'cửa ngõ Rừng Sâu' },
-  { x: -41, z: 2, name: 'cửa ngõ Bãi Đá' },
-  { x: 0, z: 42, name: 'cửa ngõ Đầm Lầy' },
-  { x: 42, z: -2, name: 'cửa ngõ Tàn Tích' },
-  { x: -34, z: -42, name: 'đường Tây Bắc' },
-  { x: 34, z: -40, name: 'đường Đông Bắc' },
-  { x: -36, z: 42, name: 'đường Tây Nam' },
-  { x: 36, z: 42, name: 'đường Đông Nam' },
-];
-/** Where the active rockslide is (or null): { x, z, radius, name }. */
-export const rockslideSite = state => (state?.incident?.type === 'rockslide' ? state.incident.site || { ...ROCKSLIDE_BLOCK, name: ROCKSLIDE_SITES[0].name } : null);
-function pickRockslideSite() {
-  const s = ROCKSLIDE_SITES[Math.floor(Math.random() * ROCKSLIDE_SITES.length)];
-  return { x: s.x, z: s.z, name: s.name, radius: Math.round((4.5 + Math.random() * 2) * 10) / 10 };
-}
 const BIOME_RAD_SQ = BIOMES.map(b => b.radius * b.radius);
-const HAZARD_RAD_SQ = HAZARDS.map(h => h.radius * h.radius);
 
 const LAKE_OUTLINE = [
   [8, -13], [11, -17], [18, -19], [26, -16], [30, -8], [31, 1], [28, 11], [24, 16],
@@ -146,6 +206,8 @@ export const NOTICE_BOARD = { x: 0.4, z: 7.6, name: 'Bảng ủy thác' };
 
 export function canWalk(x, z, state = null) {
   if (x * x + z * z > WORLD_RADIUS * WORLD_RADIUS) return false;
+  const nearby = solidGrid.get(solidKey(Math.floor(x / SOLID_CELL), Math.floor(z / SOLID_CELL)));
+  if (nearby?.some(([sx, sz, r]) => (x - sx) ** 2 + (z - sz) ** 2 < r * r)) return false;
   for (let i = 0; i < GROVES.length; i++) {
     const g = GROVES[i];
     const dx = x - g.x, dz = z - g.z;
@@ -183,13 +245,7 @@ export function canWalk(x, z, state = null) {
   if ((x - 57.2) * (x - 57.2) + (z + 8.6) * (z + 8.6) < 1.0) return false; // ancient well
   if (x > 70.5 && x < 81.5 && Math.abs(z) < 22) return false; // East alluvial river
 
-  // Rockslide: rocks block one road while it lasts.
-  const rs = rockslideSite(state);
-  if (rs) {
-    const dx = x - rs.x, dz = z - rs.z;
-    if (dx * dx + dz * dz < rs.radius * rs.radius) return false;
-  }
-  return true;
+  return !houseBlocks(state, x, z);
 }
 
 // Outline of the marsh lake's water surface, as drawn in the 3D model (used for maps and the pollution layer).
@@ -209,6 +265,14 @@ export function lakeAt(x, z) {
   return null;
 }
 
+export const BUILDABLE_PLOTS = HOUSE_PLOTS.filter(plotFitsLand);
+const buildableIds = new Set(BUILDABLE_PLOTS.map(p => p.id));
+export function canBuildOnPlot(state, npc, plot, level) {
+  if (!plot || !buildableIds.has(plot.id)) return false;
+  return !state.npcs.some(other => other !== npc && !other.dead &&
+    insideHouse(plot, npc, level, other.x, other.z, NPC_HIT_RADIUS));
+}
+
 export function getBiomeAt(x, z) {
   let best = BIOMES[0], bestDSq = Infinity;
   for (let i = 0; i < BIOMES.length; i++) {
@@ -225,17 +289,6 @@ export function getTerrainAt(x, z, state = null) {
   const biome = getBiomeAt(x, z);
   let speedMult = biome.speedMult;
   const energyMult = biome.energyMult;
-  let hazard = null;
-  for (let i = 0; i < HAZARDS.length; i++) {
-    const h = HAZARDS[i];
-    const dx = x - h.x, dz = z - h.z;
-    const r = state ? hazardRadius(state, h) : h.radius;
-    if (dx * dx + dz * dz <= r * r) {
-      hazard = h;
-      speedMult = Math.min(speedMult, h.speedMult);
-      break;
-    }
-  }
   let inBeacon = false;
   const beacons = state?.beacons;
   if (beacons?.length) {
@@ -249,7 +302,7 @@ export function getTerrainAt(x, z, state = null) {
       }
     }
   }
-  return { biome, speedMult, energyMult, hazard, inBeacon };
+  return { biome, speedMult, energyMult, inBeacon };
 }
 
 // ---------- free navigation: A* on a grid over the whole map ----------
@@ -277,20 +330,10 @@ function lineWalkable(ax, az, bx, bz, state, steps = 8) {
   return true;
 }
 
-/** Extra cost of a cell: danger zones, warning beacons and the rockslide (blocked). */
+/** Routing cost of player-placed warning beacons. */
 function cellExtra(state, x, z) {
-  const rs = rockslideSite(state);
-  if (rs) {
-    const dx = x - rs.x, dz = z - rs.z;
-    if (dx * dx + dz * dz < rs.radius * rs.radius) return Infinity;
-  }
+  if (houseBlocks(state, x, z)) return Infinity;
   let extra = 0;
-  for (let i = 0; i < HAZARDS.length; i++) {
-    const h = HAZARDS[i];
-    const r = (state ? hazardRadius(state, h) : h.radius) + 1;
-    const dx = x - h.x, dz = z - h.z;
-    if (dx * dx + dz * dz < r * r) extra += 6;
-  }
   const beacons = state?.beacons;
   if (beacons?.length) {
     for (const b of beacons) {
@@ -304,7 +347,7 @@ function cellExtra(state, x, z) {
 
 /** A straight segment is fine if it stays walkable and out of danger zones. */
 function segmentSafe(state, ax, az, bx, bz) {
-  const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.4));
+  const steps = Math.max(2, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.2));
   for (let i = 1; i <= steps; i++) {
     const t = i / steps, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
     if (!canWalk(x, z, state) || cellExtra(state, x, z) > 0) return false;
@@ -373,6 +416,7 @@ export function findPath(state, fromX, fromZ, toX, toZ, seed = 0) {
       const ni = nz * NAV_N + nx;
       if (!NAV_STATIC[ni]) continue;
       if (dx && dz && (!NAV_STATIC[cz * NAV_N + nx] || !NAV_STATIC[nz * NAV_N + cx])) continue; // no corner cutting
+      if (!lineWalkable(cellCenter(cx), cellCenter(cz), cellCenter(nx), cellCenter(nz), state, 13)) continue;
       const extra = cellExtra(state, cellCenter(nx), cellCenter(nz));
       if (extra === Infinity) continue;
       const noise = (((nx * 73856093) ^ (nz * 19349663) ^ seedMix) >>> 0) / 4294967296;
@@ -422,7 +466,7 @@ export const ACTION_LABELS = {
 
 export const ACTION_KEYS = Object.keys(ACTION_LABELS);
 
-const TIME_LABELS = { day: 'Ban ngày', night: 'Ban đêm', storm: 'Bão lớn', fog: 'Sương mù', drought: 'Hạn hán', rockslide: 'Đá lở' };
+const TIME_LABELS = { day: 'Ban ngày', night: 'Ban đêm', storm: 'Bão lớn', fog: 'Sương mù', drought: 'Hạn hán' };
 const VITAL_LABELS = { crit: 'Nguy kịch', low: 'Mệt / đói', ok: 'Khỏe' };
 const STOCK_LABELS = { water: 'Thiếu nước', food: 'Thiếu ăn', shelter: 'Cần dựng trú', wood: 'Thiếu gỗ', coal: 'Thiếu than', balanced: 'Kho ổn' };
 
@@ -431,24 +475,21 @@ export const INCIDENT_DEFS = {
   storm: { type: 'storm', name: 'Đêm Bão Lớn', duration: DAY_SECONDS * 0.18 },
   fog: { type: 'fog', name: 'Sương Mù Dày', duration: DAY_SECONDS * 0.22 },
   drought: { type: 'drought', name: 'Hạn Hán', duration: DAY_SECONDS * 0.28 },
-  rockslide: { type: 'rockslide', name: 'Đá Lở Chặn Đường', duration: DAY_SECONDS * 0.26 },
 };
-const INCIDENT_TYPES = ['storm', 'fog', 'drought', 'rockslide'];
+const INCIDENT_TYPES = ['storm', 'fog', 'drought'];
 /** Time between incidents (game seconds, 1 game day = 1440). */
 const INCIDENT_FIRST_DELAY = DAY_SECONDS * 0.25;
 const INCIDENT_GAP = DAY_SECONDS * 0.35;
 /** Signs show up this long before an incident (game seconds), so characters can get ready. */
 export const FORECAST_LEAD = DAY_SECONDS * 0.15;
-const FORECAST_TYPES = ['storm', 'fog', 'drought', 'rockslide'];
+const FORECAST_TYPES = ['storm', 'fog', 'drought'];
 export const FORECAST_SIGNS = {
   storm: 'Mây đen kéo tới, gió trở lạnh: sắp có bão',
   fog: 'Hơi nước bốc lên từ đầm: sắp có sương mù',
   drought: 'Gió khô và nóng, mặt hồ hạ thấp: sắp hạn hán',
-  rockslide: 'Đá lăn lách cách',
 };
 export function forecastText(forecast) {
   if (!forecast) return '';
-  if (forecast.type === 'rockslide') return `${FORECAST_SIGNS.rockslide} ở ${forecast.site?.name || 'vách núi'}: sắp đá lở`;
   return FORECAST_SIGNS[forecast.type] || '';
 }
 /** Game seconds left before the forecast incident starts (0 if there is no forecast). */
@@ -561,7 +602,6 @@ export const REWARDS = {
   exhausted: -45, // energy reached 0 outside (2 lives left)
   exhaustedLastLife: -75, // down to the last life
   death: -120, // lost the last life
-  rockslideHit: -20, // caught near the rockslide
   timeout: -10, // spent 48 s on a task without finishing
   nodeEmpty: -6, // walked to a resource that ran out
   pollutedWater: -8, // walked to a lake that turned out to be polluted
@@ -575,7 +615,6 @@ export const REWARDS = {
   hoarding: -6, // delivering to a full personal stock (>= capacityOf)
   surplus: -2, // delivering something the character already has plenty of (>= 14)
   fixesNeed: 4, // delivering exactly what the character is short of
-  hazardPerSec: 2.0, // standing in a danger zone (x1.6 at night / bad weather)
   beaconPerSec: 3.0, // inside an admin warning beacon
   coldPerSec: 1.2, // freezing (warmth < 22) during a storm or at night
   starvingPerSec: 1.5, // hunger or thirst at 0
@@ -763,10 +802,18 @@ const spend = (stock, cost) => { for (const [k, v] of Object.entries(cost)) stoc
 export const plotOf = (state, npc) => (npc.plotId == null ? null : HOUSE_PLOTS[npc.plotId] || null);
 /** The flat approach in front of the stone gate. */
 export const housePos = plot => {
-  const sin = Math.sin(plot.yaw), cos = Math.cos(plot.yaw);
-  const { approachX: x, approachZ: z } = HOUSE_SITE;
-  return { x: plot.x + x * cos + z * sin, z: plot.z - x * sin + z * cos };
+  return pointOnPlot(plot, HOUSE_SITE.approachX, HOUSE_SITE.approachZ);
 };
+export function pointOnPlot(plot, x, z) {
+  const sin = Math.sin(plot.yaw), cos = Math.cos(plot.yaw);
+  return { x: plot.x + x * cos + z * sin, z: plot.z - x * sin + z * cos };
+}
+
+export function plotAmenity(plot, npc) {
+  const { width, style } = houseDesignForPlot(plot, npc).design;
+  const wide = style === 'workshop' || style === 'garden';
+  return { x: -(width * HOUSE_SITE.scale / 2 + (wide ? 1.65 : 2.25)), z: 1.6, kind: npc.skill, spare: !wide && style !== 'tea' };
+}
 /** Plots owned by living characters (main houses and second houses). */
 const takenPlots = state => {
   const t = new Set();
@@ -798,7 +845,7 @@ const atHouse = (state, npc) => Boolean(houseHere(npc));
 function claimPlot(state, npc) {
   if (npc.plotId != null) return plotOf(state, npc);
   const taken = takenPlots(state);
-  const free = HOUSE_PLOTS.filter(p => !taken.has(p.id));
+  const free = BUILDABLE_PLOTS.filter(p => !taken.has(p.id));
   if (!free.length) return null;
   const plot = free[Math.floor(Math.random() * free.length)];
   npc.plotId = plot.id;
@@ -893,7 +940,7 @@ const savingsGoal = (state, npc) => (npc.plotId == null ? cheapestFreePlot(state
 export const cheapestFreePlot = state => {
   const taken = takenPlots(state);
   let best = Infinity;
-  for (const p of HOUSE_PLOTS) if (!taken.has(p.id)) best = Math.min(best, plotPrice(p.id));
+  for (const p of BUILDABLE_PLOTS) if (!taken.has(p.id)) best = Math.min(best, plotPrice(p.id));
   return best;
 };
 /**
@@ -916,7 +963,7 @@ function plotUses(state, npc) {
 function bestPlot(state, npc, budget) {
   const taken = takenPlots(state);
   let best = null, bestScore = Infinity;
-  for (const p of HOUSE_PLOTS) {
+  for (const p of BUILDABLE_PLOTS) {
     if (taken.has(p.id) || plotPrice(p.id) > budget) continue;
     const score = plotTrip(state, npc, p.id) + plotPrice(p.id) * PLOT_CHOICE.priceWeight + Math.random() * 2;
     if (score < bestScore) { bestScore = score; best = p; }
@@ -980,7 +1027,7 @@ function plotTrip(state, npc, plotId) {
 function bestFreeTrip(state, npc, budget) {
   const taken = takenPlots(state);
   let best = Infinity;
-  for (const p of HOUSE_PLOTS) if (!taken.has(p.id) && plotPrice(p.id) <= budget) best = Math.min(best, plotTrip(state, npc, p.id));
+  for (const p of BUILDABLE_PLOTS) if (!taken.has(p.id) && plotPrice(p.id) <= budget) best = Math.min(best, plotTrip(state, npc, p.id));
   return best;
 }
 /** 'sell_second' / 'sell_main' when that house sits in a bad spot (the second house first: the main one goes last). */
@@ -1726,24 +1773,6 @@ const worldClock = state => state.day * DAY_SECONDS + state.time;
 export const isAlive = npc => Boolean(npc) && !npc.dead;
 
 
-/**
- * Danger zones grow at night and during matching incidents, so they really matter.
- * Returns the current radius of a hazard.
- */
-const HAZARD_GROWTH = {
-  bramble_hazard: { storm: 2.2 },
-  rockslide_hazard: { rockslide: 2.4, storm: 1.5 },
-  mud_hazard: { storm: 2.0, fog: 1.5 },
-  ruins_mist_hazard: { fog: 2.4, storm: 1.4 },
-};
-export function hazardRadius(state, hazard) {
-  let scale = 1;
-  const inc = state?.incident?.type;
-  if (inc && HAZARD_GROWTH[hazard.id]?.[inc]) scale = HAZARD_GROWTH[hazard.id][inc];
-  if (state && daylightAt(state.time) < 0.18) scale *= 1.3;
-  return hazard.radius * scale;
-}
-
 export function gameClock(seconds) {
   const minutes = (6 * 60 + Math.floor(seconds)) % (24 * 60);
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
@@ -1758,7 +1787,8 @@ function createAgentMemory(name) {
 
 // ---------- what the network sees: N_FEATURES numbers, mostly in 0..1 ----------
 const EPSILON_START = 0.38, EPSILON_MIN = 0.05, EPSILON_DECAY = 0.988;
-const INCIDENT_ONEHOT = ['none', 'storm', 'fog', 'drought', 'rockslide'];
+// Retired inputs stay at zero for existing DQN weights.
+const INCIDENT_ONEHOT = ['none', 'storm', 'fog', 'drought', null];
 const BIOME_IDS = BIOMES.map(b => b.id);
 const FEATURE_KINDS = ['water', 'food', 'wood', 'coal', 'reeds', 'herbs', 'relic'];
 const PRIORITY_IDS = ['balanced', 'water', 'food', 'shelter', 'coal'];
@@ -1786,7 +1816,7 @@ export function featuresOf(state, npc) {
   onehot(BIOME_IDS, npc.currentBiome || getBiomeAt(npc.x, npc.z).id);
   f.push(npc.carry ? 1 : 0);
   f.push(state.npcs.some(o => canBeRescued(state, npc, o, 35)) ? 1 : 0);
-  f.push(getTerrainAt(npc.x, npc.z, state).hazard ? 1 : 0);
+  f.push(0);
   // How much of each kind is left out there (water: share of clean lakes).
   for (const kind of FEATURE_KINDS) {
     const spots = state.nodes.filter(n => n.kind === kind && canUseNode(state, npc, n));
@@ -2033,9 +2063,10 @@ export function homeSource(state, npc) {
   const def = HOME_SOURCES[npc?.skill];
   const plot = def && hasPerk(state, npc) ? plotOf(state, npc) : null;
   if (!plot) return null;
-  const door = housePos(plot);
+  const amenity = plotAmenity(plot, npc);
+  const access = pointOnPlot(plot, amenity.x - 0.8, amenity.z + 1.3);
   const src = npc.homeSource ||= { amount: def.max };
-  return Object.assign(src, { id: `home:${npc.id}`, kind: def.kind, name: `${def.name} của ${npc.name}`, x: (door.x + plot.x) / 2, z: (door.z + plot.z) / 2, maximum: def.max, perDay: def.perDay, private: true });
+  return Object.assign(src, { id: `home:${npc.id}`, kind: def.kind, name: `${def.name} của ${npc.name}`, ...access, maximum: def.max, perDay: def.perDay, private: true });
 }
 /** Trade crafting (from Thợ cả): the agent does it by itself while resting, a player can also order it. */
 export const RECIPES = { coal: { name: 'Đốt than', skill: 'wood', from: { wood: 2 }, to: { coal: 1 } } };
@@ -2429,7 +2460,7 @@ export function hydrateGame(saved, defaultControlled = false) {
   for (const k of ['stock', 'shelter', 'gardenReady', 'stoneHearth', 'toolBonus', 'nextIncidentIndex']) delete hydrated[k];
   hydrated.pollution = saved.pollution && typeof saved.pollution === 'object' ? { ...saved.pollution } : {};
   hydrated.forecast = FORECAST_TYPES.includes(saved.forecast?.type) ? saved.forecast : null;
-  if (hydrated.forecast?.type === 'rockslide' && !hydrated.forecast.site) hydrated.forecast.site = pickRockslideSite();
+  if (hydrated.incident?.type === 'rockslide') hydrated.incident = { type: 'none', name: 'Trời yên', remaining: 0, cooldown: INCIDENT_GAP };
   hydrated.disasters = ensureDisasters({ disasters: saved.disasters });
   hydrated.clinicRequests = Array.isArray(saved.clinicRequests) ? saved.clinicRequests.filter(r => r && Number.isInteger(r.id) && Number.isInteger(r.patientId)).map(r => ({ ...r, declinedBy: Array.isArray(r.declinedBy) ? r.declinedBy : [] })) : [];
   hydrated.nextClinicId = Number.isInteger(saved.nextClinicId) && saved.nextClinicId > 0
@@ -2503,7 +2534,7 @@ export function log(state, message) {
 export function setPriority(state, p) { if (!PRIORITIES[p]) return false; state.priority = p; return true; }
 export function setSpeed(state, s) { state.speed = [1, 4, 10, 20].includes(s) ? s : 1; return state.speed; }
 
-export function triggerIncident(state, type, duration, { site = null, warned = false } = {}) {
+export function triggerIncident(state, type, duration, { warned = false } = {}) {
   const def = INCIDENT_DEFS[type] || INCIDENT_DEFS.none;
   const prevType = state.incident?.type || 'none';
   state.incident = { type: def.type, name: def.name, remaining: duration ?? def.duration, cooldown: INCIDENT_GAP };
@@ -2515,8 +2546,7 @@ export function triggerIncident(state, type, duration, { site = null, warned = f
     return state.incident;
   }
   state.lastIncident = def.type;
-  if (def.type === 'rockslide') state.incident.site = site || pickRockslideSite();
-  log(state, `Biến cố: ${def.name}${def.type === 'rockslide' ? ` tại ${state.incident.site.name}` : ''}!`);
+  log(state, `Biến cố: ${def.name}!`);
   // Characters were warned: those that got ready are rewarded, the others learn the hard way.
   if (warned) {
     for (const npc of state.npcs) {
@@ -2528,29 +2558,6 @@ export function triggerIncident(state, type, duration, { site = null, warned = f
     }
   }
   if (def.type === 'drought') for (const sp of state.nodes) if (sp.kind === 'water') sp.amount = Math.min(sp.amount, 5);
-  if (def.type === 'rockslide') {
-    for (const npc of state.npcs) {
-      npc.path = [];
-      if (npc.dead) continue;
-      const rs = state.incident.site;
-      if (Math.hypot(npc.x - rs.x, npc.z - rs.z) < rs.radius + 1) {
-        // Thrown clear: the nearest walkable spot outside the rocks, camp side first.
-        const toCamp = Math.atan2(-rs.z, -rs.x);
-        let spot = null;
-        for (let r = rs.radius + 2; r < rs.radius + 10 && !spot; r += 1.5) {
-          for (let k = 0; k < 12 && !spot; k++) {
-            const a = toCamp + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.5;
-            const x = rs.x + Math.cos(a) * r, z = rs.z + Math.sin(a) * r;
-            if (canWalk(x, z, state)) spot = { x, z };
-          }
-        }
-        spot ||= { x: npc.spawnX, z: npc.spawnZ };
-        npc.x = spot.x; npc.z = spot.z;
-        npc.pendingReward += REWARDS.rockslideHit; npc.pendingReason = 'Gặp đá lở trên đường vòng';
-        npc.energy = clamp(npc.energy - 15);
-      }
-    }
-  }
   if (def.type === 'storm') {
     for (const npc of state.npcs) if (!npc.carry && npc.phase !== 'work') {
       npc.task = null; npc.action = null; npc.path = []; npc.targetKey = ''; npc.actionElapsed = 0; npc.pendingReward = 0; npc.pendingReason = '';
@@ -3131,6 +3138,13 @@ function rayClear(state, x, z, angle, stride) {
     canWalk(x + fx * d3, z + fz * d3, state);
 }
 
+export function canNpcStep(state, npc, x, z) {
+  if (!canWalk(x, z, state)) return false;
+  const diameter = NPC_HIT_RADIUS * 2;
+  return !state.npcs.some(peer => peer !== npc && !peer.dead &&
+    (peer.x - x) ** 2 + (peer.z - z) ** 2 < Math.min(diameter ** 2, (peer.x - npc.x) ** 2 + (peer.z - npc.z) ** 2));
+}
+
 function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
   const dx = target.x - npc.x, dz = target.z - npc.z;
   const gap = Math.hypot(dx, dz);
@@ -3211,7 +3225,7 @@ function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
   const nx = npc.x + Math.cos(npc.heading) * stride;
   const nz = npc.z + Math.sin(npc.heading) * stride;
 
-  if (canWalk(nx, nz, state)) {
+  if (canNpcStep(state, npc, nx, nz)) {
     npc.x = nx;
     npc.z = nz;
   } else {
@@ -3223,12 +3237,12 @@ function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
         const candidate = npc.heading + sgn * STEER_MAGS[i];
         const sx = npc.x + Math.cos(candidate) * lookTest;
         const sz = npc.z + Math.sin(candidate) * lookTest;
-        if (canWalk(sx, sz, state)) {
+        if (canNpcStep(state, npc, sx, sz)) {
           npc.heading = turnToward(npc.heading, candidate, 9.5 * dt);
           if (Math.abs(wrapAngle(candidate - npc.heading)) <= 0.32) {
             const hx = npc.x + Math.cos(npc.heading) * stride;
             const hz = npc.z + Math.sin(npc.heading) * stride;
-            if (canWalk(hx, hz, state)) {
+            if (canNpcStep(state, npc, hx, hz)) {
               npc.x = hx;
               npc.z = hz;
             }
@@ -3258,13 +3272,13 @@ function move(state, npc, target, dt, terrain, arriveDist = 1.15) {
 }
 
 function separateNpcs(state, dt) {
-  const minSep = 1.65;
+  const minSep = 2 * NPC_HIT_RADIUS;
   const maxPush = Math.min(1, dt * 8);
   const npcs = state.npcs;
   for (let i = 0; i < npcs.length; i++) {
     for (let j = i + 1; j < npcs.length; j++) {
       const a = npcs[i], b = npcs[j];
-      if (a.dead || b.dead || a.phase === 'walk' || b.phase === 'walk') continue;
+      if (a.dead || b.dead) continue;
       const dx = b.x - a.x, dz = b.z - a.z;
       const d = Math.hypot(dx, dz);
       if (d >= minSep) continue;
@@ -3407,13 +3421,24 @@ function sittingFire(state, npc) {
   return null;
 }
 
-/** Fishers know the marsh and relic hunters know the ruins: no slower and no more tiring than home ground there (hazards still apply). */
+/** Fishers know the marsh and relic hunters know the ruins: no slower and no more tiring than home ground there. */
 const TRADE_HOME_BIOME = { reeds: 'reed_marsh', relic: 'ancient_ruins' };
 function stepNpc(state, npc, dt) {
   npc.houseBuildPlot = null;
+  if (!canWalk(npc.x, npc.z, state)) {
+    const { x, z } = npc;
+    for (let r = 0.65; r < 8 && !canWalk(npc.x, npc.z, state); r += 0.65) {
+      for (let i = 0; i < 16; i++) {
+        const a = i * Math.PI / 8, nx = x + r * Math.cos(a), nz = z + r * Math.sin(a);
+        if (!canNpcStep(state, npc, nx, nz)) continue;
+        npc.x = nx; npc.z = nz; npc.path = [];
+        break;
+      }
+    }
+  }
   const ground = getTerrainAt(npc.x, npc.z, state);
   const tradeAtHome = skillsOn(state) && TRADE_HOME_BIOME[npc.skill] === ground.biome.id;
-  const terrain = tradeAtHome ? { ...ground, speedMult: ground.hazard ? ground.speedMult : 1, energyMult: 1 } : ground;
+  const terrain = tradeAtHome ? { ...ground, speedMult: 1, energyMult: 1 } : ground;
   npc.currentBiome = terrain.biome.id;
   const isNight = daylightAt(state.time) < 0.18;
   const storm = state.incident.type === 'storm';
@@ -3507,12 +3532,6 @@ function stepNpc(state, npc, dt) {
   if (storm && !stormShelter(state, npc)) {
     npc.pendingReward -= dt * REWARDS.stormExposedPerSec;
     if (npc.warmth >= 22) npc.pendingReason = 'Ở ngoài trời khi bão (phải trú trong nhà / trung tâm)';
-  }
-  if (terrain.hazard) {
-    const mult = isNight || fog || storm ? 1.6 : 1;
-    npc.energy = clamp(npc.energy - dt * terrain.hazard.energyDrain * 0.45 * mult);
-    npc.pendingReward -= dt * REWARDS.hazardPerSec * mult;
-    npc.pendingReason = `Lọt vào ${terrain.hazard.name}`;
   }
   if (terrain.inBeacon) {
     npc.pendingReward -= dt * REWARDS.beaconPerSec; npc.pendingReason = 'Đi vào vùng biển cảnh báo';
@@ -3669,13 +3688,14 @@ function stepNpc(state, npc, dt) {
       if ((plan === 'plot' || plan === 'second') && target) {
         const price = plotPrice(target.id);
         const extra = plan === 'second' ? SECOND_HOUSE.coins : 0;
-        if (takenPlots(state).has(target.id) || npc.coins < price + extra) { finishRLStep(state, npc, REWARDS.buildNothing, `Ô đất số ${target.id + 1} không mua được nữa`); return; }
+        if (!buildableIds.has(target.id) || takenPlots(state).has(target.id) || npc.coins < price + extra) { finishRLStep(state, npc, REWARDS.buildNothing, `Ô đất số ${target.id + 1} không mua được nữa`); return; }
         if (plan === 'plot') {
           npc.coins -= price; npc.plotId = target.id; npc.plotPaid = price;
           log(state, `${npc.name} mua ô đất số ${target.id + 1} giá ${price} xu.`);
           finishRLStep(state, npc, 6, `Mua ô đất số ${target.id + 1}`);
           return;
         }
+        if (!canBuildOnPlot(state, npc, target, 1)) { npc.activity = 'Đợi lô nhà phụ trống để xây'; return; }
         npc.houseBuildPlot = target.id;
         npc.work += dt; npc.activity = 'Dựng nhà phụ';
         if (npc.work >= HOUSE_BUILD_SECONDS) {
@@ -3698,6 +3718,7 @@ function stepNpc(state, npc, dt) {
       }
       if (plan === 'house') {
         const next = nextHouse(npc);
+        if (!canBuildOnPlot(state, npc, plot, next.level)) { npc.activity = 'Đợi khu xây trống'; return; }
         npc.houseBuildPlot = npc.plotId;
         npc.work += dt; npc.activity = `Xây ${next.name}`;
         if (npc.work >= HOUSE_BUILD_SECONDS) {
@@ -3713,6 +3734,7 @@ function stepNpc(state, npc, dt) {
       }
       if (plan === 'second_up') {
         const up = nextSecondLevel(npc);
+        if (!canBuildOnPlot(state, npc, HOUSE_PLOTS[npc.plot2Id], up.level)) { npc.activity = 'Đợi khu xây nhà phụ trống'; return; }
         npc.houseBuildPlot = npc.plot2Id;
         npc.work += dt; npc.activity = `Nâng ${up.name}`;
         if (npc.work >= HOUSE_BUILD_SECONDS) {
@@ -3998,12 +4020,12 @@ export function stepGame(state, dt) {
     if (!state.forecast && state.incident.cooldown <= FORECAST_LEAD) {
       const options = INCIDENT_TYPES.filter(t => t !== state.lastIncident);
       const type = options[Math.floor(Math.random() * options.length)];
-      state.forecast = { type, site: type === 'rockslide' ? pickRockslideSite() : null };
+      state.forecast = { type };
       log(state, `Dấu hiệu: ${forecastText(state.forecast)}.`);
     }
     if (state.incident.cooldown <= 0) {
       const f = state.forecast;
-      triggerIncident(state, f.type, undefined, { site: f.site, warned: true });
+      triggerIncident(state, f.type, undefined, { warned: true });
     }
   }
 

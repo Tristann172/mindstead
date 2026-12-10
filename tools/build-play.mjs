@@ -1,10 +1,12 @@
 // Packs the front-end into one offline file: dist/play.html (single-player, no server needed).
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
+import { HOMESTEAD_MODELS } from '../shared/sim.mjs';
 
 const root = new URL('../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
-const [page, license, core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game, houseGlb, glb, homesteadGlb] = await Promise.all([
+const [page, license, core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game, houseGlb, glb,
+  mapSolids, lakeside, biomeHouses, models] = await Promise.all([
   read('client/index.html'),
   read('client/vendor/three/LICENSE.txt'),
   read('client/vendor/three/three.core.js'),
@@ -21,19 +23,22 @@ const [page, license, core, three, dqn, sim, commands, motion, homesteads, minim
   read('client/game.mjs'),
   read('client/house-glb.mjs'),
   readFile(new URL('client/model/bo-ho-trang-suong.glb', root)),
-  readFile(new URL('assets/models/ruins-indigo-court-house.glb', root)),
+  read('shared/map-solids.mjs'),
+  read('shared/lakeside-house-designs.mjs'),
+  read('shared/biome-house-designs.mjs'),
+  Promise.all(HOMESTEAD_MODELS.map(async ({ id }) => [id, gzipSync(await readFile(new URL(`assets/models/${id}.glb`, root))).toString('base64')])),
 ]);
 
-const source = JSON.stringify({ core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game, houseGlb }).replaceAll('<', '\\u003c');
+const source = JSON.stringify({ core, three, dqn, sim, commands, motion, homesteads, minimap, world, session, auth, game, houseGlb,
+  mapSolids, lakeside, biomeHouses }).replaceAll('<', '\\u003c');
 const glbB64 = gzipSync(glb).toString('base64');
-const homesteadB64 = gzipSync(homesteadGlb).toString('base64');
 
 const script = `<!--
 ${license}
 --><script type="module">
 globalThis.__MINDSTEAD_OFFLINE__=true;
 globalThis.__LAKE_GLB_B64__=${JSON.stringify(glbB64)};
-globalThis.__HOMESTEAD_GLB_B64__=${JSON.stringify(homesteadB64)};
+globalThis.__HOMESTEAD_MODELS__=${JSON.stringify(Object.fromEntries(models))};
 const source=${source};
 const urls=[];
 function moduleUrl(name,dependencies={}) {
@@ -49,7 +54,10 @@ try {
   const core=moduleUrl('core');
   const three=moduleUrl('three',{'./three.core.js':core});
   const dqn=moduleUrl('dqn');
-  const sim=moduleUrl('sim',{'./dqn.mjs':dqn});
+  const mapSolids=moduleUrl('mapSolids');
+  const lakeside=moduleUrl('lakeside');
+  const biomeHouses=moduleUrl('biomeHouses',{'./lakeside-house-designs.mjs':lakeside});
+  const sim=moduleUrl('sim',{'./dqn.mjs':dqn,'./map-solids.mjs':mapSolids,'./lakeside-house-designs.mjs':lakeside,'./biome-house-designs.mjs':biomeHouses});
   const commands=moduleUrl('commands',{'./sim.mjs':sim});
   const motion=moduleUrl('motion');
   const homesteads=moduleUrl('homesteads',{'ben-three':three,'../shared/sim.mjs':sim});

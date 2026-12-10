@@ -5,7 +5,7 @@ registerHooks({resolve(specifier,context,next){
  if(specifier==='ben-three')return {url:new URL('../../client/vendor/three/three.module.js',import.meta.url).href,shortCircuit:true};
  return next(specifier,context);
 }});
-const {scene}=await import('./scene.mjs');
+const {scene,mapSolids}=await import('./scene.mjs');
 const local=name=>new URL(name,import.meta.url);
 const doc={asset:{version:'2.0',generator:'Bến Sương · Bờ Hồ Trăng Sương'},scene:0,scenes:[{name:'Bờ Hồ Trăng Sương',nodes:[]}],nodes:[],meshes:[],accessors:[],bufferViews:[],buffers:[],materials:[],textures:[],images:[]};
 let size=0;
@@ -62,14 +62,21 @@ const jsonSize=(json.length+3)&~3,glb=Buffer.alloc(28+jsonSize+size);glb.write('
 glb.writeUInt32LE(jsonSize,12);glb.write('JSON',16);glb.fill(32,20,20+jsonSize);json.copy(glb,20);
 glb.writeUInt32LE(size,20+jsonSize);glb.write('BIN\0',24+jsonSize);Buffer.concat(chunks).copy(glb,28+jsonSize);
 await writeFile(local('../../client/model/bo-ho-trang-suong.glb'),glb);
+await writeFile(local('../../shared/map-solids.mjs'),
+ '// Rebuilt alongside bo-ho-trang-suong.glb by tools/lake-model/build.mjs.\nexport const MAP_SOLIDS = [\n  '+
+ mapSolids.map(shape=>JSON.stringify(shape)).join(',\n  ')+'\n];\n');
 const read=name=>readFile(local(name),'utf8');
 const template=await read('viewer-template.html');
 const modules=await Promise.all([
   read('../../client/vendor/three/three.core.js'),
   read('../../client/vendor/three/three.module.js'),
+  read('../../shared/sim.mjs'),
+  read('../../shared/dqn.mjs'),
+  read('../../shared/map-solids.mjs'),
+  read('../../shared/lakeside-house-designs.mjs'),
+  read('../../shared/biome-house-designs.mjs'),
 ]);
-const simCode=await read('../../shared/sim.mjs');
-const code=JSON.stringify([...modules,simCode]).replaceAll('<','\\u003c');
+const code=JSON.stringify(modules).replaceAll('<','\\u003c');
 const reference=await readFile(local('../../assets/bo-ho-trang-suong-360/225-tay-nam-tham-chieu.png'));
 const license=await readFile(local('../../client/vendor/three/LICENSE.txt'),'utf8');
 const html=template.replace('/* MODULES */null',()=>code)

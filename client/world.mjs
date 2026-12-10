@@ -1,6 +1,6 @@
 import * as T from 'ben-three';
 import {
-  BIOMES, NODES, DAY_SECONDS, daylightAt, HAZARDS, ROCKSLIDE_BLOCK, hazardRadius, rockslideSite,
+  BIOMES, NODES, DAY_SECONDS, daylightAt,
   FORECAST_LEAD, forecastIn, WOLF_DENS, LOOK_COUNT, FIRST_PLAYER_NPC_ID, WORLD_RADIUS,
 } from '../shared/sim.mjs';
 import { ease } from './motion.mjs';
@@ -122,11 +122,14 @@ function bakeActorRig(root, jointMat) {
 export const LIGHT_INVENTORY = [];
 
 export async function createWorld(canvas, options = {}) {
-  const [bin, houseBin] = await Promise.all([
-    loadGlbBuffer('./model/bo-ho-trang-suong.glb', globalThis.__LAKE_GLB_B64__),
-    loadGlbBuffer('/assets/models/ruins-indigo-court-house.glb', globalThis.__HOMESTEAD_GLB_B64__),
-  ]);
-  const houseModel = decodeHouseModel(T, houseBin);
+  const bin = await loadGlbBuffer('./model/bo-ho-trang-suong.glb', globalThis.__LAKE_GLB_B64__);
+  const houseModels = new Map();
+  function loadHouse(id) {
+    if (!houseModels.has(id)) houseModels.set(id, loadGlbBuffer(`/assets/models/${id}.glb`, globalThis.__HOMESTEAD_MODELS__?.[id])
+      .then(data => decodeHouseModel(T, data))
+      .catch(error => { houseModels.delete(id); throw error; }));
+    return houseModels.get(id);
+  }
   const head = new DataView(bin);
   const jsonLen = head.getUint32(12, true);
   const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(bin, 20, jsonLen)));
@@ -249,9 +252,7 @@ export async function createWorld(canvas, options = {}) {
 
   const residents = [];
   const parts = [];
-  const rockslideParts = [];
   const population = doc.scenes[0].nodes.find(i => doc.nodes[i].name?.startsWith('An Kha,'));
-  const rockslideNode = doc.scenes[0].nodes.find(i => doc.nodes[i].name === 'Đá lở chặn đường');
 
   function rig(i, bag = parts) {
     const n = doc.nodes[i];
@@ -265,13 +266,6 @@ export async function createWorld(canvas, options = {}) {
     return o;
   }
 
-  // The rockslide model sits around ROCKSLIDE_BLOCK in the file; the holder moves / scales it to the live site.
-  const rockslideHolder = new T.Group();
-  rockslideHolder.visible = false;
-  scene.add(rockslideHolder);
-  const rockslideGroup = new T.Group();
-  rockslideGroup.position.set(-ROCKSLIDE_BLOCK.x, 0, -ROCKSLIDE_BLOCK.z);
-  rockslideHolder.add(rockslideGroup);
   for (const i of doc.scenes[0].nodes) {
     if (i === population) {
       for (const child of doc.nodes[i].children) {
@@ -279,10 +273,6 @@ export async function createWorld(canvas, options = {}) {
         scene.add(o);
         residents.push(o);
       }
-      continue;
-    }
-    if (i === rockslideNode) {
-      rockslideGroup.add(rig(i, rockslideParts));
       continue;
     }
     visit(i, identityMat);
@@ -346,7 +336,7 @@ export async function createWorld(canvas, options = {}) {
             ? 'wind'
             : null;
 
-    if (parts.some(([, mi]) => mi === i) || rockslideParts.some(([, mi]) => mi === i)) {
+    if (parts.some(([, mi]) => mi === i)) {
       let pMat = mat;
       if (g.attributes.color) {
         pMat = mat.clone();
@@ -356,14 +346,6 @@ export async function createWorld(canvas, options = {}) {
         if (meshIndex === i) {
           const part = new T.Mesh(g, pMat);
           part.castShadow = true;
-          parent.add(part);
-        }
-      }
-      for (const [parent, meshIndex] of rockslideParts) {
-        if (meshIndex === i) {
-          const part = new T.Mesh(g, pMat);
-          part.castShadow = true;
-          part.receiveShadow = true;
           parent.add(part);
         }
       }
@@ -530,34 +512,6 @@ export async function createWorld(canvas, options = {}) {
   selectRing.visible = false;
   scene.add(selectRing);
 
-  // Soft feathered radial-gradient mist clouds for Ancient Ruins west colonnade hazard
-  const mistCanvas = document.createElement('canvas');
-  mistCanvas.width = mistCanvas.height = 128;
-  const mctx = mistCanvas.getContext('2d');
-  const grad = mctx.createRadialGradient(64, 64, 4, 64, 64, 64);
-  grad.addColorStop(0, 'rgba(202,226,232,0.44)');
-  grad.addColorStop(0.55, 'rgba(190,218,226,0.22)');
-  grad.addColorStop(1, 'rgba(184,214,222,0)');
-  mctx.fillStyle = grad;
-  mctx.fillRect(0, 0, 128, 128);
-  const mistTex = new T.CanvasTexture(mistCanvas);
-  mistTex.colorSpace = T.SRGBColorSpace;
-  const mistMat = new T.MeshBasicMaterial({ map: mistTex, transparent: true, depthWrite: false, side: T.DoubleSide });
-  const mistPlaneGeo = new T.PlaneGeometry(1, 1);
-  for (const [mx, my, mz, sz] of [
-    [51.2, 0.2, -3.6, 7.4],
-    [50.4, 0.26, 0.4, 8.2],
-    [52.6, 0.22, 3.8, 7.6],
-    [51.8, 0.32, -1.6, 6.8],
-    [49.8, 0.28, 2.1, 6.5],
-  ]) {
-    const d = new T.Mesh(mistPlaneGeo, mistMat);
-    d.rotation.x = -Math.PI / 2;
-    d.position.set(mx, my, mz);
-    d.scale.set(sz, sz, 1);
-    scene.add(d);
-  }
-
   // Subtle node availability rings on ground
   const ringColors = {
     water: 0x86cdd2,
@@ -607,8 +561,6 @@ export async function createWorld(canvas, options = {}) {
     return g;
   }
 
-  // Danger zones: a tinted disc + ring + floating label, sized to the live hazard radius
-  // (zones grow during matching incidents and at night).
   function makeLabel(text, color) {
     const c = document.createElement('canvas');
     c.width = 512; c.height = 96;
@@ -629,47 +581,6 @@ export async function createWorld(canvas, options = {}) {
     sprite.scale.set(9, 1.7, 1);
     return sprite;
   }
-  const unitDisc = new T.CircleGeometry(1, 40);
-  const unitRing = new T.RingGeometry(0.93, 1, 48);
-  function makeZone(x, z, color, label) {
-    const g = new T.Group();
-    g.position.set(x, 0, z);
-    const disc = new T.Mesh(unitDisc, new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.16, depthWrite: false, side: T.DoubleSide }));
-    disc.rotation.x = -Math.PI / 2; disc.position.y = 0.11;
-    const ring = new T.Mesh(unitRing, new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false, side: T.DoubleSide }));
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.13;
-    const tag = makeLabel(label, `#${color.toString(16).padStart(6, '0')}`);
-    tag.position.y = 5.2;
-    g.add(disc, ring, tag);
-    scene.add(g);
-    return { group: g, disc, ring, tag };
-  }
-  const hazardColors = { bramble_hazard: 0xc23b2f, rockslide_hazard: 0xd07a2a, mud_hazard: 0x9a6a3a, ruins_mist_hazard: 0x7fa6d6 };
-  const hazardZones = HAZARDS.map(h => ({ h, ...makeZone(h.x, h.z, hazardColors[h.id] || 0xd84e3f, `⚠ ${h.name}`) }));
-  const rockslideZone = makeZone(ROCKSLIDE_BLOCK.x, ROCKSLIDE_BLOCK.z, 0xff3b2a, '⛔ Đá lở chặn đường');
-  rockslideZone.group.visible = false;
-  // Forecast of a rockslide: an orange warning ring and pebbles rolling down.
-  const rockWarnZone = makeZone(0, 0, 0xffa22a, '⚠ Sắp đá lở');
-  rockWarnZone.group.visible = false;
-  const pebbleGeo = new T.DodecahedronGeometry(0.22, 0);
-  const pebbleMat = new T.MeshStandardMaterial({ color: 0x8a8178, roughness: 1, flatShading: true });
-  const pebbles = Array.from({ length: 9 }, (_, i) => {
-    const m = new T.Mesh(pebbleGeo, pebbleMat);
-    m.userData.seed = i * 1.37;
-    rockWarnZone.group.add(m);
-    return m;
-  });
-  const zoneText = new Map();
-  function relabel(zone, text, color) {
-    if (zoneText.get(zone) === text) return;
-    zoneText.set(zone, text);
-    const fresh = makeLabel(text, color);
-    zone.tag.material.map.dispose();
-    zone.tag.material.map = fresh.material.map;
-    zone.tag.material.needsUpdate = true;
-    fresh.material.dispose();
-  }
-
   // ---- wolves: low-poly, built from boxes; forward is +x like the characters ----
   const wolfFur = new T.MeshStandardMaterial({ color: 0x4d4945, roughness: 0.95, flatShading: true });
   const wolfPale = new T.MeshStandardMaterial({ color: 0x8c857a, roughness: 0.95, flatShading: true });
@@ -762,7 +673,7 @@ export async function createWorld(canvas, options = {}) {
   }
 
   // Plots & houses, centre seats, extra fruit bushes / wood piles, polluted lakes.
-  const homesteads = createHomesteads(scene, makeLabel, houseModel);
+  const homesteads = createHomesteads(scene, makeLabel, loadHouse);
 
   // Graves for characters that died (hidden body, small stone marker where they fell).
   const graveGeo = new T.BoxGeometry(0.7, 1.0, 0.22);
@@ -898,54 +809,9 @@ export async function createWorld(canvas, options = {}) {
     const isStorm = inc === 'storm';
     const isFog = inc === 'fog';
 
-    const rs = rockslideSite(state);
-    rockslideHolder.visible = Boolean(rs);
-    if (rs) {
-      rockslideHolder.position.set(rs.x, 0, rs.z);
-      rockslideHolder.scale.setScalar(rs.radius / ROCKSLIDE_BLOCK.radius);
-      rockslideHolder.rotation.y = ((rs.x * 0.37 + rs.z * 0.11) % 6.283);
-    }
-    const pulse = 0.65 + 0.35 * Math.sin(elapsed * 3.2);
-    for (const z of hazardZones) {
-      const r = hazardRadius(state, z.h);
-      const grown = r > z.h.radius * 1.05;
-      z.disc.scale.setScalar(r);
-      z.ring.scale.setScalar(r);
-      z.disc.material.opacity = grown ? 0.26 : 0.14;
-      z.ring.material.opacity = grown ? pulse : 0.7;
-    }
-    rockslideZone.group.visible = Boolean(rs);
-    if (rs) {
-      rockslideZone.group.position.set(rs.x, 0, rs.z);
-      relabel(rockslideZone, `⛔ Đá lở · ${rs.name}`, '#ff3b2a');
-      const r = rs.radius + 1;
-      rockslideZone.disc.scale.setScalar(r);
-      rockslideZone.ring.scale.setScalar(r * (1 + 0.06 * Math.sin(elapsed * 4)));
-      rockslideZone.disc.material.opacity = 0.3;
-      rockslideZone.ring.material.opacity = pulse;
-    }
-
     // Signs before an incident: how close it is (0 = just noticed, 1 = about to start).
     const forecast = state.forecast || null;
     const pre = forecast ? 1 - Math.min(1, forecastIn(state) / FORECAST_LEAD) : 0;
-    const warnSite = forecast?.type === 'rockslide' ? forecast.site : null;
-    rockWarnZone.group.visible = Boolean(warnSite);
-    if (warnSite) {
-      rockWarnZone.group.position.set(warnSite.x, 0, warnSite.z);
-      relabel(rockWarnZone, `⚠ Sắp đá lở · ${warnSite.name}`, '#ffa22a');
-      const r = warnSite.radius + 1;
-      rockWarnZone.disc.scale.setScalar(r);
-      rockWarnZone.ring.scale.setScalar(r);
-      rockWarnZone.disc.material.opacity = 0.12 + 0.12 * pre;
-      rockWarnZone.ring.material.opacity = 0.45 + 0.4 * Math.abs(Math.sin(elapsed * (2 + 4 * pre)));
-      for (const p of pebbles) {
-        const k = p.userData.seed;
-        const t = (elapsed * (0.5 + 0.6 * pre) + k) % 1;
-        p.position.set(Math.cos(k * 4.1) * r * 0.7 * (1 - t * 0.3), 5.5 * (1 - t) * (1 - t) + 0.15, Math.sin(k * 4.1) * r * 0.7);
-        p.rotation.set(t * 9 + k, t * 7, 0);
-      }
-    }
-
     for (let i = 0; i < state.nodes.length; i++) {
       const node = state.nodes[i];
       const marker = markersById.get(node.id);

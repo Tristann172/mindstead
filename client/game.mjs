@@ -1,10 +1,10 @@
 import {
-  BIOMES, ACTION_LABELS, HAZARDS, ROCKSLIDE_BLOCK, FEEDBACK_WEIGHT,
-  gameClock, describeState, rollingAverageReward, hazardRadius, currentQRow, currentStateKey,
+  BIOMES, ACTION_LABELS, FEEDBACK_WEIGHT,
+  gameClock, describeState, rollingAverageReward, currentQRow, currentStateKey,
   ambientTemp, houseLevel, capacityOf, HOUSE_LEVELS, N_FEATURES, isPolluted, NODES,
   leaderboard, sellPrice, buyPrice, STOCK_KEYS, STOCK_NAMES, MARKET_CAP, CENTER_SEATS,
   POTION, SEAT_RENT, HOUSE_TAX, SECOND_HOUSE, SECOND_HOUSE_LEVELS, SECOND_HOUSE_MAX, house2Level, REBIRTH, rebirthBoard, MARKET_DECAY, RANK_RULES, centerOpen, seatRent, NOTICE_BOARD,
-  rockslideSite, forecastText, forecastIn, wolvesOut, CRAFT_COSTS, cheapestFreePlot, TORCH, DAY_SECONDS,
+  forecastText, forecastIn, wolvesOut, CRAFT_COSTS, cheapestFreePlot, TORCH, DAY_SECONDS,
   SKILL_INFO, isNewcomer, SPOIL_RATES, ECONOMY, skillsOn, formatCoins, coinsOf,
   MASTERY, masteryRank, PERKS, RECIPES, canCraft, SKILL_KEYS,
   DISASTER_DEFS, isDisasterActive, canRunClinic, tripRationsCap, TRIP_RATIONS, HOUSE_PLOTS, PLOT_SIZE, CLINIC_RULES,
@@ -165,7 +165,6 @@ const ACTION_KEYS = Object.keys(ACTION_LABELS);
 const FEEDBACK_STEP = (FEEDBACK_DELTA * FEEDBACK_WEIGHT).toFixed(1);
 feedbackActionEl.replaceChildren(...ACTION_KEYS.map(a => new Option(ACTION_LABELS[a], a)));
 let inspectedNpcId = null; // the NPC the RL panel currently shows
-let pillHazardIndex = 0;
 const speedEl = $('#speed');
 const priorityEl = $('#priority');
 
@@ -808,8 +807,7 @@ function renderAlerts(hudNpc) {
   if (seen) {
     if (now.forecast && now.forecast !== seen.forecast) toast(`⚠ Dấu hiệu: ${forecastText(f)} (khoảng ${gameHours(forecastIn(state))} giờ nữa).`);
     if (now.incident !== 'none' && now.incident !== seen.incident) {
-      const rs = rockslideSite(state);
-      toast(`Biến cố: ${state.incident.name}${rs ? ` tại ${rs.name}` : ''}!`, true);
+      toast(`Biến cố: ${state.incident.name}!`, true);
     }
     if (now.disasters && now.disasters !== seen.disasters) toast(`Thiên tai: ${dActive.join(' · ')}!`, true);
     for (const id of now.dirty) if (!seen.dirty.includes(id)) toast(`☣ ${NODES.find(n => n.id === id)?.name} bị ô nhiễm! Phải lấy nước ở hồ khác.`, true);
@@ -1189,14 +1187,6 @@ bigmapCanvasEl.addEventListener('click', event => {
 $('#tab-map').addEventListener('click', () => setMapTab('map'));
 $('#tab-craft').addEventListener('click', () => setMapTab('craft'));
 $('#map-panel-min').addEventListener('click', () => { setMapPanelMin(!mapPanelEl.classList.contains('min')); renderUi(); });
-forecastPillEl.addEventListener('click', () => {
-  const site = state.forecast?.site;
-  if (!site) return;
-  lockedNpcId = null;
-  world.setCameraTarget({ mode: 'point', x: site.x, z: site.z });
-  updateCamHeader(`Camera tự do · sắp đá lở ở ${site.name}`);
-  renderUi();
-});
 if (matchMedia('(max-width: 860px)').matches) setMapPanelMin(true);
 drawerToggleEl.addEventListener('click', () => setDrawerOpen(drawerEl.hidden));
 boardToggleEl.addEventListener('click', () => setBoardOpen(boardPanelEl.hidden));
@@ -1276,32 +1266,6 @@ async function sendFeedback(sign) {
 }
 feedbackGoodEl.addEventListener('click', () => sendFeedback(1));
 feedbackBadEl.addEventListener('click', () => sendFeedback(-1));
-
-// Incident pill: fly the camera to where the trouble is (or show the danger zones one by one).
-incPillEl.addEventListener('click', () => {
-  const inc = state.incident?.type || 'none';
-  let spot;
-  let label;
-  if (inc === 'rockslide') {
-    spot = rockslideSite(state) || ROCKSLIDE_BLOCK;
-    label = `Đá lở chặn ${spot.name || 'đường'}`;
-  } else if (inc === 'drought') {
-    focusBiome('lake_camp');
-    setMessage('Hạn hán: mạch nước ở trại gần cạn.');
-    return;
-  } else {
-    const grown = HAZARDS.filter(h => hazardRadius(state, h) > h.radius * 1.05);
-    const list = grown.length ? grown : HAZARDS;
-    const h = list[pillHazardIndex++ % list.length];
-    spot = h;
-    label = `${h.name} (bán kính ${hazardRadius(state, h).toFixed(1)} m${grown.length ? ', đang lan rộng' : ''})`;
-  }
-  lockedNpcId = null;
-  world.setCameraTarget({ mode: 'point', x: spot.x, z: spot.z });
-  updateCamHeader(`Camera tự do · ${label}`);
-  setMessage(`Vùng nguy hiểm: ${label}`);
-  renderUi();
-});
 
 $('#restart').addEventListener('click', async () => {
   if (session.mode === 'remote' && !confirm('Bắt đầu ván mới cho TẤT CẢ người chơi? (Mọi nhân vật, cả của người chơi, sẽ mất trí nhớ RL)')) return;
