@@ -5,10 +5,10 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createArena, stepArena, applyArenaInput, arenaPublicState, RELIC_COUNT, RALLY_SPEED, TICK_SECONDS } from '../shared/arena.mjs';
-import { ARENA_ACTIONS, newArenaBrain } from '../shared/arena-brain.mjs';
+import { ARENA_ACTIONS, newArenaBrain, createArenaController } from '../shared/arena-brain.mjs';
 import {
   LESSON_LIMIT, inferMoveAction, createTeachRecorder, applyCopyLesson, createDrillJob, runJob, newBotRecord, recordLesson,
-  botSummary, saveBotRecord, loadBotRecord, cloneArenaBrain, rewardWeightsOf,
+  botSummary, saveBotRecord, loadBotRecord, cloneArenaBrain, rewardWeightsOf, bootstrapBotBrain, lessonBrain, profileBot,
 } from '../shared/arena-mybot.mjs';
 import { predictQ } from '../shared/dqn.mjs';
 import { ArenaRooms } from '../server/arena-room.mjs';
@@ -74,6 +74,41 @@ test('dạy theo tay: ghi lại đòn người chơi ra rồi bot bắt chước
   assert.equal(best, A('heavy'), 'học xong thì bot chọn đòn mạnh ở tình huống đó');
 });
 
+test('dạy theo tay: bước tiến ngay trước cú đánh được tính là cú đánh (bot học lúc nào ra đòn)', () => {
+  const s = createArena({ seed: 2, players: [{ style: 'boxer' }, { style: 'boxer' }] });
+  s.relics = [];
+  const rec = createTeachRecorder(0, { every: 0.05 });
+  const f = s.fighters[0], foe = s.fighters[1];
+  foe.x = f.x; foe.z = f.z + 2.2;
+  for (let i = 0; i < 6; i++) {
+    applyArenaInput(s, 0, { mx: 0, mz: Math.sign(foe.z - f.z), act: i === 5 ? 'light' : null });
+    applyArenaInput(s, 1, { mx: 0, mz: 0 });
+    rec.before(s);
+    stepArena(s, TICK_SECONDS);
+    rec.after(s);
+  }
+  const lights = rec.samples.filter(x => x.action === A('light')).length;
+  assert.ok(lights >= 4, `mẫu tiến tới sát cú đánh phải thành đòn nhẹ, có ${lights}/${rec.samples.length}`);
+});
+
+test('bot bị đánh đau trong đấu tập không chuyển sang chỉ lùi / đứng', () => {
+  // Não mới học theo luật đơn giản (biết đánh), rồi đấu tập 2 trận với luật đơn giản mạnh tay.
+  const brain = bootstrapBotBrain('boxer', null, { matches: 6, steps: 500, seed: 3 });
+  const lb = lessonBrain(brain);
+  for (let i = 0; i < 2; i++) {
+    const st = createArena({ seed: 40 + i, matchSeconds: 60, players: [{ style: 'boxer', bot: true }, { style: 'boxer', bot: true }] });
+    const human = createArenaController([null, null], { sides: [0] });
+    const bot = createArenaController([null, lb], { sides: [1], learn: [false, true], epsilon: 0.06 });
+    while (!st.finished) { human.step(st, TICK_SECONDS); bot.step(st, TICK_SECONDS); stepArena(st, TICK_SECONDS); }
+    bot.finish(st);
+  }
+  const { mix } = profileBot(lb, 'boxer');
+  const passive = mix.retreat + mix.wait + mix.block;
+  const strikes = mix.light + mix.heavy;
+  assert.ok(passive < 0.6, `bot thụ động quá: ${JSON.stringify(mix)}`);
+  assert.ok(strikes > 0.08, `bot phải còn ra đòn: ${JSON.stringify(mix)}`);
+});
+
 test('bài tập đổi cách chấm thưởng; tự luyện chạy xong và trả kết quả', () => {
   assert.ok(rewardWeightsOf('attack').dealt > rewardWeightsOf('balanced').dealt);
   assert.ok(rewardWeightsOf('defense').taken > rewardWeightsOf('balanced').taken);
@@ -104,7 +139,16 @@ test('hồ sơ bot: giới hạn lượt học, lưu và đọc lại', () => {
   const x = new Array(brain.net.sizes[0]).fill(0.3);
   assert.deepEqual(Array.from(predictQ(back.brain, x)), Array.from(predictQ(brain, x)));
   assert.deepEqual(Array.from(predictQ(cloneArenaBrain(brain), x)), Array.from(predictQ(brain, x)));
-  assert.equal(loadBotRecord({ ...saveBotRecord(rec, brain), version: 99 }), null);
+  // Bot của phiên bản não cũ: giữ tên, lối đánh, thành tích; trả lại lượt học, não làm lại.
+  rec.record.wins = 4;
+  const old = loadBotRecord({ ...saveBotRecord(rec, brain), version: 99 });
+  assert.equal(old.upgraded, true);
+  assert.equal(old.brain, null);
+  assert.equal(old.rec.style, 'archer');
+  assert.equal(old.rec.name, rec.name);
+  assert.equal(old.rec.record.wins, 4);
+  assert.equal(old.rec.lessonsUsed, 0);
+  assert.equal(loadBotRecord({ version: 2 }), null);
 });
 
 test('máy chủ: tạo bot, tự luyện, đấu tập, dạy theo tay, đấu với bot người khác, làm lại', () => {

@@ -396,6 +396,78 @@ export function imitate(brain, samples, margin = 1) {
 }
 
 /**
+ * Behaviour cloning with a softmax cross-entropy loss over the allowed actions: logits = Q / temp (temp in reward units).
+ * More stable than the margin loss when the demonstrations are noisy (a person does not always do the same thing in the
+ * same spot): it learns "how often" instead of chasing moving margins. Only the advantages move, so the state value V
+ * learned by DQN is kept. samples: [{ x, action, mask?, weight? }]. One gradient step; returns the share of samples
+ * where the shown action already was the best one.
+ */
+export function imitateSoftmax(brain, samples, { temp = 1, lr = null } = {}) {
+  ready(brain);
+  const { net, nActions } = brain;
+  const grads = net.layers.map(l => ({ W: new Float32Array(l.W.length), b: new Float32Array(l.b.length) }));
+  const scale = Q_SCALE / temp;
+  let agree = 0, wSum = 0;
+  for (const s of samples) wSum += s.weight ?? 1;
+  if (!samples.length || wSum <= 0) return 1;
+  for (const s of samples) {
+    const x = s.x instanceof Float32Array ? s.x : Float32Array.from(s.x);
+    const acts = forward(net, x);
+    const q = duelingQ(acts.at(-1), nActions);
+    let max = -Infinity, best = -1;
+    for (let a = 0; a < nActions; a++) {
+      if (s.mask && !s.mask[a]) continue;
+      if (q[a] > max) { max = q[a]; best = a; }
+    }
+    if (best === s.action) agree++;
+    const p = new Float32Array(nActions);
+    let z = 0;
+    for (let a = 0; a < nActions; a++) {
+      if (s.mask && !s.mask[a]) continue;
+      p[a] = Math.exp((q[a] - max) * scale);
+      z += p[a];
+    }
+    const w = (s.weight ?? 1) / wSum;
+    // dLoss/dQ_a = scale * (p_a − y_a); through the dueling head: dQ_a/dA_k = [a = k] − 1/n, dQ_a/dV = 1 (sums to 0).
+    const gq = new Float32Array(nActions);
+    let mean = 0;
+    for (let a = 0; a < nActions; a++) {
+      gq[a] = (s.mask && !s.mask[a]) ? 0 : w * scale * (p[a] / z - (a === s.action ? 1 : 0));
+      mean += gq[a];
+    }
+    mean /= nActions;
+    const delta = new Float32Array(nActions + 1);
+    for (let a = 0; a < nActions; a++) delta[a + 1] = gq[a] - mean;
+    backprop(net, acts, delta, grads);
+  }
+  adamStep(net, brain.opt, grads, lr ?? brain.cfg.lr, brain.cfg.gradClip);
+  return agree / samples.length;
+}
+
+function backprop(net, acts, delta, grads) {
+  for (let li = net.layers.length - 1; li >= 0; li--) {
+    const { nIn, nOut, W } = net.layers[li];
+    const input = acts[li];
+    const gW = grads[li].W, gb = grads[li].b;
+    const prev = li > 0 ? new Float32Array(nIn) : null;
+    for (let o = 0; o < nOut; o++) {
+      const d = delta[o];
+      if (d === 0) continue;
+      gb[o] += d;
+      const row = o * nIn;
+      for (let i = 0; i < nIn; i++) {
+        gW[row + i] += d * input[i];
+        if (prev) prev[i] += d * W[row + i];
+      }
+    }
+    if (prev) {
+      for (let i = 0; i < nIn; i++) if (input[i] <= 0) prev[i] = 0;
+      delta = prev;
+    }
+  }
+}
+
+/**
  * Player feedback: move Q(x, action) by `delta` reward units with a few focused steps.
  * Returns the Q-value before and after.
  */

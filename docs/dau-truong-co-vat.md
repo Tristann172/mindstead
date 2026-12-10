@@ -31,14 +31,16 @@ Mỗi lối đánh một mạng DQN riêng (`shared/arena-brain.mjs`), 11 hành 
 - Luyện trên GitHub: workflow `Luyện não Đấu Trường` (`.github/workflows/arena-train.yml`), chạy tay ở tab Actions hoặc push lên `collab` với `[nao]` trong tin commit. Mỗi lối một máy, mặc định 1500 trận, luyện tiếp từ lần chạy thành công trước. Tải artifact `nao-dau-truong`, giải nén vào `data/arena-brains/`, khởi động lại máy chủ.
 - Máy chủ chỉ dùng não khi điểm không thấp hơn luật đơn giản quá 2 điểm phần trăm; còn không thì máy đánh bằng luật đơn giản.
 - Người chơi bật "đánh thay" thì não của lối đánh mình điều khiển nhân vật; bấm di chuyển hay ra đòn là tự tắt.
+- Não phiên bản 2 (12/2026, sửa lỗi "bot chỉ lùi, không đánh"): mạng lớn hơn (128-128-64); thêm ô **nhiệm vụ** (đang thắng / thua nếu hết giờ, chênh cổ vật, đối thủ giữ đủ 7, xa / gần so với tầm đánh hợp lối, lối của chính mình); thưởng thêm khi tiến về tầm đánh và phạt nhẹ khi đứng / lùi / đỡ lúc chẳng có gì phải tránh; học bắt chước bằng softmax (`imitateSoftmax` trong `shared/dqn.mjs`) thay vì margin; khi học trong trận có thêm điều chuẩn kiểu CQL (`conservative`) để bị đánh đau không làm não bỏ hết đòn. Não chung phiên bản 1 không dùng được nữa: luyện lại (workflow tự bắt đầu từ đầu).
 
 ## Bot riêng của người chơi (`shared/arena-mybot.mjs`)
 Mỗi người một bot: một lối đánh + một não DQN riêng (ban đầu chép não chung của lối đó). Bot chỉ có **30 buổi tập**, nên phải chọn dạy gì. Buổi tập ngắn hơn 20 giây (thoát sớm) không tính, bot không đổi. Muốn dạy lại thì "làm lại bot" (xoá bot, lấy lại đủ lượt).
-- **Dạy theo tay** (`copy`): mình đánh với máy bằng lối của bot; bot ghi lại mình làm gì (đi, né, đỡ, ra đòn) rồi bắt chước.
+- **Dạy theo tay** (`copy`): mình đánh với máy bằng lối của bot; bot ghi lại mình làm gì (đi, né, đỡ, ra đòn) rồi bắt chước. Bước đi trong 0,35 giây trước một cú đánh được tính là cú đánh đó; hành động hiếm (đòn, né) được tính nặng hơn khi học.
 - **Đấu tập** (`spar`): mình đánh với bot của mình; bot học tăng cường ngay trong trận.
 - **Tự luyện** (`drill`): bot tự đánh 6 trận với máy lối mình chọn, ở nền trên máy chủ.
 - Mỗi buổi chọn **bài tập**: Cân bằng / Tấn công / Phòng thủ / Săn cổ vật (đổi cách chấm thưởng → bot có tính cách khác).
 - Người khác chọn đấu với bot của mình (`vsBot` + `botOwner`); bot ghi thắng / thua. Bật "đánh thay" thì dùng bot riêng nếu cùng lối đánh.
+- Bot lưu bằng phiên bản não cũ: khi máy chủ nạp thì giữ tên, lối đánh, thành tích, làm não mới và trả lại đủ 30 lượt học.
 - Lưu ở `data/arena-bots/<id người chơi>.json`. API: GET `/api/arena/bot`, GET `/api/arena/bots`, POST `/api/arena/bot/{create,rename,reset,drill}`.
 
 ## Cân bằng (luật đơn giản đấu nhau, 12 trận mỗi lối, xem `npm test`, mục "cân bằng lối đánh")

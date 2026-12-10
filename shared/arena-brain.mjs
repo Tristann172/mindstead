@@ -11,13 +11,13 @@
 //   Đối thủ khi luyện: luật đơn giản của cả 4 lối đánh, đổi lần lượt.
 //
 // Dùng sau này cho "gây sự" trong Làng thường: dân làng chọn gây sự thì chuyển sang não đánh nhau của lối đánh hợp nghề.
-import { createBrain, predictQ, remember, imitate, serializeBrain, deserializeBrain } from './dqn.mjs';
+import { createBrain, predictQ, remember, imitateSoftmax, serializeBrain, deserializeBrain } from './dqn.mjs';
 import {
   STYLES, STYLE_IDS, RELIC_COUNT, STAMINA_MAX, TICK_SECONDS, FIGHTER_R,
-  mapOf, foeOf, dist, canDo, moveFor, isInvuln, isBusy, createArena, stepArena, applyArenaInput,
+  mapOf, foeOf, dist, canDo, moveFor, isInvuln, isBusy, createArena, stepArena, applyArenaInput, leaderOf,
 } from './arena.mjs';
 
-export const ARENA_BRAIN_VERSION = 1;
+export const ARENA_BRAIN_VERSION = 2;
 export const DECIDE_SECONDS = 0.15;
 export const ARENA_ACTIONS = ['approach', 'retreat', 'strafeL', 'strafeR', 'relic', 'light', 'heavy', 'block', 'dodgeOut', 'dodgeIn', 'wait'];
 export const ACTION_LABELS = {
@@ -107,8 +107,28 @@ export function featuresOf(state, f) {
     arrow ? 1 : 0, arrow ? Math.min(1, arrow.eta) : 1,
     pillar ? ((pillar.x - f.x) * m) / R : 0, pillar ? ((pillar.z - f.z) * m) / R : 0,
     S.combo ? (f.comboT > 0 ? (f.combo % S.combo.every) / S.combo.every : 0) : 0,
+    // Nhiệm vụ: nếu hết giờ bây giờ thì ai thắng, chênh cổ vật, đối thủ sắp giữ đủ 7 (phải đánh ngay), mình đang ở tầm đánh hợp lối.
+    ...missionOf(state, f, foe, d, light),
+    ...onehot(STYLE_IDS, f.style),
   ];
 }
+
+/** Ô "nhiệm vụ": cho não biết đang thắng hay thua và việc cần làm nhất lúc này. */
+function missionOf(state, f, foe, d, light) {
+  const lead = leaderOf(state);
+  const winning = lead === f.side ? 1 : lead === 'draw' ? 0 : -1;
+  const ideal = idealRange(f, light);
+  return [
+    winning,
+    (f.relics - foe.relics) / RELIC_COUNT,
+    foe.relics === RELIC_COUNT ? 1 : 0, // đối thủ giữ đủ 7: phải lao vào đánh rơi cổ vật
+    f.relics === RELIC_COUNT ? 1 : 0,
+    Math.max(-1, Math.min(1, (d - ideal) / 8)), // dương: đang xa hơn tầm đánh hợp lối, âm: quá gần
+  ];
+}
+
+/** Khoảng cách đánh hợp với lối đánh: cận chiến sát tầm đòn nhẹ, cung giữ khoảng 9. */
+const idealRange = (f, light) => (light.ranged ? 9 : reachOf(light) * 0.85);
 
 /** Hành động nào chọn được lúc này. */
 export function maskOf(state, f) {
@@ -243,7 +263,7 @@ export function heuristicAction(state, f, rand = Math.random) {
 export const N_INPUTS = featuresOf(createArena({ seed: 1 }), createArena({ seed: 1 }).fighters[0]).length;
 
 export function newArenaBrain() {
-  return createBrain(N_INPUTS, N_ACTIONS, { hidden: [64, 48], gamma: 0.93, replaySize: 30000, minReplay: 256, trainPerStep: 1, lr: 0.0007 });
+  return createBrain(N_INPUTS, N_ACTIONS, { hidden: [128, 128, 64], gamma: 0.95, replaySize: 30000, minReplay: 256, trainPerStep: 1, lr: 0.0005 });
 }
 
 export function saveArenaBrain(brain, style, meta = {}) {
@@ -265,8 +285,13 @@ export function arenaBrainGoodEnough(ev) {
   return ev.brain.score >= ev.rules.score - 0.02;
 }
 
-/** Trọng số thưởng mặc định: sát thương gây ra / nhận, chênh cổ vật, hạ gục / bị gục, tiến độ giữ đủ 7. */
-export const DEFAULT_REWARD_WEIGHTS = { dealt: 1, taken: 1, relic: 0.6, ko: 3, death: 3, hold: 3 };
+/**
+ * Trọng số thưởng mặc định: sát thương gây ra / nhận, chênh cổ vật, hạ gục / bị gục, tiến độ giữ đủ 7.
+ * engage: thưởng nhỏ khi tiến về đúng tầm đánh của lối mình (và phạt khi chạy xa khỏi trận lúc không giữ đủ 7 cổ vật):
+ * không có nó, não mới học thường thấy "lùi thì không bị đau" và chỉ lùi suốt trận.
+ * idle: phạt mỗi lần chọn đứng / lùi / đỡ khi đối thủ không ra đòn và mình không giữ đủ 7 (đứng chơi không thắng được).
+ */
+export const DEFAULT_REWARD_WEIGHTS = { dealt: 1, taken: 1, relic: 0.6, ko: 3, death: 3, hold: 3, engage: 1, idle: 1 };
 
 /**
  * Bộ điều khiển máy cho các phía trong một trận.
@@ -274,6 +299,9 @@ export const DEFAULT_REWARD_WEIGHTS = { dealt: 1, taken: 1, relic: 0.6, ko: 3, d
  * opts.learn[side]: học từ trận này. opts.epsilon: tỉ lệ thử ngẫu nhiên. opts.teacher: tỉ lệ làm theo luật đơn giản
  * (ghi mẫu vào opts.demos[side]). opts.rand: hàm ngẫu nhiên.
  * opts.rewardWeights: đè trọng số thưởng (DEFAULT_REWARD_WEIGHTS), dùng cho các bài tập của bot riêng (shared/arena-mybot.mjs).
+ * opts.conservative: khi học, kéo nhẹ não về những việc nó thật sự đã làm (kiểu CQL: hạ các hành động chưa từng thử).
+ *   Không có cái này, sau một trận bị đánh nhiều, mọi đòn đã dùng đều bị trừ điểm còn "lùi / đứng" (chưa thử) giữ nguyên,
+ *   nên não chuyển sang chỉ lùi. Số là tỉ lệ tốc độ học (0 = tắt). Mặc định 0,5.
  */
 export function createArenaController(brains = [null, null], opts = {}) {
   const sides = opts.sides || [0, 1];
@@ -284,11 +312,15 @@ export function createArenaController(brains = [null, null], opts = {}) {
   const pending = [null, null];
   const action = [A.wait, A.wait];
   const decideT = [0, 0];
+  const conservative = opts.conservative ?? 0.5;
+  const taken = [[], []]; // những lần não tự chọn (không phải thử ngẫu nhiên) để học kiểu CQL
+  let explored = false;
   let decisions = 0;
 
   const snap = (state, f) => {
     const foe = foeOf(state, f);
-    return { dealt: f.stats.dealt, taken: f.stats.taken, kos: f.stats.kos, deaths: f.stats.deaths, relicDiff: f.relics - foe.relics, holdT: f.holdT };
+    const gap = foe.ko || f.relics === RELIC_COUNT ? 0 : Math.abs(dist(f, foe) - idealRange(f, moveFor(state, f, 'light')));
+    return { dealt: f.stats.dealt, taken: f.stats.taken, kos: f.stats.kos, deaths: f.stats.deaths, relicDiff: f.relics - foe.relics, holdT: f.holdT, gap: Math.min(gap, 20) };
   };
   const w = { ...DEFAULT_REWARD_WEIGHTS, ...(opts.rewardWeights || {}) };
   function rewardSince(state, f, p) {
@@ -297,6 +329,9 @@ export function createArenaController(brains = [null, null], opts = {}) {
     r += (now.relicDiff - p.s.relicDiff) * w.relic;
     r += (now.kos - p.s.kos) * w.ko - (now.deaths - p.s.deaths) * w.death;
     if (now.holdT > p.s.holdT) r += ((now.holdT - p.s.holdT) / state.holdSeconds) * w.hold;
+    // Thưởng định hướng (dạng thế năng nên không đổi cách đánh tốt nhất): lại gần tầm đánh +, chạy xa −.
+    r += (p.s.gap - now.gap) * 0.04 * w.engage;
+    if (p.idle) r -= 0.03 * w.idle;
     return r;
   }
 
@@ -310,7 +345,7 @@ export function createArenaController(brains = [null, null], opts = {}) {
     }
     const allowed = [];
     for (let i = 0; i < mask.length; i++) if (mask[i]) allowed.push(i);
-    if (rand() < epsilon) return rand() < 0.5 ? heuristicAction(state, f, rand) : allowed[Math.floor(rand() * allowed.length)];
+    if (rand() < epsilon) { explored = true; return rand() < 0.5 ? heuristicAction(state, f, rand) : allowed[Math.floor(rand() * allowed.length)]; }
     const q = predictQ(brain, x);
     let best = allowed[0];
     for (const i of allowed) if (q[i] > q[best]) best = i;
@@ -334,8 +369,21 @@ export function createArenaController(brains = [null, null], opts = {}) {
           const brain = brains[side];
           const prev = pending[side];
           if (prev && learn[side] && brain) remember(brain, prev.x, prev.a, rewardSince(state, f, prev), x, mask, false);
+          explored = false;
           action[side] = choose(state, f, x, mask);
-          pending[side] = { x, a: action[side], s: snap(state, f) };
+          pending[side] = { x, a: action[side], s: snap(state, f), idle: isIdle(state, f, action[side]) };
+          if (learn[side] && brain && conservative > 0) {
+            const buf = taken[side];
+            if (!explored) {
+              if (buf.length >= 2000) buf[Math.floor(rand() * buf.length)] = { x, action: action[side], mask };
+              else buf.push({ x, action: action[side], mask });
+            }
+            if (buf.length >= 32 && decisions % 4 === 0) {
+              const batch = [];
+              for (let j = 0; j < 16; j++) batch.push(buf[Math.floor(rand() * buf.length)]);
+              imitateSoftmax(brain, batch, { lr: brain.cfg.lr * conservative });
+            }
+          }
           press = true;
           decisions += 1;
         }
@@ -356,6 +404,17 @@ export function createArenaController(brains = [null, null], opts = {}) {
       pending[0] = pending[1] = null;
     },
   };
+}
+
+const PASSIVE = new Set([A.wait, A.retreat, A.block]);
+/** Chọn đứng / lùi / đỡ khi chẳng có gì phải tránh (đối thủ không vung đòn, không tên bay tới) và mình chưa giữ đủ 7. */
+function isIdle(state, f, a) {
+  if (!PASSIVE.has(a) || f.relics === RELIC_COUNT) return false;
+  const foe = foeOf(state, f);
+  if (foe.ko) return a !== A.wait ? false : nearestRelic(state, f) !== null;
+  if (foe.act && (foe.act.phase === 'windup' || foe.act.kind === 'heavy')) return false;
+  if (incomingArrow(state, f)) return false;
+  return f.stamina >= 25; // mệt thì được thở
 }
 
 // ---------- chạy trận máy, luyện và chấm ----------
@@ -414,7 +473,7 @@ export function trainArenaBrain(brain, style, {
     for (let k = 0; k < steps; k++) {
       const batch = [];
       for (let j = 0; j < 32; j++) batch.push(demos[Math.floor(Math.random() * demos.length)]);
-      agreeSum += imitate(brain, batch, 1);
+      agreeSum += imitateSoftmax(brain, batch);
       agreeN += 1;
     }
     if (!learning) recent.push(s.winner === side ? 1 : s.winner === 'draw' ? 0.5 : 0);

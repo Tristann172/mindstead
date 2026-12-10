@@ -13,14 +13,14 @@
 // bot dạy kiểu nào sẽ có tính cách kiểu đó.
 //
 // Thuần JS, không DOM, không ghi file: máy chủ (server/arena-room.mjs) lo lưu.
-import { imitate, serializeBrain, deserializeBrain } from './dqn.mjs';
+import { imitateSoftmax, serializeBrain, deserializeBrain } from './dqn.mjs';
 import { STYLES, STYLE_IDS, ARENA_MAP_IDS, TICK_SECONDS, foeOf, dist, isBusy, createArena, stepArena } from './arena.mjs';
 import {
   ARENA_ACTIONS, N_INPUTS, N_ACTIONS, DEFAULT_REWARD_WEIGHTS,
   featuresOf, maskOf, nearestRelic, newArenaBrain, createArenaController, playArenaMatch,
 } from './arena-brain.mjs';
 
-export const MYBOT_VERSION = 1;
+export const MYBOT_VERSION = 2;
 export const LESSON_LIMIT = 30;
 export const DRILL_MATCHES = 6;
 export const MIN_LESSON_SECONDS = 20; // buổi tập ngắn hơn chừng này (thoát sớm) thì không tính, bot không đổi
@@ -36,7 +36,7 @@ export const LESSON_MODE_IDS = Object.keys(LESSON_MODES);
 export const FOCUSES = {
   balanced: { id: 'balanced', icon: '⚖️', name: 'Cân bằng', blurb: 'Thưởng đều cho đánh trúng, giữ máu và giữ cổ vật.', weights: {} },
   attack: { id: 'attack', icon: '🔥', name: 'Tấn công', blurb: 'Thưởng nhiều cho đánh trúng và hạ gục, ít ngại bị đánh.', weights: { dealt: 1.8, taken: 0.6, ko: 5 } },
-  defense: { id: 'defense', icon: '🛡️', name: 'Phòng thủ', blurb: 'Phạt nặng khi bị đánh trúng hay bị gục: bot học đỡ, né, giữ khoảng cách.', weights: { dealt: 0.8, taken: 2, death: 5 } },
+  defense: { id: 'defense', icon: '🛡️', name: 'Phòng thủ', blurb: 'Phạt nặng khi bị đánh trúng hay bị gục: bot học đỡ, né, giữ khoảng cách.', weights: { dealt: 0.8, taken: 2, death: 5, idle: 0.3, engage: 0.6 } },
   relic: { id: 'relic', icon: '🏺', name: 'Săn cổ vật', blurb: 'Thưởng nhiều cho nhặt và giữ cổ vật, giữ đủ 7 càng lâu càng tốt.', weights: { relic: 1.5, hold: 6 } },
 };
 export const FOCUS_IDS = Object.keys(FOCUSES);
@@ -70,7 +70,7 @@ export function bootstrapBotBrain(style, baseBrain = null, opts = {}) {
 }
 
 /** Như bootstrapBotBrain nhưng chạy dần (job.step). job.result: não. */
-export function createBootstrapJob(style, baseBrain = null, { matches = 8, steps = 600, seed = 7 } = {}) {
+export function createBootstrapJob(style, baseBrain = null, { matches = 12, steps = 900, seed = 7 } = {}) {
   const brain = baseBrain ? null : newArenaBrain();
   const demos = [];
   let i = 0, k = 0;
@@ -99,7 +99,7 @@ export function createBootstrapJob(style, baseBrain = null, { matches = 8, steps
       while (k < steps && demos.length) {
         const batch = [];
         for (let j = 0; j < 32; j++) batch.push(demos[Math.floor(rand() * demos.length)]);
-        imitate(brain, batch, 1);
+        imitateSoftmax(brain, batch);
         k += 1;
         job.progress.done = matches + k;
         if (k % 20 === 0 && !more()) return false;
@@ -152,22 +152,29 @@ export function inferMoveAction(state, f, input) {
  * Gọi before(state) trước bước mô phỏng và after(state) sau bước đó (mỗi tick 0,05 giây).
  * - Lúc người chơi ra đòn / né: ghi đòn đó, với tình huống ngay trước khi ra đòn.
  * - Lúc rảnh: cứ mỗi `every` giây ghi một mẫu đi lại / đỡ / đứng.
- * samples: [{ x, action, mask }] dùng cho imitate().
+ * samples: [{ x, action, mask, t }] dùng cho imitateSoftmax().
  */
 export function createTeachRecorder(side, { every = 0.15, cap = 4000 } = {}) {
   const samples = [];
   let prev = null; // { x, mask, act } tình huống lúc rảnh gần nhất
-  let moveT = 0;
+  let moveT = 0, clock = 0;
   const push = (x, action, mask) => {
-    if (!mask[action]) return;
+    if (!mask[action]) return null;
     if (samples.length >= cap) samples.splice(0, 1);
-    samples.push({ x, action, mask });
+    const s = { x, action, mask, t: clock };
+    samples.push(s);
+    return s;
   };
+  // Mẫu đi lại ngay trước một cú đánh (LEAD_IN giây) là lúc người đang "định đánh": đổi nhãn thành cú đánh đó
+  // (nếu lúc ấy đã đánh được), để bot học được thời điểm ra đòn chứ không chỉ học bước tiến tới.
+  const LEAD_IN = 0.35;
+  const LEAD_FROM = new Set([A.approach, A.wait, A.strafeL, A.strafeR, A.relic]);
   return {
     samples,
     before(state) {
       const f = state.fighters[side];
       if (state.finished || isBusy(f)) { prev = null; return; }
+      clock += TICK_SECONDS;
       prev = { x: featuresOf(state, f), mask: maskOf(state, f), act: f.act };
       moveT -= TICK_SECONDS;
       if (moveT <= 0) {
@@ -187,7 +194,12 @@ export function createTeachRecorder(side, { every = 0.15, cap = 4000 } = {}) {
         const df = dist(f, foe) || 1;
         action = (a.dx * (foe.x - f.x) + a.dz * (foe.z - f.z)) / df > 0.3 ? A.dodgeIn : A.dodgeOut;
       }
-      if (action !== null) push(prev.x, action, prev.mask);
+      if (action !== null && push(prev.x, action, prev.mask) && action !== A.dodgeOut) {
+        for (let i = samples.length - 2; i >= 0 && clock - samples[i].t <= LEAD_IN; i--) {
+          const s = samples[i];
+          if (LEAD_FROM.has(s.action) && s.mask[action]) s.action = action;
+        }
+      }
       prev = null;
     },
   };
@@ -202,6 +214,12 @@ export function applyCopyLesson(brain, samples, opts = {}) {
 export function createCopyJob(brain, samples, { steps = null, seed = 11 } = {}) {
   const n = samples.length ? steps ?? Math.min(600, Math.max(80, samples.length)) : 0;
   const rand = lcg(seed);
+  // Cân lại mẫu: người chơi đi lại nhiều hơn ra đòn rất nhiều (mỗi 0,15 giây một mẫu đi, mỗi cú đánh chỉ một mẫu), nếu
+  // học y nguyên thì bot chỉ học đi lại. Hành động hiếm được tính nặng hơn (1/căn bậc hai tần suất), đòn đánh / né thêm ×1,5.
+  const freq = new Array(N_ACTIONS).fill(0);
+  for (const s of samples) freq[s.action] += 1;
+  const strike = new Set([A.light, A.heavy, A.dodgeIn, A.dodgeOut]);
+  const weighted = samples.map(s => ({ ...s, weight: (strike.has(s.action) ? 1.5 : 1) / Math.sqrt(freq[s.action] / samples.length) }));
   let k = 0, agree = null;
   const job = {
     progress: { done: 0, total: n },
@@ -210,8 +228,8 @@ export function createCopyJob(brain, samples, { steps = null, seed = 11 } = {}) 
       const more = timeLeft(budgetMs);
       while (k < n) {
         const batch = [];
-        for (let j = 0; j < 32; j++) batch.push(samples[Math.floor(rand() * samples.length)]);
-        agree = imitate(brain, batch, 1.5);
+        for (let j = 0; j < 32; j++) batch.push(weighted[Math.floor(rand() * weighted.length)]);
+        agree = imitateSoftmax(brain, batch, { lr: brain.cfg.lr * 2 });
         k += 1;
         job.progress.done = k;
         if (k % 5 === 0 && !more()) return false;
@@ -392,11 +410,21 @@ export function saveBotRecord(rec, brain) {
   return { ...rec, brain: serializeBrain(brain) };
 }
 
-/** Đọc từ JSON. Trả về { rec, brain } hoặc null nếu hỏng / khác phiên bản não. */
+/**
+ * Đọc từ JSON. Trả về { rec, brain, upgraded } hoặc null nếu hỏng.
+ * Bot của phiên bản não cũ (não nhỏ hơn, ít ô đầu vào hơn) không dùng tiếp được: giữ tên, lối đánh, thành tích, trả lại
+ * đủ lượt học, brain = null và upgraded = true (máy chủ làm não mới cho nó).
+ */
 export function loadBotRecord(data) {
-  if (!data || data.version !== MYBOT_VERSION || !STYLES[data.style]) return null;
-  const brain = deserializeBrain(data.brain, N_INPUTS, N_ACTIONS);
-  if (!brain) return null;
-  const rec = { ...newBotRecord({ ownerId: data.ownerId, ownerName: data.ownerName, style: data.style, name: data.name }), ...data, brain: null };
-  return { rec, brain };
+  if (!data || !STYLES[data.style] || data.ownerId === undefined) return null;
+  const base = newBotRecord({ ownerId: data.ownerId, ownerName: data.ownerName, style: data.style, name: data.name });
+  const brain = data.version === MYBOT_VERSION ? deserializeBrain(data.brain, N_INPUTS, N_ACTIONS) : null;
+  if (brain) return { rec: { ...base, ...data, brain: null }, brain, upgraded: false };
+  const rec = {
+    ...base,
+    record: { ...base.record, ...(data.record || {}) },
+    createdAt: data.createdAt || base.createdAt,
+    upgradedFrom: data.version ?? null, // đã nâng cấp não: lượt học được trả lại
+  };
+  return { rec, brain: null, upgraded: true };
 }

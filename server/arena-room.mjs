@@ -60,8 +60,8 @@ export class ArenaRooms {
     for (const [style, brain] of Object.entries(opts.brains || {})) this.brains[style] = { brain, inUse: true, meta: null };
     if (this.brainsDir) this.loadBrains();
     this.bots = new Map(); // id người chơi (chuỗi) → { rec, brain, busy, job }
-    if (this.botsDir) this.loadBots();
     this.jobs = new Set(); // { job, done(result) }
+    if (this.botsDir) this.loadBots();
     this.matches = new Set();
     this.sockets = new Map(); // socket → { user, match, side, rate }
     this.waiting = new Map(); // map id → { socket, user, style }
@@ -114,8 +114,10 @@ export class ArenaRooms {
       if (!name.endsWith('.json')) continue;
       try {
         const got = loadBotRecord(JSON.parse(readFileSync(join(this.botsDir, name), 'utf8')));
-        if (!got) { console.warn(`[arena] Bot ${name} hỏng hoặc khác phiên bản não, bỏ qua.`); continue; }
-        this.bots.set(got.rec.ownerId, { rec: got.rec, brain: got.brain, busy: null, job: null });
+        if (!got) { console.warn(`[arena] Bot ${name} hỏng, bỏ qua.`); continue; }
+        const entry = { rec: got.rec, brain: got.brain, busy: null, job: null };
+        this.bots.set(got.rec.ownerId, entry);
+        if (got.upgraded) this.rebuildBrain(entry, `nâng cấp não cho bot "${got.rec.name}" (trả lại đủ lượt học)`);
       } catch (err) {
         console.warn(`[arena] Không đọc được bot ${name}: ${err.message}`);
       }
@@ -166,6 +168,14 @@ export class ArenaRooms {
     const rec = newBotRecord({ ownerId: user.id, ownerName: user.name, style: pickStyle(style), name });
     const entry = { rec, brain: null, busy: { mode: 'create' }, job: null };
     this.bots.set(rec.ownerId, entry);
+    this.rebuildBrain(entry, `${user.name} có bot mới "${rec.name}" (${STYLES[rec.style].name})`);
+    return { ok: true, bot: botSummary(rec, { busy: this.busyInfo(entry) }) };
+  }
+
+  /** Làm não ban đầu cho bot (bot mới, hoặc bot cũ cần nâng cấp não) ở nền. */
+  rebuildBrain(entry, logMsg) {
+    const { rec } = entry;
+    entry.busy = { mode: 'create' };
     entry.job = createBootstrapJob(rec.style, this.brainFor(rec.style), { seed: (Math.random() * 1e6) | 0 });
     this.addJob(entry.job, brain => {
       entry.brain = brain;
@@ -173,9 +183,8 @@ export class ArenaRooms {
       entry.busy = null;
       rec.profile = profileBot(brain, rec.style);
       this.saveBot(entry);
-      console.log(`[arena] ${user.name} có bot mới "${rec.name}" (${STYLES[rec.style].name}).`);
+      console.log(`[arena] ${logMsg}.`);
     });
-    return { ok: true, bot: botSummary(rec, { busy: this.busyInfo(entry) }) };
   }
 
   renameBot(user, name) {
