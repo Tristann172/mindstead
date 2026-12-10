@@ -1,0 +1,100 @@
+# Luyện não đánh nhau của Đấu Trường Cổ Vật trên máy GitHub: mỗi lối đánh (Đấm bốc, Vật, Kiếm, Cung) một máy, chạy song song.
+# Mỗi lần chạy luyện TIẾP từ não của lần chạy thành công gần nhất (lấy từ artifact "nao-dau-truong"), trừ khi chọn "fresh".
+# Chạy: tab Actions -> "Luyện não Đấu Trường" -> Run workflow (cần file này ở nhánh mặc định), hoặc push lên collab
+# với "[nao]" trong tin commit. Kết quả: artifact "nao-dau-truong" (4 file <lối>.json, giữ 90 ngày); giải nén vào
+# data/arena-brains/ rồi khởi động lại máy chủ. Bảng điểm (não so với luật đơn giản) hiện ở trang của lần chạy.
+name: Luyện não Đấu Trường
+
+on:
+  workflow_dispatch:
+    inputs:
+      matches:
+        description: Số trận luyện cho mỗi lối đánh
+        default: '1500'
+      eval:
+        description: Số trận chấm điểm
+        default: '48'
+      fresh:
+        description: Luyện lại từ đầu (bỏ não cũ)
+        type: boolean
+        default: false
+  push:
+    branches: [collab]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: arena-train
+  cancel-in-progress: false
+
+jobs:
+  train:
+    if: github.event_name != 'push' || contains(github.event.head_commit.message, '[nao]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        style: [boxer, wrestler, sword, archer]
+    env:
+      MATCHES: ${{ inputs.matches || '1500' }}
+      EVAL: ${{ inputs.eval || '48' }}
+      FRESH: ${{ inputs.fresh && '1' || '' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Lấy não của lần luyện trước
+        if: env.FRESH != '1'
+        run: |
+          mkdir -p data/arena-brains
+          run_id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow arena-train.yml --status success -L 1 --json databaseId -q '.[0].databaseId' || true)
+          if [ -n "$run_id" ] && [ "$run_id" != "null" ] && gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n nao-dau-truong -D prev; then
+            if [ -f "prev/${{ matrix.style }}.json" ]; then
+              cp "prev/${{ matrix.style }}.json" data/arena-brains/
+              echo "Luyện tiếp từ lần chạy $run_id."
+            else
+              echo "Lần chạy $run_id không có não ${{ matrix.style }}, luyện từ đầu."
+            fi
+          else
+            echo "Chưa có lần luyện trước, luyện từ đầu."
+          fi
+      - name: Luyện
+        shell: bash
+        run: node tools/arena-train.mjs --style ${{ matrix.style }} --matches "$MATCHES" --eval "$EVAL" ${FRESH:+--fresh} | tee train.log
+      - name: Bảng điểm
+        if: always()
+        run: |
+          echo "### ${{ matrix.style }}" >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^==|Não:' train.log >> "$GITHUB_STEP_SUMMARY" || echo "Không có kết quả." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nao-${{ matrix.style }}
+          path: data/arena-brains/${{ matrix.style }}.json
+          retention-days: 7
+
+  gop:
+    needs: train
+    if: always() && needs.train.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nao-*
+          path: nao-dau-truong
+          merge-multiple: true
+      - name: Kiểm tra
+        run: |
+          ls -l nao-dau-truong
+          n=$(ls nao-dau-truong/*.json 2>/dev/null | wc -l)
+          echo "Đã gộp $n/4 não. Tải artifact \"nao-dau-truong\", giải nén vào data/arena-brains/ rồi khởi động lại máy chủ." >> "$GITHUB_STEP_SUMMARY"
+          [ "$n" -gt 0 ]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nao-dau-truong
+          path: nao-dau-truong
+          retention-days: 90

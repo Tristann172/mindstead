@@ -1,0 +1,1360 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Mindstead · Đấu Làng 1v1</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: #141c17; color: #f3ead6;
+    font: 14px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif;
+    user-select: none;
+  }
+  .stage { position: relative; width: 100%; height: 100%; overflow: hidden; }
+  canvas#view { display: block; width: 100%; height: 100%; touch-action: none; }
+
+  .glass {
+    background: rgba(16, 25, 20, 0.80);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 244, 214, 0.16);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+    border-radius: 14px;
+  }
+  button, a.btn-link {
+    background: rgba(34, 49, 40, 0.88);
+    color: #f3ead6;
+    border: 1px solid rgba(255, 244, 214, 0.18);
+    border-radius: 10px;
+    padding: 7px 12px;
+    font: 600 13px/1.2 "Segoe UI", system-ui, sans-serif;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background 0.14s, border-color 0.14s, transform 0.1s;
+  }
+  button:hover:not(:disabled), a.btn-link:hover {
+    background: rgba(50, 72, 58, 0.96);
+    border-color: rgba(255, 224, 150, 0.42);
+  }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary {
+    background: linear-gradient(135deg, #2ec4a6, #1f8e79);
+    border-color: rgba(164, 255, 232, 0.55);
+    color: #071f1a;
+    font-weight: 700;
+  }
+  button.primary:hover:not(:disabled) {
+    background: linear-gradient(135deg, #3bdab9, #25a58d);
+  }
+  button.warn-btn {
+    background: rgba(112, 42, 34, 0.84);
+    border-color: rgba(255, 130, 110, 0.42);
+    color: #ffdcd6;
+  }
+  button.warn-btn:hover:not(:disabled) {
+    background: rgba(146, 52, 42, 0.94);
+  }
+  button[aria-pressed="true"] {
+    background: rgba(244, 206, 144, 0.24);
+    border-color: #f4ce90;
+    color: #fff6df;
+  }
+
+  /* ---- Lobby / End Overlay ---- */
+  .overlay {
+    position: fixed; inset: 0; z-index: 40;
+    display: flex; align-items: center; justify-content: center;
+    padding: 18px;
+    background: radial-gradient(circle at 50% 35%, rgba(28, 48, 39, 0.72), rgba(10, 16, 13, 0.92));
+  }
+  .overlay[hidden] { display: none; }
+  .card {
+    width: min(680px, 100%);
+    max-height: 92vh;
+    overflow-y: auto;
+    padding: 22px 24px;
+  }
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    margin-bottom: 10px;
+  }
+  .card-title {
+    margin: 0; font-size: 22px; font-weight: 800; letter-spacing: 0.2px;
+    color: #ffe9b8;
+  }
+  .sub { margin: 0 0 14px; color: #c4d5c7; font-size: 13px; }
+  .section-label {
+    font-size: 12px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.7px; color: #a9c1b0; margin: 14px 0 8px;
+  }
+
+  .mode-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
+  }
+  .mode-card {
+    flex-direction: column; align-items: flex-start; text-align: left;
+    padding: 12px 13px; border-radius: 12px; gap: 4px;
+    background: rgba(28, 41, 34, 0.85);
+  }
+  .mode-card strong { font-size: 14px; color: #fff4d6; }
+  .mode-card span { font-size: 12px; color: #b7cab9; font-weight: 400; line-height: 1.35; }
+  .mode-card[aria-pressed="true"] {
+    background: rgba(46, 196, 166, 0.16);
+    border-color: #46e2c2;
+  }
+
+  .sub-panel {
+    margin-top: 10px; padding: 11px 13px;
+    border-radius: 11px;
+    background: rgba(11, 18, 15, 0.55);
+    border: 1px solid rgba(255, 244, 214, 0.1);
+  }
+  .sub-panel[hidden] { display: none; }
+  .inline-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  input.code-input {
+    background: rgba(18, 28, 23, 0.95);
+    color: #fff5dc;
+    border: 1px solid rgba(255, 244, 214, 0.26);
+    border-radius: 9px;
+    padding: 8px 11px;
+    font: 700 14px/1 monospace;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    width: 150px;
+  }
+  input.code-input:focus { outline: none; border-color: #46e2c2; }
+
+  .card-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(115px, 1fr)); gap: 8px;
+  }
+  .perk-btn {
+    flex-direction: column; align-items: flex-start; text-align: left;
+    padding: 8px 10px; gap: 2px; font-size: 12px;
+  }
+  .perk-btn b { font-size: 13px; color: #fff2ce; }
+  .perk-btn small { color: #b4c8b8; font-weight: 400; font-size: 11px; }
+  .perk-desc { margin: 8px 0 0; font-size: 12px; color: #dfeadf; min-height: 18px; }
+
+  .rules-strip {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    margin-top: 14px; padding: 10px 12px; border-radius: 11px;
+    background: rgba(255, 244, 214, 0.05);
+    font-size: 12px; color: #cddcce;
+  }
+  .rules-strip b { color: #ffd98a; display: block; margin-bottom: 2px; }
+
+  .lobby-actions {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-top: 16px; flex-wrap: wrap;
+  }
+  .status-msg { font-size: 13px; color: #f6d58e; margin: 10px 0 0; min-height: 20px; }
+  .status-msg.err { color: #ff8e80; }
+
+  /* ---- Lobby Tabs, Ladder, Live & Replays ---- */
+  .lobby-tabs {
+    display: flex; gap: 6px; flex-wrap: wrap;
+    margin-bottom: 12px;
+    border-bottom: 1px solid rgba(255, 244, 214, 0.14);
+    padding-bottom: 10px;
+  }
+  .tab-btn { padding: 7px 13px; font-size: 13px; border-radius: 10px; }
+  .tab-btn[aria-selected="true"] {
+    background: rgba(46, 196, 166, 0.22);
+    border-color: #46e2c2;
+    color: #e9fff9;
+  }
+  .tab-panel[hidden] { display: none; }
+  .panel-head-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 10px; flex-wrap: wrap;
+  }
+  .brain-pill {
+    font-size: 11px; padding: 3px 9px; border-radius: 99px;
+    background: rgba(70, 226, 194, 0.14);
+    border: 1px solid rgba(70, 226, 194, 0.35);
+    color: #aef7e7;
+  }
+  .data-table {
+    width: 100%; border-collapse: collapse; font-size: 13px;
+  }
+  .data-table th, .data-table td {
+    padding: 7px 9px; border-bottom: 1px solid rgba(255, 244, 214, 0.1);
+    text-align: left;
+  }
+  .data-table th { color: #a9c1b0; font-size: 12px; font-weight: 700; }
+  .data-table td.num, .data-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .data-table tr.me-row { background: rgba(70, 226, 194, 0.14); font-weight: 700; }
+  .list-stack {
+    display: flex; flex-direction: column; gap: 8px;
+    max-height: 310px; overflow-y: auto;
+  }
+  .list-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 12px; border-radius: 11px;
+    background: rgba(18, 29, 23, 0.78);
+    border: 1px solid rgba(255, 244, 214, 0.12);
+    flex-wrap: wrap;
+  }
+  .list-card-meta { font-size: 12px; color: #b7cab9; margin-top: 2px; }
+  .empty-note {
+    padding: 18px 12px; text-align: center; font-size: 13px; color: #a9c1b0;
+    background: rgba(11, 18, 15, 0.45); border-radius: 11px;
+  }
+
+  /* ---- Spectator / Replay Bottom Bar ---- */
+  .watch-dock {
+    position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 15;
+    display: flex; flex-direction: column; gap: 8px;
+    max-width: 920px; margin: 0 auto;
+    padding: 11px 14px;
+  }
+  .watch-dock[hidden] { display: none; }
+  .watch-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    flex-wrap: wrap;
+  }
+  .watch-team-strip {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    font-size: 12px; color: #dbe7dd;
+  }
+  .replay-controls {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding-top: 6px; border-top: 1px solid rgba(255, 244, 214, 0.12);
+  }
+  .replay-controls[hidden] { display: none; }
+  .replay-slider {
+    flex: 1; min-width: 140px; accent-color: #46e2c2; cursor: pointer;
+  }
+  .elo-badge {
+    display: inline-block; margin-top: 8px;
+    padding: 4px 12px; border-radius: 999px;
+    background: rgba(70, 226, 194, 0.18);
+    border: 1px solid rgba(70, 226, 194, 0.45);
+    color: #d6fff5; font-size: 13px; font-weight: 700;
+  }
+  .elo-badge[hidden] { display: none; }
+  .brain-end-note {
+    margin-top: 6px; font-size: 12px; color: #b9ebd9;
+  }
+  .brain-end-note[hidden] { display: none; }
+  .end-progress-box {
+    margin: 10px 0 8px; padding: 11px 13px; border-radius: 11px;
+    background: rgba(16, 28, 22, 0.82);
+    border: 1px solid rgba(70, 226, 194, 0.32);
+    text-align: left;
+  }
+  .end-progress-box.levelup {
+    background: linear-gradient(135deg, rgba(243, 193, 75, 0.22), rgba(46, 196, 166, 0.16));
+    border-color: #ffe07a;
+    box-shadow: 0 0 22px rgba(243, 193, 75, 0.28);
+  }
+  .end-progress-box[hidden] { display: none; }
+  .end-prog-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    font-size: 13px; font-weight: 700; color: #fff4d6;
+  }
+  .end-levelup-tag {
+    display: inline-block; padding: 2px 9px; border-radius: 99px;
+    background: linear-gradient(135deg, #ffe078, #f0a42b);
+    color: #201302; font-size: 11.5px; font-weight: 800;
+  }
+  .end-xp-bar {
+    height: 9px; border-radius: 99px; overflow: hidden; margin: 7px 0 5px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+  .end-xp-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #2ec4a6, #ffe078);
+    transition: width 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .end-prog-meta {
+    display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    font-size: 11.5px; color: #c4d9c9; font-variant-numeric: tabular-nums;
+  }
+  .end-awards-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0 6px;
+  }
+  .end-awards-grid[hidden] { display: none; }
+  .end-awards-col {
+    padding: 8px 10px; border-radius: 10px;
+    background: rgba(14, 24, 19, 0.72);
+    border: 1px solid rgba(255, 244, 214, 0.12);
+    text-align: left;
+  }
+  .end-awards-col h4 { margin: 0 0 6px; font-size: 12px; font-weight: 700; }
+  .award-list { display: flex; flex-wrap: wrap; gap: 5px; }
+  .award-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 8px; border-radius: 99px;
+    background: rgba(255, 224, 128, 0.14);
+    border: 1px solid rgba(255, 224, 128, 0.36);
+    color: #ffefc2; font-size: 11px; font-weight: 700;
+  }
+  .rank-pill {
+    display: inline-block; padding: 2px 7px; border-radius: 99px;
+    background: rgba(244, 206, 144, 0.14);
+    border: 1px solid rgba(244, 206, 144, 0.32);
+    color: #ffe8b2; font-size: 11px; font-weight: 700;
+  }
+  .streak-pill {
+    display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 99px;
+    background: rgba(255, 118, 64, 0.22);
+    border: 1px solid rgba(255, 146, 98, 0.45);
+    color: #ffd0b8; font-size: 11px; font-weight: 700;
+  }
+  .helper-brain-box {
+    margin-top: 12px; padding: 12px 13px; border-radius: 12px;
+    background: rgba(11, 19, 15, 0.68);
+    border: 1px solid rgba(255, 244, 214, 0.14);
+  }
+  .helper-brain-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .helper-brain-summary {
+    font-size: 12.5px; color: #e2eee5; line-height: 1.45; margin: 0 0 8px;
+  }
+  .helper-chart-wrap {
+    margin: 8px 0 10px; padding: 8px 10px; border-radius: 9px;
+    background: rgba(16, 28, 22, 0.78);
+    border: 1px solid rgba(255, 244, 214, 0.1);
+  }
+  .helper-chart-wrap[hidden] { display: none; }
+  canvas#helper-brain-chart {
+    width: 100%; height: 130px; display: block;
+  }
+  .how-learns-list {
+    margin: 6px 0 0; padding-left: 18px;
+    font-size: 12px; color: #cadccd; line-height: 1.5;
+  }
+  .how-learns-list li { margin-bottom: 4px; }
+
+  /* ---- Hero Manager Brain Lobby & HUD ---- */
+  .brain-hero-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    padding: 13px 15px; border-radius: 13px; margin-bottom: 10px;
+    background: linear-gradient(135deg, rgba(46, 196, 166, 0.18), rgba(244, 198, 108, 0.11));
+    border: 1px solid rgba(70, 226, 194, 0.36);
+  }
+  .brain-rank-left { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 220px; }
+  .brain-rank-badge {
+    width: 48px; height: 48px; border-radius: 14px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 24px;
+    background: rgba(11, 22, 18, 0.72);
+    border: 1px solid rgba(255, 232, 168, 0.38);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  }
+  .brain-rank-info { flex: 1; min-width: 0; }
+  .brain-rank-title {
+    font-size: 15px; font-weight: 800; color: #fff4d6;
+    display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  }
+  .brain-rank-sub { font-size: 12px; color: #c7dfd2; margin-top: 2px; }
+  .brain-xp-bar {
+    height: 7px; border-radius: 99px; overflow: hidden; margin-top: 6px;
+    background: rgba(255, 255, 255, 0.14);
+  }
+  .brain-xp-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #2ec4a6, #f4ce90);
+    transition: width 0.35s ease;
+  }
+  .brain-how-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+    margin: 8px 0 10px;
+  }
+  .brain-how-card {
+    padding: 9px 11px; border-radius: 10px;
+    background: rgba(14, 24, 19, 0.72);
+    border: 1px solid rgba(255, 244, 214, 0.12);
+    font-size: 12px; color: #cde0d1; line-height: 1.4;
+  }
+  .brain-how-card strong {
+    display: flex; align-items: center; gap: 6px;
+    color: #ffe7a8; font-size: 12.5px; margin-bottom: 3px;
+  }
+  .brain-how-step {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; border-radius: 99px;
+    background: rgba(70, 226, 194, 0.22); color: #8cf8df;
+    font-size: 11px; font-weight: 800; flex: none;
+  }
+  .brain-skills-box {
+    margin: 10px 0; padding: 10px 12px; border-radius: 11px;
+    background: rgba(11, 18, 15, 0.56);
+    border: 1px solid rgba(255, 244, 214, 0.11);
+  }
+  .brain-skill-row {
+    display: grid; grid-template-columns: 148px 1fr 44px; align-items: center; gap: 8px;
+    font-size: 12px; color: #d6e6d9; margin-top: 6px;
+  }
+  .brain-skill-bar {
+    height: 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.11); overflow: hidden;
+  }
+  .brain-skill-fill {
+    height: 100%; border-radius: 99px; transition: width 0.35s ease;
+    background: linear-gradient(90deg, #2ec4a6, #6ef2d6);
+  }
+  .brain-skill-fill.gold { background: linear-gradient(90deg, #d89b32, #ffe078); }
+  .brain-skill-fill.orange { background: linear-gradient(90deg, #d85f36, #ff9d70); }
+  .brain-skill-fill.sky { background: linear-gradient(90deg, #3395c2, #7de0ff); }
+  .train-diff-box {
+    margin-top: 8px; padding: 9px 11px; border-radius: 9px;
+    background: rgba(46, 196, 166, 0.14);
+    border: 1px solid rgba(70, 226, 194, 0.38);
+    font-size: 12px; color: #dcfff5; line-height: 1.45;
+  }
+  .train-diff-box[hidden] { display: none; }
+  .brain-stats-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    margin-bottom: 10px;
+  }
+  .brain-stat {
+    padding: 9px 10px; border-radius: 10px;
+    background: rgba(18, 29, 23, 0.82);
+    border: 1px solid rgba(255, 244, 214, 0.12);
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .brain-stat small { font-size: 11px; color: #a9c1b0; }
+  .brain-stat strong { font-size: 16px; color: #fff4d6; font-variant-numeric: tabular-nums; }
+  .brain-meta-line { font-size: 12px; color: #c7d9ca; margin: 4px 0 0; line-height: 1.45; }
+  .lesson-box {
+    margin-top: 8px; padding: 8px 11px; border-radius: 9px;
+    background: rgba(244, 198, 108, 0.1);
+    border: 1px solid rgba(244, 198, 108, 0.34);
+    font-size: 12px; color: #ffecc2; line-height: 1.45;
+  }
+  .lesson-box[hidden] { display: none; }
+  .helpers-ai-banner {
+    font-size: 11px; font-weight: 700; color: #9cf5df;
+    padding: 4px 8px; border-radius: 7px;
+    background: rgba(46, 196, 166, 0.16);
+    border: 1px solid rgba(70, 226, 194, 0.32);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .helpers-ai-banner[hidden] { display: none; }
+  .village-box {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 11px 13px; border-radius: 11px; margin-top: 10px;
+    background: linear-gradient(135deg, rgba(46, 196, 166, 0.12), rgba(244, 206, 144, 0.08));
+    border: 1px solid rgba(70, 226, 194, 0.28);
+  }
+  .village-box-info { flex: 1; min-width: 210px; font-size: 12px; color: #dcece0; line-height: 1.45; }
+  .village-box-info strong { color: #ffe7a8; font-size: 13px; display: block; margin-bottom: 2px; }
+  .train-progress {
+    margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+    background: rgba(14, 24, 20, 0.85);
+    border: 1px solid rgba(70, 226, 194, 0.35);
+  }
+  .train-progress[hidden] { display: none; }
+  .train-bar {
+    height: 8px; border-radius: 99px; overflow: hidden; margin-top: 6px;
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .train-bar-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #2ec4a6, #6ff7d9);
+    transition: width 0.2s ease;
+  }
+  .auto-start-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    margin-top: 10px; padding: 9px 12px; border-radius: 11px;
+    background: rgba(46, 196, 166, 0.09);
+    border: 1px solid rgba(70, 226, 194, 0.24);
+    font-size: 12px; color: #d9ece0;
+  }
+  .auto-start-row label { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: #eafff9; }
+  .auto-start-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: #2ec4a6; cursor: pointer; }
+  button.brain-pill-btn {
+    padding: 5px 11px; border-radius: 99px; font-size: 11.5px;
+    background: rgba(70, 226, 194, 0.16);
+    border: 1px solid rgba(70, 226, 194, 0.42);
+    color: #b8ffef;
+  }
+  button.brain-pill-btn:hover { background: rgba(70, 226, 194, 0.28); }
+  .perk-btn .rec-tag {
+    font-size: 10px; color: #6ef2d6; font-weight: 700;
+  }
+  .hero-ai-box {
+    margin-top: 7px; padding-top: 7px;
+    border-top: 1px solid rgba(255, 244, 214, 0.14);
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .hero-ai-row {
+    display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+  }
+  .hero-ai-btn {
+    flex: 1; padding: 5px 8px; font-size: 11px; border-radius: 8px;
+  }
+  .hero-ai-btn[aria-pressed="true"] {
+    background: rgba(46, 196, 166, 0.28);
+    border-color: #46e2c2;
+    color: #e9fff9;
+  }
+  .fb-btn {
+    padding: 4px 8px; font-size: 11px; border-radius: 8px;
+  }
+  .fb-btn.praise { border-color: rgba(110, 242, 214, 0.45); color: #bdf9ea; }
+  .fb-btn.scold { border-color: rgba(255, 146, 122, 0.45); color: #ffd4ca; }
+  .hero-ai-goal {
+    font-size: 11px; color: #a7e8d8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .learn-dot {
+    width: 7px; height: 7px; border-radius: 50%; flex: none;
+    background: #46e2c2; box-shadow: 0 0 8px #46e2c2;
+    opacity: 0.45; transition: transform 0.2s, opacity 0.2s;
+  }
+  .learn-dot.pulse { opacity: 1; transform: scale(1.65); background: #ffe47a; box-shadow: 0 0 12px #ffe47a; }
+  @media (max-width: 640px) {
+    .brain-stats-grid { grid-template-columns: repeat(2, 1fr); }
+    .brain-how-grid { grid-template-columns: 1fr; }
+    .brain-skill-row { grid-template-columns: 118px 1fr 38px; }
+  }
+
+  /* ---- Match Top Bar ---- */
+  .top-hud {
+    position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
+    z-index: 15;
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 14px;
+    max-width: calc(100vw - 24px);
+  }
+  .top-hud[hidden] { display: none; }
+  .team-score {
+    display: flex; flex-direction: column; gap: 3px; min-width: 148px;
+  }
+  .team-score.right { align-items: flex-end; text-align: right; }
+  .team-head { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; }
+  .team-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+  .team-dot.t0 { background: #46e2c2; box-shadow: 0 0 8px #46e2c2; }
+  .team-dot.t1 { background: #ff8b62; box-shadow: 0 0 8px #ff8b62; }
+  .card-tag {
+    font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 99px;
+    background: rgba(255, 244, 214, 0.12); color: #ffe2a4;
+  }
+  .score-bar {
+    width: 148px; height: 8px; border-radius: 99px; overflow: hidden;
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .score-fill { height: 100%; transition: width 0.25s ease; }
+  .score-fill.t0 { background: linear-gradient(90deg, #20a68b, #57f0cf); }
+  .score-fill.t1 { background: linear-gradient(90deg, #d85730, #ff9b74); }
+  .score-num { font-size: 12px; color: #dbe7dd; font-variant-numeric: tabular-nums; }
+  .score-num strong { font-size: 15px; color: #fff6dc; }
+
+  .clock-box {
+    display: flex; flex-direction: column; align-items: center;
+    padding: 0 10px;
+    border-left: 1px solid rgba(255, 244, 214, 0.14);
+    border-right: 1px solid rgba(255, 244, 214, 0.14);
+    min-width: 108px;
+  }
+  .clock-time {
+    font: 800 20px/1.1 "Segoe UI", system-ui, monospace;
+    font-variant-numeric: tabular-nums;
+    color: #fff6dc;
+  }
+  .clock-day { font-size: 11px; color: #bdd1c0; margin-top: 2px; }
+
+  /* ---- Top-Left Quick Controls ---- */
+  .top-left-bar {
+    position: fixed; top: 12px; left: 12px; z-index: 15;
+    display: flex; flex-wrap: wrap; gap: 6px; max-width: 280px;
+  }
+  .top-left-bar[hidden] { display: none; }
+
+  /* ---- Weather / Alert Banner ---- */
+  .event-banner {
+    position: fixed; top: 82px; left: 50%; transform: translateX(-50%);
+    z-index: 14;
+    padding: 6px 14px; border-radius: 999px;
+    font-size: 13px; font-weight: 700;
+    color: #fff6df;
+    background: rgba(136, 56, 28, 0.86);
+    border: 1px solid rgba(255, 198, 128, 0.55);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    white-space: nowrap;
+  }
+  .event-banner.forecast { background: rgba(68, 56, 22, 0.86); border-color: rgba(255, 222, 130, 0.5); }
+  .event-banner[hidden] { display: none; }
+  .chest-banner {
+    position: fixed; top: 82px; left: 50%; transform: translateX(-50%);
+    z-index: 14;
+    padding: 6px 15px; border-radius: 999px;
+    font-size: 13px; font-weight: 800;
+    color: #211503;
+    background: linear-gradient(135deg, #ffe078, #f3a932);
+    border: 1px solid #fff4c2;
+    box-shadow: 0 6px 20px rgba(243, 180, 56, 0.42);
+    white-space: nowrap;
+  }
+  .chest-banner.shifted { top: 118px; }
+  .chest-banner[hidden] { display: none; }
+
+  /* ---- Top-Right Minimap ---- */
+  .minimap-wrap {
+    position: fixed; top: 12px; right: 12px; z-index: 15;
+    padding: 8px;
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+  }
+  .minimap-wrap[hidden] { display: none; }
+  canvas#duel-minimap {
+    width: 186px; height: 186px; border-radius: 10px; display: block;
+    background: rgba(11, 20, 17, 0.9);
+  }
+  .map-legend-mini {
+    font-size: 11px; color: #b7cab9; display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+  }
+
+  /* ---- FPV Compass & Reticle ---- */
+  .fpv-compass {
+    position: fixed; top: 82px; left: 50%; transform: translateX(-50%);
+    z-index: 13; padding: 5px 10px;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+  }
+  .fpv-compass.shifted { top: 122px; }
+  .fpv-compass[hidden] { display: none; }
+  .fpv-caption { font-size: 11px; color: #dbe9dc; }
+  .fpv-dot {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 6px; height: 6px; border-radius: 50%;
+    background: rgba(255, 248, 224, 0.85);
+    box-shadow: 0 0 0 2px rgba(10, 18, 14, 0.55);
+    pointer-events: none; z-index: 12;
+  }
+  .fpv-dot[hidden] { display: none; }
+  .fpv-vignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 11;
+    background: radial-gradient(circle at 50% 50%, transparent 56%, rgba(8, 14, 11, 0.48) 100%);
+  }
+  .fpv-vignette[hidden] { display: none; }
+
+  /* ---- Bottom HUD Dock ---- */
+  .bottom-dock {
+    position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 15;
+    display: grid;
+    grid-template-columns: 232px 1fr 312px;
+    gap: 10px;
+    align-items: end;
+    pointer-events: none;
+  }
+  .bottom-dock[hidden] { display: none; }
+  .bottom-dock > * { pointer-events: auto; }
+
+  /* Left: Hero Vitals */
+  .hero-panel { padding: 10px 12px; }
+  .hero-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 6px; font-weight: 700; font-size: 13px;
+  }
+  .lives { letter-spacing: 2px; font-size: 14px; }
+  .vital-row {
+    display: grid; grid-template-columns: 52px 1fr 32px; align-items: center; gap: 6px;
+    font-size: 12px; margin-bottom: 4px;
+  }
+  .vbar {
+    height: 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.12); overflow: hidden;
+  }
+  .vfill { height: 100%; border-radius: 99px; transition: width 0.2s; }
+  .vfill.hp { background: #58d68d; }
+  .vfill.food { background: #f39c4c; }
+  .vfill.water { background: #54c6eb; }
+  .vfill.warm { background: #ff7954; }
+  .vfill.low { background: #ff4438 !important; }
+  .hero-meta {
+    margin-top: 6px; padding-top: 6px;
+    border-top: 1px solid rgba(255, 244, 214, 0.12);
+    font-size: 12px; color: #dbe9dd;
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+  }
+  .hero-state-badge {
+    font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 99px;
+    background: rgba(255, 244, 214, 0.12); color: #ffe6a8;
+  }
+  .hero-state-badge.danger { background: rgba(220, 56, 44, 0.8); color: #fff; }
+
+  /* Center: Stock, Build & Tactics */
+  .center-panel {
+    padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 8px;
+    justify-self: center;
+    width: min(500px, 100%);
+  }
+  .stock-row {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+  }
+  .stock-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border-radius: 999px;
+    background: rgba(255, 244, 214, 0.08);
+    border: 1px solid rgba(255, 244, 214, 0.12);
+    font-size: 13px; font-variant-numeric: tabular-nums;
+  }
+  .stock-chip strong { color: #fff6dc; font-size: 14px; }
+  .action-row {
+    display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center;
+  }
+  .build-btn {
+    padding: 8px 14px; font-size: 13px;
+  }
+  /* ---- Drama Overlays: Danger Vignette, Center Callout & Tactical Tip ---- */
+  .danger-vignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 10;
+    background: radial-gradient(circle at 50% 50%, transparent 52%, rgba(220, 38, 28, 0.42) 100%);
+    opacity: 0;
+    transition: opacity 0.28s ease;
+  }
+  .danger-vignette.active {
+    opacity: 1;
+    animation: dangerPulse 1.15s ease-in-out infinite;
+  }
+  @keyframes dangerPulse {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 1; }
+  }
+  .callout-banner {
+    position: fixed; top: 126px; left: 50%; transform: translate(-50%, -8px);
+    z-index: 24; pointer-events: none;
+    padding: 10px 22px; border-radius: 14px;
+    text-align: center;
+    background: linear-gradient(135deg, rgba(16, 28, 22, 0.92), rgba(26, 44, 34, 0.9));
+    border: 1.5px solid rgba(255, 222, 138, 0.55);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 0 24px rgba(255, 208, 102, 0.18);
+    opacity: 0;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    max-width: min(520px, calc(100vw - 32px));
+  }
+  .callout-banner.show { opacity: 1; transform: translate(-50%, 0); }
+  .callout-banner.danger {
+    background: linear-gradient(135deg, rgba(84, 18, 16, 0.94), rgba(128, 32, 24, 0.9));
+    border-color: rgba(255, 132, 110, 0.78);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52), 0 0 28px rgba(255, 76, 56, 0.34);
+  }
+  .callout-banner.good {
+    background: linear-gradient(135deg, rgba(14, 52, 44, 0.94), rgba(24, 84, 70, 0.9));
+    border-color: rgba(112, 246, 214, 0.72);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 0 28px rgba(70, 226, 194, 0.28);
+  }
+  .callout-title {
+    font-size: 16px; font-weight: 800; color: #fff6dc; letter-spacing: 0.3px;
+  }
+  .callout-sub {
+    font-size: 12px; color: #d6eadc; margin-top: 2px;
+  }
+  .tactical-tip {
+    font-size: 12px; font-weight: 700; text-align: center;
+    padding: 5px 10px; border-radius: 9px;
+    background: rgba(255, 226, 138, 0.11);
+    border: 1px solid rgba(255, 226, 138, 0.26);
+    color: #ffe9b0;
+    transition: background 0.2s, border-color 0.2s;
+  }
+  .tactical-tip.urgent {
+    background: rgba(220, 56, 44, 0.28);
+    border-color: rgba(255, 128, 108, 0.65);
+    color: #ffe0da;
+    animation: buildGlow 1.2s ease-in-out infinite;
+  }
+  .tactical-tip.ready {
+    background: rgba(46, 196, 166, 0.2);
+    border-color: rgba(110, 242, 214, 0.55);
+    color: #d6fff5;
+  }
+  @keyframes buildGlow {
+    0%, 100% { box-shadow: 0 0 12px rgba(243, 193, 75, 0.38); }
+    50% { box-shadow: 0 0 24px rgba(243, 193, 75, 0.78); }
+  }
+  .build-btn.ready {
+    background: linear-gradient(135deg, #f3c14b, #d68b26);
+    border-color: #ffe9a8;
+    color: #1f1404;
+    font-weight: 800;
+    animation: buildGlow 1.4s ease-in-out infinite;
+  }
+  .stock-chip.flash {
+    background: rgba(255, 224, 122, 0.28);
+    border-color: rgba(255, 224, 122, 0.7);
+  }
+  .controls-hint {
+    text-align: center; font-size: 11px; color: #a7beac;
+  }
+
+  /* Right: 2 Helpers + Mini Log */
+  .helpers-panel {
+    padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .helper-row {
+    display: flex; flex-direction: column; gap: 4px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(255, 244, 214, 0.1);
+  }
+  .helper-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; font-weight: 700; color: #f6eccf;
+  }
+  .helper-stat { font-size: 11px; font-weight: 500; color: #b7cab9; }
+  .order-grid {
+    display: flex; flex-wrap: wrap; gap: 4px;
+  }
+  .order-btn {
+    padding: 4px 7px; font-size: 11px; border-radius: 7px;
+  }
+  .order-btn.active {
+    background: rgba(70, 226, 194, 0.24);
+    border-color: #46e2c2;
+    color: #e6fff9;
+  }
+  .mini-log {
+    max-height: 76px; overflow-y: auto;
+    font-size: 11px; color: #bdd1c1; line-height: 1.38;
+  }
+  .mini-log div { padding: 1px 0; }
+  .mini-log div:first-child { color: #fff1cb; font-weight: 600; }
+  /* Toast */
+  .toast {
+    position: fixed; bottom: 162px; left: 50%; transform: translateX(-50%);
+    z-index: 25; padding: 7px 14px; font-size: 13px; font-weight: 600;
+    color: #fff6dc;
+  }
+  .toast[hidden] { display: none; }
+
+  /* End Match Stats */
+  .end-hero { text-align: center; margin-bottom: 14px; }
+  .end-badge { font-size: 38px; line-height: 1; margin-bottom: 6px; }
+  .end-table {
+    width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13px;
+  }
+  .end-table th, .end-table td {
+    padding: 7px 10px; border-bottom: 1px solid rgba(255, 244, 214, 0.12);
+    text-align: center;
+  }
+  .end-table th:first-child, .end-table td:first-child { text-align: left; color: #bdd1c0; }
+
+  /* Mobile touch pad */
+  .touch-pad {
+    display: none;
+    position: fixed; left: 16px; bottom: 196px; z-index: 16;
+    grid-template-columns: repeat(3, 44px); gap: 4px;
+  }
+  .touch-pad button { width: 44px; height: 44px; padding: 0; font-size: 16px; }
+  .touch-pad .empty { visibility: hidden; }
+
+  @media (max-width: 980px) {
+    .bottom-dock {
+      grid-template-columns: 1fr;
+      gap: 6px;
+    }
+    .minimap-wrap canvas#duel-minimap { width: 128px; height: 128px; }
+    .mode-grid, .rules-strip { grid-template-columns: 1fr; }
+    .touch-pad { display: grid; }
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <canvas id="view"></canvas>
+
+  <!-- FPV & Drama overlays -->
+  <div id="danger-vignette" class="danger-vignette" aria-hidden="true"></div>
+  <div id="callout-banner" class="callout-banner" role="status" aria-live="polite">
+    <div id="callout-title" class="callout-title"></div>
+    <div id="callout-sub" class="callout-sub"></div>
+  </div>
+  <div id="fpv-vignette" class="fpv-vignette" hidden aria-hidden="true"></div>
+  <div id="fpv-dot" class="fpv-dot" hidden aria-hidden="true"></div>
+  <div id="fpv-compass" class="fpv-compass glass" hidden aria-label="La bàn góc nhìn thứ nhất">
+    <canvas id="fpv-compass-canvas" width="276" height="30"></canvas>
+    <div id="fpv-caption" class="fpv-caption"></div>
+  </div>
+
+  <!-- Top-left quick actions -->
+  <div id="top-left-bar" class="top-left-bar" hidden>
+    <button id="fpv-btn" type="button" aria-pressed="false" title="Chuyển giữa góc nhìn thứ nhất và góc nhìn trên cao (phím V)">👁 Góc nhìn thứ 1 (V)</button>
+    <button id="mute-btn" type="button" aria-pressed="false" title="Bật/tắt âm thanh hiệu ứng (phím M)">🔊 Âm thanh</button>
+    <button id="room-code-chip" type="button" hidden title="Bấm để sao chép mã phòng cho bạn bè vào xem">🔑 Mã: <strong id="hud-room-code"></strong></button>
+    <button id="surrender-btn" type="button" class="warn-btn">🏳 Xin thua</button>
+    <button id="back-lobby-btn" type="button" hidden>← Sảnh Đấu Làng</button>
+    <a class="btn-link" href="/">← Thế giới chính</a>
+  </div>
+
+  <!-- Top center scoreboard & clock -->
+  <header id="top-hud" class="top-hud glass" hidden>
+    <div class="team-score">
+      <div class="team-head">
+        <span class="team-dot t0"></span>
+        <span id="t0-name">Đội Đông</span>
+        <span id="t0-card" class="card-tag" hidden></span>
+      </div>
+      <div class="score-bar"><div id="t0-bar" class="score-fill t0" style="width:0%"></div></div>
+      <div class="score-num"><strong id="t0-score">0</strong> / <span class="win-goal">200</span> · Nhà <span id="t0-house">0</span>/3</div>
+    </div>
+
+    <div class="clock-box">
+      <div id="clock-time" class="clock-time">20:00</div>
+      <div id="clock-day" class="clock-day">Ngày 1 · Ban ngày</div>
+    </div>
+
+    <div class="team-score right">
+      <div class="team-head">
+        <span id="t1-card" class="card-tag" hidden></span>
+        <span id="t1-name">Đội Tây</span>
+        <span class="team-dot t1"></span>
+      </div>
+      <div class="score-bar"><div id="t1-bar" class="score-fill t1" style="width:0%"></div></div>
+      <div class="score-num">Nhà <span id="t1-house">0</span>/3 · <strong id="t1-score">0</strong> / <span class="win-goal">200</span></div>
+    </div>
+  </header>
+
+  <!-- Event / Forecast & Chest banners -->
+  <div id="event-banner" class="event-banner" hidden></div>
+  <div id="chest-banner" class="chest-banner" hidden></div>
+
+  <!-- Top-right minimap -->
+  <aside id="minimap-wrap" class="minimap-wrap glass" hidden>
+    <canvas id="duel-minimap" width="220" height="220"></canvas>
+    <div class="map-legend-mini">
+      <span>★ Thủ lĩnh</span>
+      <span>🗼 Tháp</span>
+      <span>✨ Đền</span>
+      <span>🎁 Rương</span>
+      <span>🐺 Sói</span>
+    </div>
+  </aside>
+
+  <!-- Touch pad (mobile) -->
+  <div id="touch-pad" class="touch-pad" hidden>
+    <span class="empty"></span>
+    <button type="button" data-dir="up">↑</button>
+    <span class="empty"></span>
+    <button type="button" data-dir="left">←</button>
+    <button type="button" data-dir="down">↓</button>
+    <button type="button" data-dir="right">→</button>
+  </div>
+
+  <!-- Bottom HUD Dock -->
+  <section id="bottom-dock" class="bottom-dock" hidden>
+    <!-- Hero vitals -->
+    <div class="hero-panel glass">
+      <div class="hero-head">
+        <span id="hero-title">★ Thủ lĩnh</span>
+        <span id="hero-lives" class="lives" title="Số mạng còn lại">❤️❤️❤️</span>
+      </div>
+      <div class="vital-row"><span>Sức</span><div class="vbar"><div id="v-hp" class="vfill hp" style="width:100%"></div></div><span id="v-hp-n">100</span></div>
+      <div class="vital-row"><span>No</span><div class="vbar"><div id="v-food" class="vfill food" style="width:100%"></div></div><span id="v-food-n">100</span></div>
+      <div class="vital-row"><span>Nước</span><div class="vbar"><div id="v-water" class="vfill water" style="width:100%"></div></div><span id="v-water-n">100</span></div>
+      <div class="vital-row"><span>Ấm</span><div class="vbar"><div id="v-warm" class="vfill warm" style="width:100%"></div></div><span id="v-warm-n">100</span></div>
+      <div class="hero-meta">
+        <span id="hero-carry">🎒 Trống</span>
+        <span id="hero-state" class="hero-state-badge">Sẵn sàng</span>
+      </div>
+      <div class="hero-ai-box">
+        <div class="hero-ai-row">
+          <button id="hero-auto-btn" type="button" class="hero-ai-btn" aria-pressed="false" title="Bật/tắt AI Quản lý tự lái Thủ lĩnh (phím T)">🤖 Thủ lĩnh: Tắt [T]</button>
+          <button id="hero-helpers-btn" type="button" class="hero-ai-btn" aria-pressed="false" title="Bật/tắt AI Quản lý tự điều phối 2 Phụ tá (phím H)">👥 Phụ tá: Tay [H]</button>
+        </div>
+        <div class="hero-ai-row">
+          <button id="hero-praise-btn" type="button" class="fb-btn praise" hidden title="Khen quyết định hiện tại của AI Quản lý">👍 Khen</button>
+          <button id="hero-scold-btn" type="button" class="fb-btn scold" hidden title="Nhắc AI Quản lý đổi hướng khác">👎 Nhắc</button>
+          <div id="hero-ai-goal" class="hero-ai-goal" style="flex:1"><span id="learn-dot" class="learn-dot"></span><span id="hero-ai-goal-txt">Đang quan sát &amp; học theo cách bạn lái</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stock, House Build & Tactical Actions -->
+    <div class="center-panel glass">
+      <div id="tactical-tip" class="tactical-tip">⚔️ Khởi đầu: Đốn gỗ &amp; giữ Tháp canh để dẫn trước Uy tín!</div>
+      <div class="stock-row">
+        <span class="stock-chip" title="Nước trong kho">💧 <strong id="st-water">0</strong></span>
+        <span class="stock-chip" title="Thức ăn trong kho">🍎 <strong id="st-food">0</strong></span>
+        <span class="stock-chip" title="Gỗ trong kho">🪵 <strong id="st-wood">0</strong></span>
+        <span class="stock-chip" title="Lau trong kho">🌾 <strong id="st-reeds">0</strong></span>
+        <span class="stock-chip" title="Cổ vật trong kho">✨ <strong id="st-relic">0</strong></span>
+      </div>
+      <div class="action-row">
+        <button id="build-btn" type="button" class="build-btn" disabled>🏠 Xây nhà bậc 1 (B)</button>
+        <button id="trap-btn" type="button" title="Đặt bẫy tại vị trí Thủ lĩnh (phím F)">🪤 Đặt bẫy (F)</button>
+        <button id="barricade-btn" type="button" title="Dựng rào chắn cây cầu gần nhất (phím R)">🚧 Rào cầu (R)</button>
+      </div>
+      <div id="controls-hint" class="controls-hint">
+        WASD đi · Đứng cạnh tài nguyên tự thu · Vào trại tự cất · Q/E xoay camera · V góc nhìn thứ 1
+      </div>
+    </div>
+
+    <!-- 2 Helpers & Log -->
+    <div class="helpers-panel glass">
+      <div id="helpers-ai-banner" class="helpers-ai-banner" hidden>
+        <span>🤖 Não Quản lý đang điều phối 2 Phụ tá</span>
+        <span style="font-weight:500;color:#cbeee5">[H] tắt</span>
+      </div>
+      <div class="helper-row">
+        <div class="helper-head">
+          <span id="h1-name">Phụ tá Mộc</span>
+          <span id="h1-stat" class="helper-stat">Sẵn sàng</span>
+        </div>
+        <div id="h1-orders" class="order-grid"></div>
+      </div>
+      <div class="helper-row">
+        <div class="helper-head">
+          <span id="h2-name">Phụ tá Sen</span>
+          <span id="h2-stat" class="helper-stat">Sẵn sàng</span>
+        </div>
+        <div id="h2-orders" class="order-grid"></div>
+      </div>
+      <div id="mini-log" class="mini-log" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <div id="toast" class="toast glass" role="status" aria-live="polite" hidden></div>
+
+  <!-- Spectator & Replay Bottom Bar -->
+  <section id="watch-dock" class="watch-dock glass" hidden>
+    <div class="watch-row">
+      <div class="inline-row">
+        <span id="watch-mode-badge" class="brain-pill">👁 Chế độ khán giả</span>
+        <button type="button" class="order-btn active" data-cam-follow="all">🗺 Toàn cảnh</button>
+        <button type="button" class="order-btn" data-cam-follow="0">🟢 Đội Đông</button>
+        <button type="button" class="order-btn" data-cam-follow="1">🟠 Đội Tây</button>
+      </div>
+      <div id="watch-teams-info" class="watch-team-strip"></div>
+    </div>
+    <div id="replay-controls" class="replay-controls" hidden>
+      <button id="rp-play" type="button" class="primary">⏸ Tạm dừng</button>
+      <button id="rp-speed" type="button">⏩ 1×</button>
+      <input id="rp-slider" class="replay-slider" type="range" min="0" max="0" value="0">
+      <span id="rp-time" style="font-variant-numeric:tabular-nums;font-size:12px;color:#fff4d6">00:00 / 00:00</span>
+    </div>
+    <div id="watch-log" class="mini-log" style="max-height:48px"></div>
+  </section>
+
+  <!-- Lobby Overlay -->
+  <div id="lobby-overlay" class="overlay">
+    <div class="card glass">
+      <div class="card-head">
+        <h1 class="card-title">⚔️ Đấu Làng 1v1 · Thung Lũng Đôi</h1>
+        <a class="btn-link" href="/">← Thế giới chính</a>
+      </div>
+      <p class="sub" id="lobby-user-line">Đang kiểm tra đăng nhập…</p>
+
+      <div id="need-login" class="sub-panel" hidden>
+        <p style="margin:0 0 10px;color:#ffdca8">Bạn cần đăng nhập tài khoản Mindstead trước khi vào Đấu Làng.</p>
+        <a class="btn-link primary" href="/" style="color:#071f1a;background:#3ad3b3">Đăng nhập ở màn hình chính</a>
+      </div>
+
+      <div id="lobby-body" hidden>
+        <div class="lobby-tabs" role="tablist">
+          <button type="button" class="tab-btn" role="tab" data-tab="play" aria-selected="true">⚔️ Vào trận</button>
+          <button type="button" class="tab-btn" role="tab" data-tab="brain" aria-selected="false">🧠 Bộ não AI</button>
+          <button type="button" class="tab-btn" role="tab" data-tab="watch" aria-selected="false">👁 Xem trận</button>
+          <button type="button" class="tab-btn" role="tab" data-tab="ladder" aria-selected="false">🏆 Bảng xếp hạng</button>
+          <button type="button" class="tab-btn" role="tab" data-tab="replays" aria-selected="false">🎞 Xem lại trận</button>
+        </div>
+
+        <!-- Tab 1: Play -->
+        <div id="tab-play" class="tab-panel">
+          <div class="section-label">1. Chọn kiểu ghép trận</div>
+          <div class="mode-grid">
+            <button type="button" class="mode-card" data-mode="bot" aria-pressed="true">
+              <strong>🤖 Chơi với máy</strong>
+              <span>Vào trận ngay, thích hợp thử bản đồ &amp; góc nhìn thứ 1.</span>
+            </button>
+            <button type="button" class="mode-card" data-mode="code" aria-pressed="false">
+              <strong>🔑 Chơi cùng bạn</strong>
+              <span>Hai người nhập chung mã phòng để đối đầu trực tiếp.</span>
+            </button>
+            <button type="button" class="mode-card" data-mode="queue" aria-pressed="false">
+              <strong>🌐 Ghép ngẫu nhiên</strong>
+              <span>Vào hàng chờ, gặp người chơi tiếp theo đăng ký.</span>
+            </button>
+          </div>
+
+          <div id="bot-opts" class="sub-panel">
+            <div class="inline-row">
+              <span style="font-size:12px;color:#bdd1c0">Lối chơi của máy:</span>
+              <button type="button" data-bot-style="balanced" aria-pressed="true">⚖️ Cân bằng</button>
+              <button type="button" data-bot-style="greedy" aria-pressed="false">🏠 Kinh tế</button>
+              <button type="button" data-bot-style="aggressive" aria-pressed="false">🔥 Tấn công</button>
+            </div>
+          </div>
+
+          <div id="code-opts" class="sub-panel" hidden>
+            <div class="inline-row">
+              <label for="room-code" style="font-size:12px;color:#bdd1c0">Mã phòng (3–12 ký tự):</label>
+              <input id="room-code" class="code-input" type="text" maxlength="12" placeholder="VD: LANG01">
+              <button id="gen-code" type="button">🎲 Tạo mã</button>
+            </div>
+          </div>
+
+          <div class="section-label">2. Chọn thẻ nghề cho đội (tuỳ chọn)</div>
+          <div id="card-grid" class="card-grid"></div>
+          <p id="card-desc" class="perk-desc"></p>
+
+          <div class="auto-start-row">
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <label>
+                <input id="hero-auto-start" type="checkbox">
+                🤖 Để Não Quản lý tự lái Thủ lĩnh ngay khi vào trận
+              </label>
+              <label>
+                <input id="hero-helpers-start" type="checkbox">
+                👥 Cho Não Quản lý tự điều phối cả 2 Phụ tá (Mộc &amp; Sen)
+              </label>
+            </div>
+            <button id="lobby-brain-chip" type="button" class="brain-pill-btn" title="Mở Phòng Huấn Luyện AI để xem cấp độ và luyện não">🧠 Đang tải…</button>
+          </div>
+
+          <div class="rules-strip">
+            <div><b>🎯 Đua 200 Uy tín (20 phút)</b>Xây nhà 3 bậc, giữ 2 tháp canh, dâng cổ vật ở Đền Cổ, giữ lửa suốt đêm.</div>
+            <div><b>🧭 Điều khiển nhanh</b>WASD đi · đứng cạnh mỏ tự thu · vào trại tự cất · Phụ tá có chế độ 🧠 Tự quyết.</div>
+            <div><b>👁 Góc nhìn thứ nhất</b>Bấm phím <strong>V</strong> bất cứ lúc nào để nhập vai Thủ lĩnh (có đuốc đêm &amp; la bàn).</div>
+          </div>
+
+          <p id="lobby-status" class="status-msg"></p>
+
+          <div class="lobby-actions">
+            <button id="cancel-wait" type="button" hidden>Huỷ chờ</button>
+            <button id="start-btn" type="button" class="primary" style="padding:10px 20px;font-size:14px">⚔️ Bắt đầu Đấu Làng</button>
+          </div>
+        </div>
+
+        <!-- Tab 1b: Manager Brain Studio -->
+        <div id="tab-brain" class="tab-panel" hidden>
+          <div class="brain-hero-card">
+            <div class="brain-rank-left">
+              <div id="br-rank-icon" class="brain-rank-badge">🌱</div>
+              <div class="brain-rank-info">
+                <div class="brain-rank-title">
+                  <span id="br-rank-name">Cấp 1 · Tập sự</span>
+                  <span id="br-rank-badge-pill" class="brain-pill">0 trận kinh nghiệm</span>
+                </div>
+                <div id="br-rank-sub" class="brain-rank-sub">Não riêng của tài khoản bạn — điều khiển được cả Thủ lĩnh lẫn 2 Phụ tá.</div>
+                <div class="brain-xp-bar"><div id="br-xp-fill" class="brain-xp-fill"></div></div>
+              </div>
+            </div>
+            <button id="try-brain-btn" type="button" class="primary" title="Vào ngay 1 trận với máy để xem Não Quản lý của bạn tự thi đấu">⚔️ Thử não vào trận</button>
+          </div>
+
+          <div class="section-label" style="margin-top:4px">📖 4 cách luyện Não Quản lý của bạn</div>
+          <div class="brain-how-grid">
+            <div class="brain-how-card">
+              <strong><span class="brain-how-step">1</span> 🌿 Lấy nền từ Làng thường</strong>
+              Bấm <b>Đồng bộ</b> bên dưới để mang nghề, bậc thành thạo &amp; tốc độ học từ Làng thường sang 1v1.
+            </div>
+            <div class="brain-how-card">
+              <strong><span class="brain-how-step">2</span> ⚡ Tập nhanh với máy</strong>
+              Chọn số trận + phong cách rèn ngay tại đây để não tự đấu siêu tốc và tích luỹ kinh nghiệm.
+            </div>
+            <div class="brain-how-card">
+              <strong><span class="brain-how-step">3</span> 🎮 Lái tay làm mẫu</strong>
+              Vào trận cứ lái WASD &amp; bấm lệnh Phụ tá như thường — AI âm thầm ghi nhớ lối đánh của bạn.
+            </div>
+            <div class="brain-how-card">
+              <strong><span class="brain-how-step">4</span> 👍👎 Khen/Nhắc &amp; Sửa sai</strong>
+              Bật phím <b>[T]</b>/<b>[H]</b> cho AI tự đánh, bấm Khen/Nhắc trực tiếp; thua trận nào não tự sửa lỗi trận đó.
+            </div>
+          </div>
+
+          <div class="brain-stats-grid">
+            <div class="brain-stat"><small>Trận tập nhanh</small><strong id="br-trained">0</strong></div>
+            <div class="brain-stat"><small>Trận thực chiến</small><strong id="br-live">0</strong></div>
+            <div class="brain-stat"><small>Rút KN trận thua</small><strong id="br-losses">0</strong></div>
+            <div class="brain-stat"><small>Thắng tập gần nhất</small><strong id="br-wr">—</strong></div>
+          </div>
+          <p id="br-meta-line" class="brain-meta-line">Đang tải hồ sơ luyện não…</p>
+          <div id="br-last-lesson" class="lesson-box" hidden></div>
+
+          <div class="brain-skills-box">
+            <div class="section-label" style="margin:0">🎯 Sở trường hiện tại của Não Quản lý</div>
+            <div class="brain-skill-row">
+              <span>🏠 Kinh tế &amp; Xây nhà</span>
+              <div class="brain-skill-bar"><div id="sk-econ" class="brain-skill-fill" style="width:25%"></div></div>
+              <span id="sk-econ-n" style="text-align:right;font-variant-numeric:tabular-nums">—</span>
+            </div>
+            <div class="brain-skill-row">
+              <span>🗼 Chiếm &amp; Giữ Tháp</span>
+              <div class="brain-skill-bar"><div id="sk-tower" class="brain-skill-fill sky" style="width:25%"></div></div>
+              <span id="sk-tower-n" style="text-align:right;font-variant-numeric:tabular-nums">—</span>
+            </div>
+            <div class="brain-skill-row">
+              <span>✨ Săn Cổ vật</span>
+              <div class="brain-skill-bar"><div id="sk-relic" class="brain-skill-fill gold" style="width:25%"></div></div>
+              <span id="sk-relic-n" style="text-align:right;font-variant-numeric:tabular-nums">—</span>
+            </div>
+            <div class="brain-skill-row">
+              <span>⚔️ Phòng thủ, Bẫy &amp; Lẻn</span>
+              <div class="brain-skill-bar"><div id="sk-tactic" class="brain-skill-fill orange" style="width:25%"></div></div>
+              <span id="sk-tactic-n" style="text-align:right;font-variant-numeric:tabular-nums">—</span>
+            </div>
+          </div>
+
+          <div class="village-box">
+            <div class="village-box-info">
+              <strong id="br-village-title">🌿 Liên kết Làng thường</strong>
+              <span id="br-village-desc">Đang đọc kinh nghiệm từ nhân vật Làng thường của bạn…</span>
+            </div>
+            <button id="sync-village-btn" type="button" class="primary">🔗 Đồng bộ từ Làng thường</button>
+          </div>
+
+          <div class="sub-panel">
+            <div class="section-label" style="margin-top:0">⚡ Phòng Tập Nhanh Với Máy</div>
+            <div class="inline-row" style="margin-bottom:8px">
+              <span style="font-size:12px;color:#bdd1c0">Số trận:</span>
+              <button type="button" data-train-count="5" aria-pressed="false">5 trận (nhanh)</button>
+              <button type="button" data-train-count="15" aria-pressed="true">15 trận (vừa)</button>
+              <button type="button" data-train-count="30" aria-pressed="false">30 trận (sâu)</button>
+            </div>
+            <div class="inline-row" style="margin-bottom:8px">
+              <span style="font-size:12px;color:#bdd1c0">Đối thủ tập:</span>
+              <button type="button" data-train-opp="mixed" aria-pressed="true">🎲 Hỗn hợp</button>
+              <button type="button" data-train-opp="balanced" aria-pressed="false">⚖️ Cân bằng</button>
+              <button type="button" data-train-opp="greedy" aria-pressed="false">🏠 Kinh tế</button>
+              <button type="button" data-train-opp="aggressive" aria-pressed="false">🔥 Tấn công</button>
+            </div>
+            <div class="inline-row" style="margin-bottom:10px">
+              <span style="font-size:12px;color:#bdd1c0">Phong cách rèn:</span>
+              <button type="button" data-train-focus="balanced" aria-pressed="true">⚖️ Toàn diện</button>
+              <button type="button" data-train-focus="greedy" aria-pressed="false">🏠 Xây nhà nhanh</button>
+              <button type="button" data-train-focus="aggressive" aria-pressed="false">⚔️ Áp đảo tháp &amp; lẻn</button>
+            </div>
+            <div class="inline-row" style="justify-content:space-between">
+              <button id="train-brain-btn" type="button" class="primary">⚡ Bắt đầu tập nhanh</button>
+              <button id="reset-brain-btn" type="button" class="warn-btn">🗑 Đặt lại bản mẫu</button>
+            </div>
+            <div id="train-progress-wrap" class="train-progress" hidden>
+              <div id="train-progress-text" style="font-size:12px;color:#d6fff5">Đang tập…</div>
+              <div class="train-bar"><div id="train-bar-fill" class="train-bar-fill"></div></div>
+            </div>
+            <div id="train-diff-box" class="train-diff-box" hidden></div>
+            <p id="brain-status" class="status-msg"></p>
+          </div>
+
+          <!-- Helper Brain & How Training Works (GET /api/duel/brain) -->
+          <div class="helper-brain-box">
+            <div class="helper-brain-head">
+              <strong style="color:#ffe7a8;font-size:13px">🤖 Não Phụ tá Tự quyết &amp; Cách AI học</strong>
+              <span id="helper-brain-pill" class="brain-pill">Đang kiểm tra…</span>
+            </div>
+            <p id="helper-brain-summary" class="helper-brain-summary">Đang tải tình trạng bộ não Phụ tá…</p>
+            <div id="helper-chart-wrap" class="helper-chart-wrap" hidden>
+              <div style="font-size:11.5px;color:#b8d0be;margin-bottom:4px">📊 Tỉ lệ thắng theo số trận đã học: <span style="color:#57f0cf">● Não AI</span> · <span style="color:#ffd26a">● Luật đơn giản</span></div>
+              <canvas id="helper-brain-chart" width="560" height="130"></canvas>
+            </div>
+            <div class="section-label" style="margin:6px 0 4px">💡 Cơ chế luyện bộ não (lời dễ hiểu)</div>
+            <ol id="helper-how-list" class="how-learns-list"></ol>
+          </div>
+        </div>
+
+        <!-- Tab 2: Watch Live Match -->
+        <div id="tab-watch" class="tab-panel" hidden>
+          <div class="sub-panel" style="margin-top:0">
+            <div class="inline-row">
+              <label for="watch-code" style="font-size:12px;color:#bdd1c0">Nhập mã phòng để vào xem:</label>
+              <input id="watch-code" class="code-input" type="text" maxlength="12" placeholder="VD: LANG01">
+              <button id="watch-btn" type="button" class="primary">👁 Vào xem</button>
+            </div>
+          </div>
+          <p id="watch-status" class="status-msg"></p>
+          <div class="panel-head-row" style="margin-top:8px">
+            <span class="section-label" style="margin:0">Các trận đang diễn ra</span>
+            <button id="refresh-live" type="button">🔄 Làm mới</button>
+          </div>
+          <div id="live-list" class="list-stack"></div>
+        </div>
+
+        <!-- Tab 3: Elo Leaderboard -->
+        <div id="tab-ladder" class="tab-panel" hidden>
+          <div class="panel-head-row">
+            <span id="brain-badge" class="brain-pill" hidden>🧠 Não AI Phụ tá đang hoạt động</span>
+            <button id="refresh-ladder" type="button">🔄 Làm mới</button>
+          </div>
+          <div style="max-height:330px;overflow-y:auto">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Người chơi</th>
+                  <th>Cấp bậc</th>
+                  <th class="num">Elo</th>
+                  <th class="num">Thắng / Hoà / Thua</th>
+                  <th class="num">Trận</th>
+                </tr>
+              </thead>
+              <tbody id="ladder-tbody"></tbody>
+            </table>
+          </div>
+          <div id="ladder-empty" class="empty-note" hidden>Chưa có ai lên bảng xếp hạng. Hãy đấu trận đầu tiên để ghi điểm Elo!</div>
+        </div>
+
+        <!-- Tab 4: Replays -->
+        <div id="tab-replays" class="tab-panel" hidden>
+          <div class="panel-head-row">
+            <span class="section-label" style="margin:0">50 trận gần nhất đã lưu</span>
+            <button id="refresh-replays" type="button">🔄 Làm mới</button>
+          </div>
+          <div id="replay-list" class="list-stack"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Match End Overlay -->
+  <div id="end-overlay" class="overlay" hidden>
+    <div class="card glass" style="max-width:520px">
+      <div class="end-hero">
+        <div id="end-badge" class="end-badge">🏆</div>
+        <h2 id="end-title" class="card-title" style="margin-bottom:6px">Kết thúc trận</h2>
+        <p id="end-reason" class="sub" style="margin-bottom:0"></p>
+        <div id="end-elo" class="elo-badge" hidden></div>
+        <div id="end-brain-note" class="brain-end-note" hidden></div>
+      </div>
+      <div id="end-progress-box" class="end-progress-box" hidden>
+        <div class="end-prog-head">
+          <span id="end-rank-line">Cấp 1 · Tân binh</span>
+          <span id="end-levelup-tag" class="end-levelup-tag" hidden>🎉 LÊN CẤP!</span>
+          <span id="end-xp-gain" style="color:#7df7dc">+0 KN</span>
+        </div>
+        <div class="end-xp-bar"><div id="end-xp-fill" class="end-xp-fill"></div></div>
+        <div class="end-prog-meta">
+          <span id="end-xp-nums">0 / 100 KN</span>
+          <span id="end-streak-line"></span>
+        </div>
+      </div>
+      <div id="end-awards" class="end-awards-grid" hidden>
+        <div class="end-awards-col">
+          <h4 id="end-aw-h0" style="color:#46e2c2">Danh hiệu Đội Đông</h4>
+          <div id="end-aw-0" class="award-list"></div>
+        </div>
+        <div class="end-awards-col">
+          <h4 id="end-aw-h1" style="color:#ff8b62">Danh hiệu Đội Tây</h4>
+          <div id="end-aw-1" class="award-list"></div>
+        </div>
+      </div>
+      <table class="end-table">
+        <thead>
+          <tr><th>Chỉ số</th><th id="end-h0">Đội Đông</th><th id="end-h1">Đội Tây</th></tr>
+        </thead>
+        <tbody id="end-tbody"></tbody>
+      </table>
+      <div class="lobby-actions" style="justify-content:center">
+        <button id="watch-replay-btn" type="button" hidden>🎞 Xem lại trận này</button>
+        <button id="end-train-btn" type="button">🧠 Vào Phòng Luyện AI</button>
+        <button id="rematch-btn" type="button" class="primary">⚔️ Về sảnh Đấu Làng</button>
+        <a class="btn-link" href="/">← Về thế giới chính</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="importmap">{"imports":{"ben-three":"./vendor/three/three.module.js"}}</script>
+<script type="module" src="./duel.mjs"></script>
+</body>
+</html>

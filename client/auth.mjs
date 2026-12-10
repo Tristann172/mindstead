@@ -81,7 +81,10 @@ export function buildSkillPicker(grid, hintEl, initial = 'water', { onChange = n
   return picker;
 }
 
+let selectedMap = "lake";
+export function setAuthMap(mapId) { selectedMap = mapId; }
 async function api(path, body) {
+  path += "?map="+selectedMap;
   const res = await fetch(path, {
     method: body ? 'POST' : 'GET',
     headers: body ? { 'Content-Type': 'application/json' } : {},

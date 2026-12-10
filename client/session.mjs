@@ -4,6 +4,7 @@
 // Both expose the same interface to game.mjs.
 import { createGame, hydrateGame, stepGame, DAY_SECONDS } from '../shared/sim.mjs';
 import { applyCommand, sanitizeCommand, saveableState } from '../shared/commands.mjs';
+import { createTutorialGame, tutorialAgent, reviveTutorialAgent, applyTutorialDemo } from '../shared/tutorial-world.mjs';
 
 const INTERP_DELAY_MS = 150;
 const COMMAND_TIMEOUT_MS = 6000;
@@ -14,8 +15,13 @@ export function isOfflineMode() {
   return globalThis.__MINDSTEAD_OFFLINE__ === true || new URLSearchParams(location.search).has('offline') || location.protocol === 'file:';
 }
 
-export function createSession() {
-  return isOfflineMode() ? new LocalSession() : new RemoteSession(new URLSearchParams(location.search));
+/**
+ * mode: 'village' (Làng thường: máy chủ, hoặc chơi đơn khi offline) hoặc 'tutorial' (làng tập sự riêng,
+ * luôn chạy trong trình duyệt, kể cả khi online). name / skill: tên và nghề nhân vật ở làng tập sự.
+ */
+export function createSession(mapId = "lake", { mode = 'village', name, skill } = {}) {
+  if (mode === 'tutorial') return new TutorialSession(mapId, { name, skill });
+  return isOfflineMode() ? new LocalSession(mapId) : new RemoteSession(new URLSearchParams(location.search), mapId);
 }
 
 class BaseSession {
@@ -50,40 +56,54 @@ class BaseSession {
 // ---------------------------------------------------------------------------
 
 class LocalSession extends BaseSession {
-  static SAVE_KEY = 'ben-suong-survival-v6';
 
-  constructor() {
+  constructor(mapId, opts = {}) {
     super();
+    this.opts = opts;
+    this.saveKey = this.saveKeyFor(mapId);
     this.mode = 'local';
     this.isAdmin = true;
-    this.state = LocalSession.load();
+    this.state = this.load(mapId);
     this.saveTimer = 0;
     this.ready = Promise.resolve();
     this.status = { online: false, players: 1, text: 'Chơi đơn (ngoại tuyến)' };
   }
 
-  static load() {
+  saveKeyFor(mapId) {
+    return mapId === 'valley' ? 'mindstead-valley-v6' : 'ben-suong-survival-v6';
+  }
+
+  freshState(mapId) {
+    return createGame(false, mapId);
+  }
+
+  load(mapId) {
     try {
-      const data = JSON.parse(localStorage.getItem(LocalSession.SAVE_KEY));
-      if (data?.version === 6 && data.state) {
+      const data = JSON.parse(localStorage.getItem(this.saveKey));
+      if (data?.version === 6 && data.state && (data.state.mapId || 'lake') === mapId) {
         const hydrated = hydrateGame(data.state, false);
-        if (hydrated) return hydrated;
+        if (hydrated && this.acceptSaved(hydrated)) return hydrated;
       }
     } catch {
       /* A fresh game still works when browser storage is unavailable. */
     }
-    return createGame(false);
+    return this.freshState(mapId);
   }
 
-  save() {
+  acceptSaved() {
+    return true;
+  }
+
+  save(immediate = false) {
     const persist = () => {
       try {
-        localStorage.setItem(LocalSession.SAVE_KEY, JSON.stringify({ version: 6, state: saveableState(this.state) }));
+        localStorage.setItem(this.saveKey, JSON.stringify({ version: 6, state: saveableState(this.state) }));
       } catch {
         /* Storage can be disabled in private browsing. */
       }
     };
-    if (typeof requestIdleCallback === 'function') requestIdleCallback(persist, { timeout: 1000 });
+    if (immediate) persist();
+    else if (typeof requestIdleCallback === 'function') requestIdleCallback(persist, { timeout: 1000 });
     else setTimeout(persist, 0);
   }
 
@@ -106,7 +126,7 @@ class LocalSession extends BaseSession {
     this.state = result.state;
     if (cmd.type === 'restart') {
       try {
-        localStorage.removeItem(LocalSession.SAVE_KEY);
+        localStorage.removeItem(this.saveKey);
       } catch {}
     }
     return { ok: result.ok, message: result.message };
@@ -115,11 +135,72 @@ class LocalSession extends BaseSession {
 
 // ---------------------------------------------------------------------------
 
+/**
+ * Làng tập sự (chế độ Hướng dẫn): thế giới riêng chạy trong trình duyệt, tách hẳn khỏi Làng thường.
+ * Người chơi có một nhân vật riêng (myAgentId) và không phải admin: chỉ theo dõi / dạy được nhân vật của mình,
+ * giống hệt khi vào làng thật. Lưu riêng theo bản đồ để lần sau học tiếp.
+ */
+class TutorialSession extends LocalSession {
+  constructor(mapId, opts) {
+    super(mapId, opts);
+    this.mode = 'tutorial';
+    this.isAdmin = false;
+    this.isTutorial = true;
+    this.myAgentId = tutorialAgent(this.state)?.id ?? null;
+    this.status = { online: false, players: 1, text: 'Làng tập sự' };
+  }
+
+  saveKeyFor(mapId) {
+    return `mindstead-tutorial-${mapId === 'valley' ? 'valley' : 'lake'}-v1`;
+  }
+
+  freshState(mapId) {
+    return createTutorialGame(mapId, { name: this.opts.name, skill: this.opts.skill });
+  }
+
+  acceptSaved(state) {
+    return Boolean(state.calm && tutorialAgent(state));
+  }
+
+  /** Gọi mỗi khi bước hướng dẫn đang hiện đổi: bật / tắt biến cố mẫu (sương mù, dấu hiệu thiên tai). */
+  setTutorialStep(stepId) {
+    if (applyTutorialDemo(this.state, stepId)) this.save();
+  }
+
+  async send(rawCmd) {
+    const cmd = sanitizeCommand(rawCmd);
+    if (!cmd) return { ok: false, message: 'Lệnh không hợp lệ.' };
+    // Ở làng tập sự chỉ dạy được nhân vật của mình, như ở làng thật.
+    if (cmd.type === 'feedback' && cmd.npc !== this.myAgentId) return { ok: false, message: 'Bạn chỉ dạy được nhân vật của mình.' };
+    if (cmd.type === 'revive') {
+      const npc = reviveTutorialAgent(this.state, cmd.skill);
+      if (!npc) return { ok: false, message: 'Nhân vật của bạn vẫn đang sống.' };
+      this.myAgentId = npc.id;
+      this.save(true);
+      return { ok: true, message: `${npc.name} đã sống lại.` };
+    }
+    if (cmd.type === 'restart') {
+      try { localStorage.removeItem(this.saveKey); } catch {}
+      this.state = this.freshState(this.state.mapId);
+      this.myAgentId = tutorialAgent(this.state)?.id ?? null;
+      return { ok: true, message: 'Làng tập sự mới đã sẵn sàng.' };
+    }
+    const result = await super.send(cmd);
+    this.myAgentId = tutorialAgent(this.state)?.id ?? this.myAgentId;
+    return result;
+  }
+}
+
+// ---------------------------------------------------------------------------
+
 class RemoteSession extends BaseSession {
-  constructor(params) {
+  constructor(params, mapId) {
     super();
     this.mode = 'remote';
     this.url = params.get('server') || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+    const endpoint = new URL(this.url, location.href);
+    endpoint.searchParams.set("map",mapId);
+    this.url = endpoint.href;
     this.adminKey = RemoteSession.takeAdminKey(params);
     this.socket = null;
     this.retryMs = 1000;
@@ -277,7 +358,7 @@ class RemoteSession extends BaseSession {
     this.state.time = (a.time + (timeB - a.time) * k) % DAY_SECONDS;
     this.state.day = k < 1 ? a.day : b.day;
 
-    // Frames list NPCs as [id, x, z, heading, speed, phase, task]; match them by id
+    // Frames list NPCs as [id, x, z, heading, speed, phase, task, lookX, lookZ]; match them by id
     // because agents can join between two frames.
     const byIdA = frameIndex(a);
     const byIdB = frameIndex(b);
@@ -293,6 +374,10 @@ class RemoteSession extends BaseSession {
       npc.moveSpeed = pb[4];
       npc.phase = pb[5];
       npc.task = pb[6];
+      if (pb[7] != null) {
+        npc.lookX = pb[7];
+        npc.lookZ = pb[8];
+      }
     }
     if (b.wolves && this.state.wolves) {
       const wa = new Map((a.wolves || []).map(r => [r[0], r]));

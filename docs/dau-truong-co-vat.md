@@ -1,0 +1,52 @@
+# Đấu Trường Cổ Vật (1v1 đánh tay đôi)
+
+Chế độ đánh nhau nhịp nhanh, 1–3 phút một trận. Người dùng chọn hướng này ở #148 (phương án B, phần A: đấu trường 1v1 + các lối đánh + bộ não đánh nhau). Phần sau: ganh ghét / gây sự trong Làng thường, xếp hạng và bảng xếp hạng, 2v2 / nhiều người.
+
+## Luật
+- Sân có **7 cổ vật**. Đi qua là nhặt. Ai giữ **đủ 7** liên tục 15 giây (Lôi Đài Gió: 10 giây) thì thắng ngay.
+- Trúng đòn từ 12 sát thương trở lên thì rơi 1 cổ vật; Ôm quật làm rơi 2; gục thì rơi hết. Người vừa đánh rơi phải chờ 0,8 giây mới nhặt lại được.
+- Gục: 3 giây sau dậy ở góc mình, đầy máu, được che chắn 1,5 giây.
+- Mang càng nhiều cổ vật càng chậm (3% mỗi cái). Đi lùi chỉ nhanh 70% đi tới.
+- Hết giờ: nhiều cổ vật hơn → hạ đối thủ nhiều lần hơn → còn nhiều máu (%) hơn → hoà.
+- Mỗi người có thể lực 100: ra đòn, né, đỡ đòn đều tốn. Hết thể lực khi đang đỡ thì bị phá thế, choáng 0,7 giây.
+- **Gượng dậy**: khi đối thủ đang giữ đủ 7 cổ vật, mình chạy nhanh hơn 15% (trường `rally` của mỗi đấu sĩ trong state).
+
+## Lối đánh (theo đời thật)
+| Lối | Máu | Tốc độ | Đòn nhẹ | Đòn mạnh | Đặc biệt |
+|---|---|---|---|---|---|
+| 🥊 Đấm bốc | 100 | 6,4 | Đấm thẳng 6, rất nhanh | Đấm móc 15 | Cú nhẹ thứ 3 liên tiếp ×1,5; đỡ chặn 75% |
+| 🤼 Vật | 130 | 5,9 | Xô đẩy 6 | Ôm quật 18, choáng 1 giây | Giảm 15% sát thương; Ôm quật xuyên đỡ, không bị đòn nhẹ cắt ngang, rơi 2 cổ vật |
+| 🗡️ Kiếm | 95 | 5,9 | Chém ngang 9, tầm 2,8 | Đâm thẳng 20, tầm 3,5 | Đỡ đúng lúc (0,2 giây đầu) gạt đòn cận chiến, đối thủ choáng 0,7 giây |
+| 🏹 Cung | 80 | 6,1 | Bắn nhanh 7, tầm 22 | Kéo căng 20, tầm 26 | Đối thủ ở sát thì đòn nhẹ thành Đá đẩy; cột đá chặn tên |
+
+Khắc chế: đỡ chặn đòn đánh (trừ Ôm quật) · Ôm quật thắng người đứng đỡ · né (có lúc bất tử) thắng đòn mạnh chậm · đòn nhẹ cắt ngang đòn mạnh đang vung · đỡ chỉ chặn phía trước, vòng ra sườn là đánh trúng.
+
+## Bản đồ
+- **Sân Đình**: tròn bán kính 20, 4 cột đá, trận 2 phút 30, giữ 15 giây.
+- **Lôi Đài Gió** (nhịp nhanh): bán kính 13, không cột, chạy nhanh ×1,25, hồi chiêu ×0,8, hồi thể lực ×1,3, trận 1 phút 30, giữ 10 giây.
+
+## Bộ não đánh nhau
+Mỗi lối đánh một mạng DQN riêng (`shared/arena-brain.mjs`), 11 hành động: áp sát, lùi, vòng trái/phải, nhặt cổ vật, đòn nhẹ, đòn mạnh, đỡ, né ra, né vào, đứng thở. Chọn lại mỗi 0,15 giây khi rảnh.
+- Luyện: `npm run train:arena -- --style all --matches 200` (hoặc nhấp đúp `Luyen-Nao-Dau-Truong.bat`). Lưu ở `data/arena-brains/<lối>.json`, kèm điểm chấm. Chạy lại là luyện tiếp; `--fresh` để luyện lại từ đầu.
+- Luyện trên GitHub: workflow `Luyện não Đấu Trường` (`.github/workflows/arena-train.yml`), chạy tay ở tab Actions hoặc push lên `collab` với `[nao]` trong tin commit. Mỗi lối một máy, mặc định 1500 trận, luyện tiếp từ lần chạy thành công trước. Tải artifact `nao-dau-truong`, giải nén vào `data/arena-brains/`, khởi động lại máy chủ.
+- Máy chủ chỉ dùng não khi điểm không thấp hơn luật đơn giản quá 2 điểm phần trăm; còn không thì máy đánh bằng luật đơn giản.
+- Người chơi bật "đánh thay" thì não của lối đánh mình điều khiển nhân vật; bấm di chuyển hay ra đòn là tự tắt.
+
+## Bot riêng của người chơi (`shared/arena-mybot.mjs`)
+Mỗi người một bot: một lối đánh + một não DQN riêng (ban đầu chép não chung của lối đó). Bot chỉ có **30 buổi tập**, nên phải chọn dạy gì. Buổi tập ngắn hơn 20 giây (thoát sớm) không tính, bot không đổi. Muốn dạy lại thì "làm lại bot" (xoá bot, lấy lại đủ lượt).
+- **Dạy theo tay** (`copy`): mình đánh với máy bằng lối của bot; bot ghi lại mình làm gì (đi, né, đỡ, ra đòn) rồi bắt chước.
+- **Đấu tập** (`spar`): mình đánh với bot của mình; bot học tăng cường ngay trong trận.
+- **Tự luyện** (`drill`): bot tự đánh 6 trận với máy lối mình chọn, ở nền trên máy chủ.
+- Mỗi buổi chọn **bài tập**: Cân bằng / Tấn công / Phòng thủ / Săn cổ vật (đổi cách chấm thưởng → bot có tính cách khác).
+- Người khác chọn đấu với bot của mình (`vsBot` + `botOwner`); bot ghi thắng / thua. Bật "đánh thay" thì dùng bot riêng nếu cùng lối đánh.
+- Lưu ở `data/arena-bots/<id người chơi>.json`. API: GET `/api/arena/bot`, GET `/api/arena/bots`, POST `/api/arena/bot/{create,rename,reset,drill}`.
+
+## Cân bằng (luật đơn giản đấu nhau, 12 trận mỗi lối, xem `npm test`, mục "cân bằng lối đánh")
+Sân Đình: Đấm bốc 50%, Vật 42%, Kiếm 42%, Cung 67%. Lôi Đài Gió: 42%, 42%, 58%, 58%. Đa số trận kết thúc vì có người giữ đủ 7 cổ vật.
+Xem nhanh nhiều trận hơn: `npm run sim:arena -- --matches 20`.
+
+## Mã nguồn
+- Luật: `shared/arena.mjs` · Não: `shared/arena-brain.mjs` · Máy chủ: `server/arena-room.mjs` (WebSocket `/arena`, API `/api/arena/info`)
+- Bot riêng: `shared/arena-mybot.mjs`
+- Công cụ: `tools/arena-train.mjs`, `tools/arena-sim.mjs` · Test: `test/arena.test.mjs`, `test/arena-room.test.mjs`, `test/arena-mybot.test.mjs`
+- Giao diện (agy): `client/arena.html` + script riêng.

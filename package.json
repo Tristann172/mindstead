@@ -11,10 +11,17 @@
     "start": "node server/index.mjs",
     "dev": "node --watch-path=server --watch-path=shared server/index.mjs",
     "build:model": "node tools/lake-model/build.mjs",
+    "build:forest": "node tools/forest-model/build.mjs",
     "build:play": "node tools/build-play.mjs",
     "build:exe": "node tools/build-exe.mjs",
     "build": "npm run build:model && npm run build:play",
-    "test": "node --test test/"
+    "test": "node --test test/",
+    "sim:duel": "node tools/duel-sim.mjs",
+    "train:duel": "node tools/duel-train.mjs",
+    "sim:arena": "node tools/arena-sim.mjs",
+    "train:arena": "node tools/arena-train.mjs",
+    "check:map":"node tools/map-check.mjs",
+    "sim:world": "node tools/overnight-sim.mjs"
   },
   "dependencies": {
     "ws": "^8.18.0"

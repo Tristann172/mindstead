@@ -25,14 +25,14 @@ const RATE_WINDOW_MS = 10_000;
 const RATE_MAX = 40;
 
 export class Room {
-  constructor({ saveFile }) {
+  constructor({ saveFile, mapId = "lake" }) {
     this.saveFile = saveFile;
     this.bestModelFile = join(dirname(saveFile), 'best-model.json');
     this.playerModelsFile = join(dirname(saveFile), 'player-models.json');
     this.savedBestModel = null; // the record brain last written to bestModelFile
     this.playerModels = {}; // { [accountId]: { [skill]: snapshot } }
     this.playerModelsDirty = false;
-    this.state = createGame(false);
+    this.state = createGame(false, mapId);
     this.players = new Map(); // socket -> player
     this.feedbackAt = new Map(); // account id -> last feedback time (shared by all tabs of that account)
     this.gameOverAt = 0;

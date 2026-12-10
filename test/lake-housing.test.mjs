@@ -6,13 +6,13 @@ import { decodeHouseModel } from '../client/house-glb.mjs';
 import { MAP_SOLIDS } from '../shared/map-solids.mjs';
 import { YARD_HOUSES } from '../shared/yard-house-variants.mjs';
 import {
-  BUILDABLE_PLOTS, HOUSE_BUILD_SECONDS, HOUSE_LEVELS, HOUSE_PLOTS, HOUSE_SITE, INCIDENT_DEFS, NODES, PLOT_SIZE, WORLD_RADIUS,
+  BUILDABLE_PLOTS, HOUSE_BUILD_SECONDS, HOUSE_LEVELS, HOUSE_PLOTS, HOUSE_SITE, INCIDENT_DEFS, NODES, LAKE_PLOT_SIZE, WORLD_RADIUS,
   canBuildOnPlot, canNpcStep, canWalk, createGame, findPath, getTerrainAt, houseDesignForPlot, houseLevel, housePos,
   hydrateGame, lakeAt, plotFitsLand, plotPrice, stepGame,
 } from '../shared/sim.mjs';
 
 test('the resized plots are dry, separated, and reachable from camp', () => {
-  const half = PLOT_SIZE / 2;
+  const half = LAKE_PLOT_SIZE / 2;
   assert.deepEqual(BUILDABLE_PLOTS, HOUSE_PLOTS);
   assert.ok(new Set(HOUSE_PLOTS.map(p => p.yaw)).size > 12);
   assert.equal(HOUSE_PLOTS.length, 24);
@@ -27,7 +27,7 @@ test('the resized plots are dry, separated, and reachable from camp', () => {
       assert.ok(Math.abs(n.x - plot.x) > half + 1 || Math.abs(n.z - plot.z) > half + 1, `plot ${plot.id} overlaps ${n.id}`);
     }
     for (const other of HOUSE_PLOTS.slice(plot.id + 1)) {
-      assert.ok(Math.abs(plot.x - other.x) >= PLOT_SIZE + 5 || Math.abs(plot.z - other.z) >= PLOT_SIZE + 5);
+      assert.ok(Math.abs(plot.x - other.x) >= LAKE_PLOT_SIZE + 5 || Math.abs(plot.z - other.z) >= LAKE_PLOT_SIZE + 5);
     }
     const entry = housePos(plot);
     const route = findPath(null, 0, 0, entry.x, entry.z, plot.id);
@@ -79,7 +79,7 @@ test('the fitted house and its free-standing stone gate fit the lot', () => {
   const length = bytes.readUInt32LE(12);
   const doc = JSON.parse(bytes.toString('utf8', 20, 20 + length));
   const bounds = node => doc.meshes[node.mesh].primitives.map(p => doc.accessors[p.attributes.POSITION]);
-  const half = PLOT_SIZE / 2;
+  const half = LAKE_PLOT_SIZE / 2;
   for (const node of doc.nodes.filter(node => node.mesh !== undefined)) {
     const [dx, , dz] = node.translation ?? [0, 0, 0];
     for (const { min, max } of bounds(node)) {
@@ -104,7 +104,7 @@ test('the largest catalog footprint fits within a lot at every allowed heading',
     for (const { yaw } of HOUSE_PLOTS) {
       group.rotation.y = yaw;
       const { min, max } = new THREE.Box3().setFromObject(group);
-      assert.ok(Math.max(-min.x, -min.z, max.x, max.z) < PLOT_SIZE / 2, spec.id);
+      assert.ok(Math.max(-min.x, -min.z, max.x, max.z) < LAKE_PLOT_SIZE / 2, spec.id);
     }
   }
 });

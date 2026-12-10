@@ -178,6 +178,9 @@ export function motionFrame(state) {
       Math.round((n.moveSpeed ?? 0) * 100) / 100,
       n.phase,
       n.task,
+      // Point the NPC is heading to (walking, ~4.5 ahead on its path) or working at; null if unknown.
+      n.lookX ?? null,
+      n.lookZ ?? null,
     ]),
     // Wolves as [id, x, z, heading, speed].
     wolves: (state.wolves || []).map(w => [w.id, Math.round(w.x * 100) / 100, Math.round(w.z * 100) / 100, Math.round(w.heading * 1000) / 1000, Math.round((w.moveSpeed ?? 0) * 100) / 100]),

@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mindstead · Phòng Xem Trước 3D</title>
+<link rel="icon" href="data:,">
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#131d19;color:#f3ead6;font:13px/1.35 system-ui,sans-serif}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab}
+  canvas:active{cursor:grabbing}
+  .panel{position:absolute;top:10px;left:10px;right:10px;z-index:20;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+  .bar{display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:7px 10px;border-radius:10px;background:rgba(14,24,20,0.82);backdrop-filter:blur(8px);border:1px solid rgba(116,144,121,0.45);pointer-events:auto;max-width:fit-content}
+  .bar strong{color:#f4ce90;margin-right:4px}
+  button{font:inherit;font-size:12px;color:#f3ead6;background:rgba(28,44,36,0.9);border:1px solid rgba(124,152,130,0.55);border-radius:7px;padding:5px 9px;cursor:pointer}
+  button:hover{background:rgba(52,78,62,0.95);border-color:#e5bf7d}
+  button.on{background:rgba(116,62,38,0.95);border-color:#f4b37a;color:#fff2d6}
+  .note{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:20;padding:5px 12px;border-radius:999px;background:rgba(14,24,20,0.8);border:1px solid rgba(116,144,121,0.4);font-size:12px;color:#cfe2d4;pointer-events:none;text-align:center}
+  #loading{position:absolute;inset:0;display:grid;place-items:center;background:#14201ce8;z-index:30;font-size:15px}
+  #loading[hidden]{display:none}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="loading">Đang dựng phòng xem trước 3D (không ảnh hưởng server thật)…</div>
+<div class="panel">
+  <div class="bar" id="cam-bar">
+    <strong>🎥 Góc nhìn 3D:</strong>
+    <button type="button" data-cam="overview">Toàn cảnh 7 đặc quyền</button>
+    <button type="button" data-cam="water">💧 Giếng nhà</button>
+    <button type="button" data-cam="food">🍎 Cây quả nhà</button>
+    <button type="button" data-cam="wood">🪵 Lò đốt than</button>
+    <button type="button" data-cam="reeds">🎣 Giàn phơi cá</button>
+    <button type="button" data-cam="herbs">🏥 Trạm xá &amp; Kệ thuốc</button>
+    <button type="button" data-cam="relic">🏺 Đài Cổ Vật</button>
+    <button type="button" data-cam="support">🤝 Cột cờ &amp; Cứu hộ</button>
+    <button type="button" data-cam="vault">🗿 Bảo Tháp &amp; Trang bị</button>
+    <button type="button" data-cam="lake">🎣 Bến câu Bờ Hồ</button>
+  </div>
+  <div class="bar" id="fx-bar">
+    <strong>✨ Hiệu ứng &amp; Thiên tai:</strong>
+    <button type="button" data-burst="rescue">🤝 Nổ sóng Cứu hộ</button>
+    <button type="button" data-burst="cure">💚 Nổ sóng Khỏi bệnh</button>
+    <button type="button" data-burst="amulet">🛡 Vỡ Bùa Hộ Mệnh</button>
+    <span style="opacity:.4">|</span>
+    <button type="button" data-dis="winter">❄️ Mùa Đông</button>
+    <button type="button" data-dis="wildfire">🔥 Cháy Rừng Bắc</button>
+    <button type="button" data-dis="flood">🌊 Lũ Lụt Xóm Bến Nước</button>
+    <button type="button" data-dis="blight">🥀 Mất Mùa</button>
+    <button type="button" data-dis="plague">🤒 Dịch Bệnh</button>
+    <button type="button" data-dis="clear">☀ Trời yên</button>
+    <button type="button" id="toggle-night">🌙 Đêm / Ngày</button>
+  </div>
+</div>
+<div class="note">Kéo chuột xoay · Lăn chuột zoom · WASD di chuyển · Chế độ xem thử độc lập (không đụng server live)</div>
+<script type="importmap">{"imports":{"ben-three":"./vendor/three/three.module.js"}}</script>
+<script type="module">
+import { createWorld } from './world.mjs';
+import { createGame, HOUSE_PLOTS, DAY_SECONDS, triggerDisaster, WILDFIRE_ZONES } from '../shared/sim.mjs';
+
+const state = createGame(false);
+state.time = DAY_SECONDS * 0.35; // bright late morning
+
+// Assign 7 master villagers (one per trade) onto 7 central plots so all 7 perks + Vault + gear are side-by-side!
+const showcaseSkills = ['water', 'food', 'wood', 'reeds', 'herbs', 'relic', 'support'];
+const plotBySkill = {};
+const npcBySkill = {};
+showcaseSkills.forEach((sk, i) => {
+  const npc = state.npcs[i];
+  const plot = HOUSE_PLOTS[i];
+  npc.skill = sk;
+  npc.mastery = 450; // 🥇 Thợ cả -> unlocks trade perk!
+  npc.shelter = 75;  // House level 3
+  npc.plotId = plot.id;
+  npc.hasHearth = true;
+  npc.hasGarden = i % 2 === 0;
+  npc.hasVault = true;  // 🗿 Bảo Tháp Giữ Kho
+  npc.hasBag = true;    // 🎒 Túi hành trang
+  npc.hasAmulet = true; // 🛡 Bùa Hộ Mệnh
+  npc.dead = false;
+  npc.energy = 85;
+  npc.x = plot.x + 1.1;
+  npc.z = plot.z + 2.4;
+  npc.heading = Math.PI * 0.35;
+  npc.phase = 'idle';
+  plotBySkill[sk] = plot;
+  npcBySkill[sk] = npc;
+});
+
+// Put NPC #7 as an exhausted ally being rescued by the Support master right in front of the Support house!
+const ally = state.npcs[7];
+const sup = npcBySkill.support;
+const supPlot = plotBySkill.support;
+ally.dead = false;
+ally.energy = 18;
+ally.hasBag = true;
+ally.x = supPlot.x - 1.5;
+ally.z = supPlot.z + 3.2;
+ally.heading = 0;
+sup.x = supPlot.x + 1.8;
+sup.z = supPlot.z + 3.0;
+sup.heading = Math.PI;
+sup.task = `assist:${ally.id}`;
+sup.phase = 'work';
+
+// Put NPC #8 as a sick patient being treated at the Master Healer's 🏥 Trạm xá!
+const pat = state.npcs[8];
+const doc = npcBySkill.herbs;
+const docPlot = plotBySkill.herbs;
+pat.dead = false;
+pat.sick = { remaining: 2400, selfCureLeft: 0 };
+pat.hasBag = true;
+pat.x = docPlot.x - 1.1;
+pat.z = docPlot.z + 2.6;
+doc.x = docPlot.x + 0.9;
+doc.z = docPlot.z + 2.6;
+doc.heading = Math.PI;
+state.clinicRequests = [{ id: 1, patientId: pat.id, patientName: pat.name, doctorId: doc.id, doctorName: doc.name, accepted: true, progress: 12, mode: 'herbs_coins', herbs: 2, coins: 7, declinedBy: [] }];
+doc.task = 'clinic:1';
+doc.phase = 'work';
+
+const world = await createWorld(document.querySelector('#scene'), {});
+document.querySelector('#loading').hidden = true;
+
+const focusPlot = (sk, dist = 12, yaw = 0.45) => {
+  const p = plotBySkill[sk];
+  world.setView({ x: p.x, z: p.z, dist, pitch: 0.46, yaw });
+};
+focusPlot('water', 22, 0.2);
+
+document.querySelector('#cam-bar').addEventListener('click', e => {
+  const b = e.target.closest('button[data-cam]');
+  if (!b) return;
+  const k = b.dataset.cam;
+  if (k === 'overview') world.setView({ x: 0, z: 0, dist: 38, pitch: 0.56, yaw: 0.1 });
+  else if (k === 'vault') focusPlot('relic', 10, -0.55);
+  else if (k === 'lake') world.setView({ x: 10.4, z: 9.6, dist: 11, pitch: 0.48, yaw: -0.7 });
+  else if (plotBySkill[k]) focusPlot(k, 11, k === 'support' || k === 'herbs' ? 0.25 : 0.6);
+});
+
+const fxButtons = [...document.querySelectorAll('#fx-bar button[data-dis]')];
+const syncDisButtons = () => {
+  for (const b of fxButtons) {
+    const k = b.dataset.dis;
+    const on = k !== 'clear' && Boolean(state.disasters?.active?.[k]?.remaining > 0);
+    b.classList.toggle('on', on);
+  }
+};
+
+document.querySelector('#fx-bar').addEventListener('click', e => {
+  const burst = e.target.closest('button[data-burst]')?.dataset.burst;
+  if (burst === 'rescue') {
+    ally.rescuedUntil = (ally.rescuedUntil || 0) + 100;
+    focusPlot('support', 12, 0.25);
+    return;
+  }
+  if (burst === 'cure') {
+    pat.sick = null;
+    focusPlot('herbs', 12, 0.25);
+    setTimeout(() => { pat.sick = { remaining: 2400, selfCureLeft: 0 }; }, 1800);
+    return;
+  }
+  if (burst === 'amulet') {
+    const r = npcBySkill.relic;
+    r.hasAmulet = false;
+    focusPlot('relic', 11, 0.25);
+    setTimeout(() => { r.hasAmulet = true; }, 2200);
+    return;
+  }
+  const dis = e.target.closest('button[data-dis]')?.dataset.dis;
+  if (!dis) return;
+  if (dis === 'clear') {
+    triggerDisaster(state, 'clear');
+    syncDisButtons();
+    return;
+  }
+  if (dis === 'wildfire') {
+    triggerDisaster(state, 'wildfire', { zone: 'north' });
+    world.setView({ x: 0, z: -48, dist: 34, pitch: 0.52, yaw: 0 });
+  } else if (dis === 'flood') {
+    triggerDisaster(state, 'flood');
+    world.setView({ x: -1, z: 30, dist: 34, pitch: 0.52, yaw: 0 });
+  } else if (dis === 'blight') {
+    triggerDisaster(state, 'blight');
+    focusPlot('food', 14, 0.4);
+  } else if (dis === 'plague') {
+    triggerDisaster(state, 'plague');
+    focusPlot('herbs', 14, 0.25);
+  } else if (dis === 'winter') {
+    triggerDisaster(state, 'winter');
+    world.setView({ x: 0, z: 0, dist: 32, pitch: 0.45, yaw: 0.2 });
+  }
+  syncDisButtons();
+});
+
+let isNight = false;
+document.querySelector('#toggle-night').addEventListener('click', () => {
+  isNight = !isNight;
+  state.time = isNight ? DAY_SECONDS * 0.85 : DAY_SECONDS * 0.35;
+});
+
+const keys = new Set();
+window.addEventListener('keydown', e => keys.add(e.key.toLowerCase()));
+window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+
+let prev = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - prev) / 1000);
+  prev = now;
+  const fwd = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
+  const right = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+  if (fwd || right) world.panCamera(fwd, right, dt);
+  world.render(state, dt);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
