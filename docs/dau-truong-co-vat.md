@@ -11,6 +11,16 @@ Chế độ đánh nhau nhịp nhanh, 1–3 phút một trận. Người dùng c
 - Mỗi người có thể lực 100: ra đòn, né, đỡ đòn đều tốn. Hết thể lực khi đang đỡ thì bị phá thế, choáng 0,7 giây.
 - **Gượng dậy**: khi đối thủ đang giữ đủ 7 cổ vật, mình chạy nhanh hơn 15% (trường `rally` của mỗi đấu sĩ trong state).
 
+## Hệ võ hiệp (12/2026, người dùng yêu cầu ở #181: đánh kiểu game võ hiệp, có hệ võ học và binh khí)
+- **Hai binh khí**: binh khí chính = lối đánh (quyết định máu, giáp, não máy); binh khí phụ chọn tự do (`weapon2` trong tin hello, mặc định: Đấm bốc → Song đao, Vật → Thương, Kiếm → Thương, Cung → Song đao). Phím đổi binh khí (`act: 'swap'`, hồi 1 giây). Đổi lúc đang hồi đòn thì huỷ thời gian hồi; đổi giữa chuỗi đòn nhẹ thì đòn kế tiếp ×1,3 sát thương, ×1,5 phá thế ("chuyển binh liên chiêu").
+- **Chuỗi đòn nhẹ**: mỗi binh khí một nhịp (`chain`), cú cuối mạnh nhất (Song đao 4 cú, cú cuối ×1,8).
+- **Võ học** (`act: 'skill'`, hồi riêng từng binh khí): Liên Hoàn Quyền (lao tới đấm 3 cú), Thiết Sơn Kháo (húc vai, không bị đòn nhẹ cắt, phá thế 50), Kiếm Khí (luồng khí bay 11 m), Tam Liên Tiễn (3 mũi xoè), Loạn Hoa Trảm (lao tới chém 4 nhát), Hồi Mã Thương (quét tròn hất văng).
+- **Khí công** chung (`act: 'art'`): Thái Cực Chưởng, đỏ (không đỡ / gạt được), phá thế 55, hồi 14 giây.
+- **Thế** (`poise`, 100): trúng đòn / đỡ đòn / bị gạt đều mất thế; 1,5 giây không mất thế thì hồi 22/giây. Hết thế → **vỡ thế** (choáng 1,6 giây). Đòn đầu tiên trúng người vỡ thế là **Kết liễu**: ×1,8 sát thương, rơi 2 cổ vật.
+- **Gạt đòn** (mọi binh khí): giơ đỡ trong 0,18 giây trước khi đòn cận chiến tới (Kiếm: 0,25 giây) → không mất máu, người đánh khựng 0,35 giây (Kiếm gạt: 0,7) và mất 30 thế (đòn vàng: 50).
+- **Đòn sáng**: đỏ = không đỡ được, phải né (Ôm quật, Thái Cực Chưởng); vàng = đòn nặng cận chiến (đòn mạnh, võ học), gạt được và gạt thì phá thế nhiều.
+- Não máy phiên bản 3 (14 hành động: thêm võ học, khí công, đổi binh khí; đầu vào thêm binh khí, thế, chiêu sẵn sàng, đòn đỏ / vàng). Bot riêng phiên bản 3: bot cũ được thay não, trả lại đủ lượt học.
+
 ## Lối đánh (theo đời thật)
 | Lối | Máu | Tốc độ | Đòn nhẹ | Đòn mạnh | Đặc biệt |
 |---|---|---|---|---|---|

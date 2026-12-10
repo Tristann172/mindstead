@@ -20,7 +20,7 @@ import {
   featuresOf, maskOf, nearestRelic, newArenaBrain, createArenaController, playArenaMatch,
 } from './arena-brain.mjs';
 
-export const MYBOT_VERSION = 2;
+export const MYBOT_VERSION = 3; // 3: hệ võ hiệp (võ học, khí công, đổi binh khí, thế)
 export const LESSON_LIMIT = 30;
 export const DRILL_MATCHES = 6;
 export const MIN_LESSON_SECONDS = 20; // buổi tập ngắn hơn chừng này (thoát sớm) thì không tính, bot không đổi
@@ -175,7 +175,7 @@ export function createTeachRecorder(side, { every = 0.15, cap = 4000 } = {}) {
       const f = state.fighters[side];
       if (state.finished || isBusy(f)) { prev = null; return; }
       clock += TICK_SECONDS;
-      prev = { x: featuresOf(state, f), mask: maskOf(state, f), act: f.act };
+      prev = { x: featuresOf(state, f), mask: maskOf(state, f), act: f.act, weapon: f.weapon };
       moveT -= TICK_SECONDS;
       if (moveT <= 0) {
         moveT = every;
@@ -185,10 +185,13 @@ export function createTeachRecorder(side, { every = 0.15, cap = 4000 } = {}) {
     after(state) {
       const f = state.fighters[side];
       const a = f.act;
+      if (prev && f.weapon !== prev.weapon) { push(prev.x, A.swap, prev.mask); prev = null; return; }
       if (!prev || !a || a === prev.act || a.age > TICK_SECONDS * 1.5) return;
       let action = null;
       if (a.kind === 'light' || a.kind === 'kick') action = A.light;
       else if (a.kind === 'heavy') action = A.heavy;
+      else if (a.kind === 'skill') action = A.skill;
+      else if (a.kind === 'art') action = A.art;
       else if (a.kind === 'dodge') {
         const foe = foeOf(state, f);
         const df = dist(f, foe) || 1;

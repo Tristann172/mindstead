@@ -13,21 +13,22 @@
 // Dùng sau này cho "gây sự" trong Làng thường: dân làng chọn gây sự thì chuyển sang não đánh nhau của lối đánh hợp nghề.
 import { createBrain, predictQ, remember, imitateSoftmax, serializeBrain, deserializeBrain } from './dqn.mjs';
 import {
-  STYLES, STYLE_IDS, RELIC_COUNT, STAMINA_MAX, TICK_SECONDS, FIGHTER_R,
-  mapOf, foeOf, dist, canDo, moveFor, isInvuln, isBusy, createArena, stepArena, applyArenaInput, leaderOf,
+  STYLES, STYLE_IDS, WEAPONS, WEAPON_IDS, RELIC_COUNT, STAMINA_MAX, POISE_MAX, TICK_SECONDS, FIGHTER_R, ART,
+  mapOf, foeOf, dist, canDo, moveFor, weaponOf, isInvuln, isBusy, createArena, stepArena, applyArenaInput, leaderOf,
 } from './arena.mjs';
 
-export const ARENA_BRAIN_VERSION = 2;
+export const ARENA_BRAIN_VERSION = 3;
 export const DECIDE_SECONDS = 0.15;
-export const ARENA_ACTIONS = ['approach', 'retreat', 'strafeL', 'strafeR', 'relic', 'light', 'heavy', 'block', 'dodgeOut', 'dodgeIn', 'wait'];
+export const ARENA_ACTIONS = ['approach', 'retreat', 'strafeL', 'strafeR', 'relic', 'light', 'heavy', 'block', 'dodgeOut', 'dodgeIn', 'wait', 'skill', 'art', 'swap'];
 export const ACTION_LABELS = {
   approach: 'Áp sát', retreat: 'Lùi', strafeL: 'Vòng trái', strafeR: 'Vòng phải', relic: 'Nhặt cổ vật',
   light: 'Đòn nhẹ', heavy: 'Đòn mạnh', block: 'Đỡ', dodgeOut: 'Né ra', dodgeIn: 'Né vào', wait: 'Đứng thở',
+  skill: 'Võ học', art: 'Khí công', swap: 'Đổi binh khí',
 };
 const A = Object.fromEntries(ARENA_ACTIONS.map((a, i) => [a, i]));
 export const N_ACTIONS = ARENA_ACTIONS.length;
 
-const ACT_STATES = ['none', 'block', 'dodge', 'stun', 'windup', 'recover'];
+const ACT_STATES = ['none', 'block', 'dodge', 'stun', 'windup', 'active', 'recover'];
 const actState = f => (!f.act ? 'none' : f.act.kind === 'block' || f.act.kind === 'dodge' || f.act.kind === 'stun' ? f.act.kind : f.act.phase);
 const onehot = (list, v) => list.map(k => (k === v ? 1 : 0));
 
@@ -67,7 +68,8 @@ function nearestPillar(state, f) {
   return best;
 }
 
-const reachOf = move => (move.ranged ? move.range : move.range + FIGHTER_R);
+const reachOf = move => (move.ranged ? move.range : move.range + FIGHTER_R + (move.dash || 0));
+const otherWeapon = f => f.weapons[f.weapons[0] === f.weapon ? 1 : 0];
 
 export function featuresOf(state, f) {
   const foe = foeOf(state, f);
@@ -79,7 +81,8 @@ export function featuresOf(state, f) {
   const toMe = Math.atan2(f.x - foe.x, f.z - foe.z);
   const light = moveFor(state, f, 'light'), heavy = moveFor(state, f, 'heavy');
   const foeLight = moveFor(state, foe, 'light');
-  const S = STYLES[f.style];
+  const S = weaponOf(f);
+  const skill = moveFor(state, f, 'skill');
   const rel = nearestRelic(state, f);
   const arrow = incomingArrow(state, f);
   const pillar = nearestPillar(state, f);
@@ -106,10 +109,16 @@ export function featuresOf(state, f) {
     ...onehot(STYLE_IDS, foe.style),
     arrow ? 1 : 0, arrow ? Math.min(1, arrow.eta) : 1,
     pillar ? ((pillar.x - f.x) * m) / R : 0, pillar ? ((pillar.z - f.z) * m) / R : 0,
-    S.combo ? (f.comboT > 0 ? (f.combo % S.combo.every) / S.combo.every : 0) : 0,
+    S.chain && f.comboT > 0 ? (f.combo % S.chain.length) / S.chain.length : 0,
     // Nhiệm vụ: nếu hết giờ bây giờ thì ai thắng, chênh cổ vật, đối thủ sắp giữ đủ 7 (phải đánh ngay), mình đang ở tầm đánh hợp lối.
     ...missionOf(state, f, foe, d, light),
     ...onehot(STYLE_IDS, f.style),
+    // Võ hiệp: binh khí đang cầm / binh khí kia / binh khí đối thủ, thế hai bên, chiêu sẵn sàng, đòn sáng đỏ / vàng.
+    ...onehot(WEAPON_IDS, f.weapon), ...onehot(WEAPON_IDS, otherWeapon(f)), ...onehot(WEAPON_IDS, foe.weapon),
+    f.poise / POISE_MAX, foe.poise / POISE_MAX, f.broken > 0 ? 1 : 0, foe.broken > 0 ? 1 : 0,
+    canDo(state, f, 'skill') ? 1 : 0, canDo(state, f, 'art') ? 1 : 0, canDo(state, f, 'swap') ? 1 : 0,
+    d <= reachOf(skill) ? 1 : 0, d <= reachOf(ART) ? 1 : 0,
+    fa?.glow === 'red' ? 1 : 0, fa?.glow === 'gold' ? 1 : 0, f.swapBonus > 0 ? 1 : 0,
   ];
 }
 
@@ -137,6 +146,7 @@ export function maskOf(state, f) {
   return ARENA_ACTIONS.map(a => {
     if (a === 'light') return canLight;
     if (a === 'heavy') return canHeavy;
+    if (a === 'skill' || a === 'art' || a === 'swap') return canDo(state, f, a);
     if (a === 'dodgeOut' || a === 'dodgeIn') return canDodge;
     if (a === 'relic') return hasRelic;
     return true;
@@ -172,7 +182,9 @@ export function actionInput(state, f, action, press = true) {
       break;
     }
     case 'light':
-    case 'heavy': {
+    case 'heavy':
+    case 'skill':
+    case 'art': {
       const kind = ARENA_ACTIONS[action];
       const mv = moveFor(state, f, kind);
       if (!mv.ranged && !foe.ko && dist(f, foe) > reachOf(mv) * 0.9) m = u;
@@ -182,6 +194,7 @@ export function actionInput(state, f, action, press = true) {
     case 'block': block = true; break;
     case 'dodgeOut': m = unit(-u.x + side.x * 0.6 + inward.x * 1.5, -u.z + side.z * 0.6 + inward.z * 1.5); if (press) act = 'dodge'; break;
     case 'dodgeIn': m = u; if (press) act = 'dodge'; break;
+    case 'swap': if (press) act = 'swap'; break;
     default: break;
   }
   return { mx: m.x, mz: m.z, act, block };
@@ -193,7 +206,7 @@ export function actionInput(state, f, action, press = true) {
  */
 export function heuristicAction(state, f, rand = Math.random) {
   const foe = foeOf(state, f);
-  const S = STYLES[f.style];
+  const W = weaponOf(f);
   const mask = maskOf(state, f);
   const pick = (...names) => {
     for (const n of names) if (mask[A[n]]) return A[n];
@@ -204,18 +217,29 @@ export function heuristicAction(state, f, rand = Math.random) {
   if (foe.ko) return rel ? A.relic : A.wait;
   const d = dist(f, foe);
   const fa = foe.act;
+  const bow = Boolean(W.light.ranged);
+  const other = otherWeapon(f);
+  const otherBow = other === 'archer';
 
-  // 1. Đối thủ đang vung đòn và mình trong tầm: né / đỡ.
+  // 0. Đối thủ vỡ thế: lao vào Kết liễu.
+  if (foe.broken > 0 && !isInvuln(foe)) {
+    if (bow && d < 8) return pick('heavy', 'light');
+    if (d <= reachOf(moveFor(state, f, 'heavy')) + 0.3) return pick('heavy', 'light');
+    return pick('dodgeIn', 'approach');
+  }
+
+  // 1. Đối thủ đang vung đòn và mình trong tầm: né / đỡ / gạt.
   // Không phải lúc nào cũng kịp phản ứng (như người thật): 70%.
-  if (fa && fa.phase === 'windup' && fa.move && !fa.move.ranged && d <= reachOf(fa.move) + 1.2 && rand() < 0.7) {
-    if (fa.move.unblockable || fa.kind === 'heavy') return pick('dodgeOut', 'retreat');
-    if (f.style === 'sword') return pick('block');
+  if (fa && (fa.phase === 'windup' || fa.phase === 'active') && fa.move && !fa.move.ranged && d <= reachOf(fa.move) + 1.2 && rand() < 0.7) {
+    if (fa.glow === 'red') return pick('dodgeOut', 'retreat');
+    if (fa.glow === 'gold') return rand() < (W.parry ? 0.75 : 0.5) ? A.block : pick('dodgeOut', 'block');
+    if (W.parry) return pick('block');
     return rand() < 0.6 ? A.block : pick('dodgeOut', 'block');
   }
   // 2. Mũi tên sắp tới: người cận chiến né lao vào (lúc né không trúng tên) hoặc cứ áp sát; người bắn cung thì vòng sang bên.
   const arrow = incomingArrow(state, f);
   if (arrow && arrow.eta < 0.5) {
-    if (f.style !== 'archer') return rand() < 0.5 ? pick('dodgeIn', 'approach') : rand() < 0.3 ? A[strafe()] : A.approach;
+    if (!bow) return rand() < 0.5 ? pick('dodgeIn', 'approach') : rand() < 0.3 ? A[strafe()] : A.approach;
     return rand() < 0.35 ? pick('dodgeOut', strafe()) : A[strafe()];
   }
 
@@ -228,30 +252,51 @@ export function heuristicAction(state, f, rand = Math.random) {
     return d < 6 ? A.retreat : A[strafe()];
   }
 
-  if (f.style === 'archer') {
+  // 5. Đổi binh khí hợp khoảng cách: Cung bị áp sát thì rút đao; cầm đao mà đối thủ chạy xa thì lại lấy cung.
+  if (mask[A.swap]) {
+    if (bow && d < 3 && rand() < 0.6) return A.swap;
+    if (otherBow && d > 8 && rand() < 0.5) return A.swap;
+    // Chuyển binh liên chiêu: vừa xong chuỗi đòn nhẹ thì đổi binh khí để đòn sau mạnh hơn.
+    if (!bow && !otherBow && f.comboT > 0 && f.combo >= 2 && rand() < 0.35) return A.swap;
+    // Đối thủ đứng ngoài tầm binh khí đang cầm mà vừa tầm binh khí kia (vd cầm đao, đối thủ ở tầm thương): đổi.
+    if (!bow && !otherBow) {
+      const myReach = reachOf(W.light), otherReach = reachOf(WEAPONS[other].light);
+      if (d > myReach && d <= otherReach && rand() < 0.4) return A.swap;
+      if (d < 1.6 && otherReach < myReach && rand() < 0.25) return A.swap;
+    }
+  }
+
+  // 6. Khí công: phá người đang đứng đỡ hoặc sắp vỡ thế.
+  if (mask[A.art] && d <= reachOf(ART) && (fa?.kind === 'block' || foe.poise < 50) && rand() < 0.6) return A.art;
+
+  if (bow) {
     if (d < 2.4) return rand() < 0.55 ? pick('light', 'dodgeOut', 'retreat') : pick('dodgeOut', 'retreat');
     if (d < 6.5) return rand() < 0.75 ? A.retreat : pick('light', 'retreat');
     if (d > 19) return rel && rel.d < d ? A.relic : A.approach;
+    if (mask[A.skill] && d < 16 && rand() < 0.35) return A.skill;
     if (mask[A.heavy] && (fa?.kind === 'stun' || d > 11) && rand() < 0.4) return A.heavy;
     if (mask[A.light]) return A.light;
     return rel && rel.d < 8 ? A.relic : A[strafe()];
   }
 
-  // Cận chiến (Đấm bốc, Vật, Kiếm).
-  const reach = reachOf(S.light);
+  // Cận chiến.
+  const reach = reachOf(W.light);
+  const skill = moveFor(state, f, 'skill');
   if (f.stamina < 20) return d < reach + 1.2 ? (rand() < 0.5 ? A.block : A.retreat) : A.wait;
+  // Võ học: chiêu bay (Kiếm Khí) dùng ở tầm trung; chiêu lao tới dùng khi vừa ngoài tầm.
+  if (mask[A.skill] && d <= reachOf(skill) && (skill.ranged ? d > reach : true) && rand() < 0.3) return A.skill;
   if (d > reach + 0.2) {
     if (rel && rel.d < d && f.relics <= foe.relics && rand() < 0.5) return A.relic;
     if (d < 5 && f.stamina > 55 && rand() < 0.2 && mask[A.dodgeIn]) return A.dodgeIn;
     return A.approach;
   }
   if (fa?.kind === 'block') {
-    if (f.style === 'wrestler') return pick('heavy', 'light');
+    if (W.heavy.unblockable) return pick('heavy', 'light');
     return rand() < 0.6 ? A[strafe()] : pick('heavy', 'light'); // vòng ra sườn: đỡ chỉ chặn được phía trước
   }
   if (fa?.kind === 'stun') return pick('heavy', 'light');
   const x = rand();
-  const heavyShare = f.style === 'wrestler' ? 0.45 : 0.25;
+  const heavyShare = W.heavy.unblockable ? 0.45 : 0.25;
   if (x < 0.85 - heavyShare) return pick('light', 'block');
   if (x < 0.85) return pick('heavy', 'light');
   return A.block;
@@ -424,9 +469,12 @@ const lcg = seed => {
   return () => ((r = (Math.imul(r, 1664525) + 1013904223) >>> 0) / 4294967296);
 };
 
-/** Một trận máy đấu máy. styles: lối đánh hai phía. ctl: bộ điều khiển (mặc định luật đơn giản hai phía). */
-export function playArenaMatch(seed, { styles = ['boxer', 'boxer'], map, ctl = null, matchSeconds, holdSeconds } = {}) {
-  const state = createArena({ seed, map, matchSeconds, holdSeconds, players: styles.map((style, k) => ({ name: `Máy ${k ? 'B' : 'A'}`, style, bot: true })) });
+/**
+ * Một trận máy đấu máy. styles: lối đánh hai phía. weapons2: binh khí phụ hai phía (null = mặc định của lối).
+ * ctl: bộ điều khiển (mặc định luật đơn giản hai phía).
+ */
+export function playArenaMatch(seed, { styles = ['boxer', 'boxer'], weapons2 = [null, null], map, ctl = null, matchSeconds, holdSeconds } = {}) {
+  const state = createArena({ seed, map, matchSeconds, holdSeconds, players: styles.map((style, k) => ({ name: `Máy ${k ? 'B' : 'A'}`, style, weapon2: weapons2[k], bot: true })) });
   const c = ctl || createArenaController([null, null], { rand: lcg(seed) });
   while (!state.finished) {
     c.step(state, TICK_SECONDS);
@@ -466,7 +514,13 @@ export function trainArenaBrain(brain, style, {
     learnArr[side] = true;
     const demoArr = [[], []];
     const ctl = createArenaController(brains, { learn: learnArr, epsilon, teacher, demos: demoArr, rand: lcg(seed * 7919 + i) });
-    const s = playArenaMatch((seed * 100003 + i) >>> 0, { styles, map: maps[i % maps.length], ctl, matchSeconds, holdSeconds });
+    // Nửa số trận cầm binh khí phụ khác (người chơi tự chọn binh khí phụ được), để não quen mọi cặp binh khí.
+    const weapons2 = [null, null];
+    if (i % 4 >= 2) {
+      const opts = WEAPON_IDS.filter(w => w !== style);
+      weapons2[side] = opts[Math.floor(i / 4) % opts.length];
+    }
+    const s = playArenaMatch((seed * 100003 + i) >>> 0, { styles, weapons2, map: maps[i % maps.length], ctl, matchSeconds, holdSeconds });
     demos.push(...demoArr[side]);
     if (demos.length > DEMO_CAP) demos.splice(0, demos.length - DEMO_CAP);
     const steps = demos.length >= 64 ? (learning ? imitateSteps : Math.round(imitateSteps / 4)) : 0;

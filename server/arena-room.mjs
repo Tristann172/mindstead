@@ -1,7 +1,8 @@
 // Phòng Đấu Trường Cổ Vật trên máy chủ (WebSocket /arena) và bot riêng của từng người chơi.
 //
 // Tin client → máy chủ:
-//   { t: 'hello', style, map, vsBot?, botStyle?, botOwner?, code?, lesson?, focus? }   (tin đầu tiên)
+//   { t: 'hello', style, weapon2?, map, vsBot?, botStyle?, botOwner?, code?, lesson?, focus? }   (tin đầu tiên)
+//     weapon2: binh khí phụ (id trong WEAPONS của shared/arena.mjs, khác `style`); thiếu / sai thì lấy mặc định của lối.
 //     style: lối đánh ('boxer' | 'wrestler' | 'sword' | 'archer'); map: 'san-dinh' | 'loi-dai-gio'
 //     vsBot: đấu với máy ngay (botStyle: lối của máy; botOwner: id người chơi để đấu với BOT RIÊNG của người đó, kể cả mình)
 //     code: mã phòng tự đặt để đấu với bạn; không có gì thì vào hàng chờ chung (theo bản đồ).
@@ -303,6 +304,7 @@ export class ArenaRooms {
 
   join(socket, user, hello = {}) {
     let style = pickStyle(hello.style);
+    const weapon2 = typeof hello.weapon2 === 'string' ? hello.weapon2 : null;
     const map = pickMap(hello.map);
     this.sockets.set(socket, { user, match: null, side: null, rate: { windowStart: Date.now(), count: 0 } });
 
@@ -316,14 +318,14 @@ export class ArenaRooms {
       if (hello.lesson === 'copy') {
         // Mình đánh bằng lối của bot; đối thủ là máy (não chung) lối botStyle.
         const foeStyle = STYLES[hello.botStyle] ? hello.botStyle : randomStyle();
-        return this.createMatch([{ socket, user, style: e.rec.style }, { bot: true, style: foeStyle }], map, null,
+        return this.createMatch([{ socket, user, style: e.rec.style, weapon2 }, { bot: true, style: foeStyle }], map, null,
           { mode: 'copy', focus, foeStyle, ownerId: e.rec.ownerId, brain });
       }
       const bot = { bot: true, style: e.rec.style, brain, learn: true, rewardWeights: rewardWeightsOf(focus), name: e.rec.name };
-      return this.createMatch([{ socket, user, style }, bot], map, null, { mode: 'spar', focus, foeStyle: style, ownerId: e.rec.ownerId, brain });
+      return this.createMatch([{ socket, user, style, weapon2 }, bot], map, null, { mode: 'spar', focus, foeStyle: style, ownerId: e.rec.ownerId, brain });
     }
 
-    const me = { socket, user, style };
+    const me = { socket, user, style, weapon2 };
     if (hello.vsBot) {
       if (hello.botOwner !== undefined && hello.botOwner !== null) {
         const e = this.botOf(hello.botOwner);
@@ -367,7 +369,7 @@ export class ArenaRooms {
     const state = createArena({
       map,
       seed: (Math.random() * 2 ** 32) >>> 0,
-      players: sides.map(s => ({ name: s.bot ? s.name || `Máy (${STYLES[s.style].name})` : s.user.name, style: s.style, bot: Boolean(s.bot) })),
+      players: sides.map(s => ({ name: s.bot ? s.name || `Máy (${STYLES[s.style].name})` : s.user.name, style: s.style, weapon2: s.weapon2 || null, bot: Boolean(s.bot) })),
     });
     const match = { id: this.nextId++, code: code || this.genCode(), state, sides, ctls: [null, null], finishedAt: 0, sentEventId: 0, lastTick: performance.now(), lesson };
     sides.forEach((s, side) => { if (s.bot) this.setAuto(match, side, true); });
