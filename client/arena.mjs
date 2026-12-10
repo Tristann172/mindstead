@@ -397,6 +397,16 @@ function handleEventsAudioAndCallout(state) {
   if (!Array.isArray(state.events)) return;
   for (const ev of state.events) {
     switch (ev.type) {
+      case 'windup': {
+        if (ev.move === 'heavy') {
+          const f = typeof ev.who === 'number' ? state.fighters?.[ev.who] : null;
+          audio.charge({
+            unblockable: f?.style === 'wrestler',
+            ranged: f?.style === 'archer',
+          });
+        }
+        break;
+      }
       case 'hit':
         audio.hit({ heavy: ev.heavy, combo: ev.combo });
         break;

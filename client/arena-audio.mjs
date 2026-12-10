@@ -157,6 +157,21 @@ export function createArenaAudio() {
       noise(0.085, { gain: 0.04, filterFreq: 950, q: 1.5 });
     },
 
+    charge({ unblockable = false, ranged = false } = {}) {
+      if (!canPlay('charge', 140)) return;
+      if (unblockable) {
+        // Cảnh báo tụ đòn không thể đỡ (Ôm quật)
+        tone(175, 0.22, { type: 'sawtooth', gain: 0.065, slideTo: 295 });
+        tone(350, 0.14, { type: 'triangle', gain: 0.045, delay: 0.04, slideTo: 490 });
+      } else if (ranged) {
+        // Tiếng kéo căng dây cung
+        tone(240, 0.28, { type: 'triangle', gain: 0.045, slideTo: 420 });
+      } else {
+        // Tiếng tụ đòn mạnh (Đấm móc / Đâm thẳng)
+        tone(280, 0.16, { type: 'sine', gain: 0.05, slideTo: 520 });
+      }
+    },
+
     shot(heavy = false) {
       if (!canPlay('shot', 75)) return;
       tone(heavy ? 360 : 480, heavy ? 0.14 : 0.09, { type: 'triangle', gain: 0.075, slideTo: heavy ? 140 : 210 });

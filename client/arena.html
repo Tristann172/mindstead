@@ -644,6 +644,11 @@
   }
   .skill-btn.cooling { border-color: rgba(255, 240, 204, 0.12); }
   .skill-btn.no-stam { opacity: 0.56; }
+  .skill-btn:active {
+    transform: translateY(1px) scale(0.96);
+    border-color: rgba(255, 232, 148, 0.75);
+    box-shadow: 0 0 12px rgba(255, 224, 120, 0.35);
+  }
   .skill-btn.active-hold {
     background: rgba(56, 226, 190, 0.28);
     border-color: #4ef2cc;
@@ -671,13 +676,23 @@
   }
   .float-pop {
     position: absolute; left: 0; top: 0;
-    font: 900 18px/1 "Segoe UI", system-ui, sans-serif;
+    font: 900 19px/1 "Segoe UI", system-ui, sans-serif;
+    letter-spacing: 0.01em;
     white-space: nowrap;
-    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.92), 0 0 2px #000;
+    text-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.96),
+      0 0 3px rgba(0, 0, 0, 0.95),
+      0 0 10px rgba(0, 0, 0, 0.55);
     transform: translate(-50%, -50%);
     will-change: transform, opacity;
   }
-  .float-pop.big { font-size: 24px; }
+  .float-pop.big {
+    font-size: 26px;
+    text-shadow:
+      0 3px 8px rgba(0, 0, 0, 0.98),
+      0 0 4px rgba(0, 0, 0, 0.96),
+      0 0 14px currentColor;
+  }
 
   /* ---- End Match Overlay ---- */
   .end-hero { text-align: center; margin-bottom: 12px; }
