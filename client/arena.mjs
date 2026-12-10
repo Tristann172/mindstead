@@ -4,13 +4,19 @@ import { currentUser } from './auth.mjs';
 import { createArenaWorld } from './arena-world.mjs';
 import { createArenaAudio } from './arena-audio.mjs';
 import { createMyBotUI } from './arena-mybot-ui.mjs';
-import { STYLES, ARENA_MAPS, RELIC_COUNT } from '../shared/arena.mjs';
+import { STYLES, WEAPONS, ART, ARENA_MAPS, RELIC_COUNT, POISE_MAX, SWAP_CD, secondWeaponFor } from '../shared/arena.mjs';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
 
 const PREF_KEY = 'mindstead_arena_prefs';
-const STYLE_ICONS = { boxer: '🥊', wrestler: '🤼', sword: '🗡️', archer: '🏹' };
+const WEAPON_ICONS = { boxer: '🥊', wrestler: '🤼', sword: '🗡️', archer: '🏹', dao: '⚔️', spear: '🔱' };
+const STYLE_ICONS = WEAPON_ICONS;
+const DEFAULT_ACTION_LABELS = {
+  approach: 'Áp sát', retreat: 'Lùi', strafeL: 'Vòng trái', strafeR: 'Vòng phải', relic: 'Nhặt cổ vật',
+  light: 'Đòn nhẹ', heavy: 'Đòn mạnh', block: 'Đỡ', dodgeOut: 'Né ra', dodgeIn: 'Né vào', wait: 'Đứng thở',
+  skill: 'Võ học', art: 'Khí công', swap: 'Đổi binh khí',
+};
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const canvas = $('#view');
@@ -38,10 +44,12 @@ let prevRally = [false, false];
 // Lobby selections
 let activeTab = 'play'; // 'play' | 'mybot'
 let selectedStyle = 'boxer';
+let selectedWeapon2 = secondWeaponFor('boxer', null);
 let selectedMap = 'san-dinh';
 let selectedMode = 'bot'; // 'bot' | 'playerbot' | 'queue' | 'code'
 let selectedBotStyle = 'random';
 let selectedBotOwner = null;
+let finisherFlashTimer = null;
 
 const myBotUi = createMyBotUI({
   onStartLesson: cfg => startLessonMatch(cfg),
@@ -53,13 +61,19 @@ const myBotUi = createMyBotUI({
 try {
   const saved = JSON.parse(localStorage.getItem(PREF_KEY) || '{}');
   if (saved.style && STYLES[saved.style]) selectedStyle = saved.style;
+  selectedWeapon2 = secondWeaponFor(selectedStyle, saved.weapon2);
   if (saved.map && ARENA_MAPS[saved.map]) selectedMap = saved.map;
   if (saved.botStyle) selectedBotStyle = saved.botStyle;
 } catch { /* ignore */ }
 
 function savePrefs() {
   try {
-    localStorage.setItem(PREF_KEY, JSON.stringify({ style: selectedStyle, map: selectedMap, botStyle: selectedBotStyle }));
+    localStorage.setItem(PREF_KEY, JSON.stringify({
+      style: selectedStyle,
+      weapon2: selectedWeapon2,
+      map: selectedMap,
+      botStyle: selectedBotStyle,
+    }));
   } catch { /* ignore */ }
 }
 
@@ -117,8 +131,8 @@ function makeCode() {
 function renderStyleCards() {
   const grid = $('#style-grid');
   const styles = info?.styles || Object.values(STYLES).map(s => ({
-    id: s.id, icon: s.icon, name: s.name, blurb: s.blurb, hp: s.hp, speed: s.speed,
-    moves: { light: s.light.name, heavy: s.heavy.name, dodge: s.dodge.name, kick: s.kick?.name || null },
+    id: s.id, icon: s.icon, name: s.name, blurb: s.blurb, hp: s.hp, speed: s.speed, second: s.second,
+    moves: { light: s.light.name, heavy: s.heavy.name, dodge: s.dodge.name, skill: s.skill.name, kick: s.kick?.name || null },
   }));
   const brains = info?.brains || {};
 
@@ -147,17 +161,78 @@ function renderStyleCards() {
       <div class="style-moves">
         <span class="move-chip">Nhẹ: ${s.moves.light}</span>
         <span class="move-chip">Mạnh: ${s.moves.heavy}</span>
+        ${s.moves.skill ? `<span class="move-chip" style="border-color:rgba(255,214,102,0.45);color:#ffe488">Võ học: ${s.moves.skill}</span>` : ''}
         <span class="move-chip">Né: ${s.moves.dodge}</span>
         ${s.moves.kick ? `<span class="move-chip">Áp sát: ${s.moves.kick}</span>` : ''}
       </div>
     `;
     btn.addEventListener('click', () => {
       selectedStyle = s.id;
+      if (selectedWeapon2 === selectedStyle || !WEAPONS[selectedWeapon2]) {
+        selectedWeapon2 = s.second || secondWeaponFor(selectedStyle, null);
+      }
       savePrefs();
       renderStyleCards();
+      renderWeapon2Cards();
     });
     return btn;
   }));
+}
+
+function renderWeapon2Cards() {
+  const grid = $('#weapon2-grid');
+  if (!grid) return;
+  const weapons = info?.weapons || Object.values(WEAPONS).map(w => ({
+    id: w.id, icon: w.icon, name: w.name, blurb: w.blurb, speed: w.speed,
+    moves: { light: w.light.name, heavy: w.heavy.name, dodge: w.dodge.name, skill: w.skill.name, kick: w.kick?.name || null },
+    skillCd: w.skill.cd, chain: w.chain?.length || 1,
+  }));
+  const defaultSecond = (info?.styles || []).find(s => s.id === selectedStyle)?.second || STYLES[selectedStyle]?.second;
+  if (!WEAPONS[selectedWeapon2] || selectedWeapon2 === selectedStyle) {
+    selectedWeapon2 = defaultSecond || secondWeaponFor(selectedStyle, null);
+  }
+
+  grid.replaceChildren(...weapons.map(w => {
+    const isPrimary = w.id === selectedStyle;
+    const isDefault = w.id === defaultSecond;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'weapon2-card';
+    btn.dataset.weapon2Id = w.id;
+    btn.disabled = isPrimary;
+    btn.setAttribute('aria-pressed', String(!isPrimary && w.id === selectedWeapon2));
+
+    const badge = isPrimary
+      ? '<span class="w2-tag primary-used">Đang là chính</span>'
+      : isDefault
+        ? '<span class="w2-tag">Gợi ý</span>'
+        : `<span class="w2-tag">Chuỗi ${w.chain || 1}</span>`;
+
+    btn.innerHTML = `
+      <div class="w2-head">
+        <span class="w2-name">${w.icon} ${w.name}</span>
+        ${badge}
+      </div>
+      <p class="w2-blurb">${w.blurb}</p>
+      <div class="w2-skill">✨ ${w.moves.skill} (${w.skillCd}s)</div>
+    `;
+    btn.addEventListener('click', () => {
+      if (isPrimary) return;
+      selectedWeapon2 = w.id;
+      savePrefs();
+      renderWeapon2Cards();
+    });
+    return btn;
+  }));
+
+  const artNote = $('#art-note');
+  if (artNote) {
+    const a = info?.art || ART;
+    artNote.innerHTML = `
+      <span>${a.icon || '☯️'} Khí công chung: <b>${a.name}</b> (phím <b>F</b>) — Đòn <b>Đỏ</b> không đỡ/gạt được, phá 55 Thế.</span>
+      <span>⏱ Hồi ${a.cd}s</span>
+    `;
+  }
 }
 
 function renderMapCards() {
@@ -252,11 +327,12 @@ function buildRelicPips(containerEl, count) {
   children[total].textContent = `${count}/${total}`;
 }
 
-function updateSkillButton(prefix, name, cd, maxCd, enoughStam) {
+function updateSkillButton(prefix, name, cd, maxCd, enoughStam, { readyText = 'Sẵn sàng' } = {}) {
   const btn = $(`#btn-${prefix}`);
   const nameEl = $(`#sk-${prefix}-name`);
   const subEl = $(`#sk-${prefix}-sub`);
   const maskEl = $(`#sk-${prefix}-cd`);
+  if (!btn || !nameEl || !subEl || !maskEl) return;
 
   nameEl.textContent = name;
   const cooling = cd > 0.02;
@@ -269,8 +345,16 @@ function updateSkillButton(prefix, name, cd, maxCd, enoughStam) {
     subEl.textContent = `${cd.toFixed(1)}s`;
   } else {
     maskEl.style.height = '0%';
-    subEl.textContent = enoughStam ? 'Sẵn sàng' : 'Thiếu lực';
+    subEl.textContent = enoughStam ? readyText : 'Thiếu lực';
   }
+}
+
+function triggerFinisherFlash() {
+  const el = $('#finisher-flash');
+  if (!el) return;
+  el.classList.add('active');
+  clearTimeout(finisherFlashTimer);
+  finisherFlashTimer = setTimeout(() => el.classList.remove('active'), 360);
 }
 
 function updateMatchHUD(state) {
@@ -285,8 +369,26 @@ function updateMatchHUD(state) {
     { f: foe, idx: 1, isMe: false },
   ];
   for (const { f, idx } of pairs) {
-    $(`#f${idx}-icon`).textContent = STYLE_ICONS[f.style] || '🥊';
+    const curWeapon = f.weapon || f.style;
+    const otherWeapon = (f.weapons || []).find(w => w !== curWeapon) || secondWeaponFor(f.style, null);
+    $(`#f${idx}-icon`).textContent = WEAPON_ICONS[curWeapon] || '🥊';
+    const w2El = $(`#f${idx}-w2`);
+    if (w2El) {
+      w2El.textContent = WEAPON_ICONS[otherWeapon] || '';
+      w2El.title = `Binh khí phụ: ${WEAPONS[otherWeapon]?.name || otherWeapon}`;
+    }
     $(`#f${idx}-name`).textContent = f.ko ? `${f.name} (Gục ${Math.ceil(f.respawn)}s)` : f.name;
+
+    const brokenSec = Number(f.broken) || 0;
+    const isBroken = brokenSec > 0 && !f.ko;
+    const brokenEl = $(`#f${idx}-broken`);
+    if (brokenEl) {
+      brokenEl.hidden = !isBroken;
+      if (isBroken) brokenEl.textContent = `💥 VỠ THẾ ${brokenSec.toFixed(1)}s`;
+    }
+    const swapEl = $(`#f${idx}-swap`);
+    if (swapEl) swapEl.hidden = !f.swapBonus || f.ko;
+
     const rallyOn = Boolean(f.rally) && !f.ko;
     const rallyEl = $(`#f${idx}-rally`);
     if (rallyEl) {
@@ -303,6 +405,32 @@ function updateMatchHUD(state) {
     const hpBar = $(`#f${idx}-hp-bar`);
     hpBar.style.width = `${hpPct.toFixed(1)}%`;
     hpBar.classList.toggle('hp-low', hpPct <= 28);
+
+    // Poise (Thế) bar
+    const poiseMax = f.poiseMax || info?.poiseMax || POISE_MAX;
+    const poiseVal = Math.max(0, Math.min(poiseMax, f.poise ?? poiseMax));
+    const poisePct = (poiseVal / Math.max(1, poiseMax)) * 100;
+    const poiseBar = $(`#f${idx}-poise-bar`);
+    const poiseTrack = $(`#f${idx}-poise-track`);
+    const poiseMeta = $(`#f${idx}-poise-meta`);
+    const poiseTxt = $(`#f${idx}-poise-txt`);
+    const poiseState = $(`#f${idx}-poise-state`);
+    if (poiseBar) {
+      poiseBar.style.width = isBroken ? `${Math.max(8, (brokenSec / 1.6) * 100).toFixed(1)}%` : `${poisePct.toFixed(1)}%`;
+      poiseBar.classList.toggle('low', !isBroken && poisePct <= 32);
+      poiseBar.classList.toggle('broken', isBroken);
+    }
+    if (poiseTrack) poiseTrack.classList.toggle('is-broken', isBroken);
+    if (poiseMeta) poiseMeta.classList.toggle('broken', isBroken);
+    if (poiseTxt) poiseTxt.textContent = isBroken ? '0' : String(Math.round(poiseVal));
+    if (poiseState) {
+      poiseState.textContent = isBroken
+        ? `⚡ VỠ THẾ (${brokenSec.toFixed(1)}s)`
+        : f.combo >= 2
+          ? `🔥 Chuỗi ×${f.combo}`
+          : '';
+    }
+
     $(`#f${idx}-stam-bar`).style.width = `${Math.max(0, Math.min(100, f.stamina)).toFixed(1)}%`;
     buildRelicPips($(`#f${idx}-relics`), f.relics || 0);
   }
@@ -364,20 +492,74 @@ function updateMatchHUD(state) {
     syncAutoButton();
   }
 
-  // Skill buttons with dynamic cooldowns & Archer close-range kick detection
-  const S = STYLES[me.style] || STYLES.boxer;
+  // Skill buttons with dynamic weapon, cooldowns, chain & swap hints
+  const curWId = me.weapon || me.style;
+  const otherWId = (me.weapons || []).find(w => w !== curWId) || secondWeaponFor(me.style, null);
+  const W = WEAPONS[curWId] || STYLES[me.style] || STYLES.boxer;
+  const WOther = WEAPONS[otherWId] || WEAPONS.dao;
   const cdMult = currentMapDef?.id === 'loi-dai-gio' ? 0.8 : 1;
-  const closeToFoe = !foe.ko && Math.hypot(me.x - foe.x, me.z - foe.z) < (S.kickWithin || 0);
-  const lightMove = S.kick && closeToFoe ? S.kick : S.light;
+  const closeToFoe = !foe.ko && Math.hypot(me.x - foe.x, me.z - foe.z) < (W.kickWithin || 0);
+  const lightMove = W.kick && closeToFoe ? W.kick : W.light;
 
   updateSkillButton('light', lightMove.name, me.cd.light, lightMove.cd * cdMult, me.stamina >= lightMove.stamina);
-  updateSkillButton('heavy', S.heavy.name, me.cd.heavy, S.heavy.cd * cdMult, me.stamina >= S.heavy.stamina);
-  updateSkillButton('dodge', S.dodge.name, me.cd.dodge, S.dodge.cd * cdMult, me.stamina >= S.dodge.stamina);
+  const lightExtra = $('#sk-light-extra');
+  if (lightExtra) {
+    const chainLen = W.chain?.length || 1;
+    lightExtra.textContent = me.combo > 0 ? `${((me.combo - 1) % chainLen) + 1}/${chainLen}` : '';
+  }
+
+  updateSkillButton('heavy', W.heavy.name, me.cd.heavy, W.heavy.cd * cdMult, me.stamina >= W.heavy.stamina, {
+    readyText: W.heavy.unblockable ? '🔴 Không đỡ' : !W.heavy.ranged ? '🟡 Đòn nặng' : 'Sẵn sàng',
+  });
+  updateSkillButton('skill', W.skill.name, me.cd.skill || 0, W.skill.cd * cdMult, me.stamina >= W.skill.stamina, {
+    readyText: W.skill.ranged ? 'Sẵn sàng' : '🟡 Võ học',
+  });
+  const skOtherEl = $('#sk-skill-other');
+  if (skOtherEl) {
+    const ocd = me.cd.skillOther || 0;
+    skOtherEl.textContent = ocd > 0.05 ? `${WOther.icon}${ocd.toFixed(0)}s` : `${WOther.icon}✓`;
+  }
+
+  updateSkillButton('art', `${ART.icon} ${ART.name}`, me.cd.art || 0, ART.cd * cdMult, me.stamina >= ART.stamina, {
+    readyText: '🔴 Phá thế',
+  });
+
+  const swapCd = me.cd.swap || 0;
+  updateSkillButton('swap', `⇄ ${WOther.icon} ${WOther.name}`, swapCd, SWAP_CD, true, {
+    readyText: me.combo > 0 ? '⚡ Liên chiêu!' : 'Sẵn sàng',
+  });
+  const swapBtn = $('#btn-swap');
+  if (swapBtn) swapBtn.classList.toggle('swap-ready-combo', (me.combo > 0 && swapCd <= 0.02) || Boolean(me.swapBonus));
+  const swapExtra = $('#sk-swap-extra');
+  if (swapExtra) {
+    const ocd = me.cd.skillOther || 0;
+    swapExtra.textContent = ocd > 0.05 ? `Võ ${ocd.toFixed(0)}s` : 'Võ ✓';
+  }
+
+  updateSkillButton('dodge', W.dodge.name, me.cd.dodge, W.dodge.cd * cdMult, me.stamina >= W.dodge.stamina);
 
   const blockBtn = $('#btn-block');
   const blockingNow = blockKeyHeld || blockBtnHeld || me.act?.kind === 'block';
   blockBtn.classList.toggle('active-hold', blockingNow);
-  $('#sk-block-sub').textContent = S.parry ? 'Đỡ / Gạt 0,2s' : 'Giữ phím';
+  $('#sk-block-sub').textContent = W.parry ? 'Gạt 0,25s' : 'Gạt 0,18s';
+
+  // Combo & swapBonus floating banner above skill dock
+  const comboBanner = $('#combo-banner');
+  if (comboBanner) {
+    if (!me.ko && (me.swapBonus || me.combo >= 2)) {
+      comboBanner.hidden = false;
+      comboBanner.classList.toggle('swap-active', Boolean(me.swapBonus));
+      if (me.swapBonus) {
+        $('#combo-text').textContent = '⚡ CHUYỂN BINH LIÊN CHIÊU!';
+        $('#combo-hint').textContent = 'Đòn kế ×1,3 sát thương · ×1,5 phá thế';
+      } else {
+        $('#combo-text').textContent = `🔥 CHUỖI ×${me.combo}`;
+        $('#combo-hint').textContent = swapCd <= 0.02 ? 'Bấm Q đổi binh khí để tăng sát thương!' : 'Đánh liền để giữ chuỗi';
+      }
+    } else {
+      comboBanner.hidden = true;
+    }
+  }
 }
 
 function syncAutoButton() {
@@ -398,17 +580,61 @@ function handleEventsAudioAndCallout(state) {
   for (const ev of state.events) {
     switch (ev.type) {
       case 'windup': {
-        if (ev.move === 'heavy') {
-          const f = typeof ev.who === 'number' ? state.fighters?.[ev.who] : null;
-          audio.charge({
-            unblockable: f?.style === 'wrestler',
-            ranged: f?.style === 'archer',
-          });
+        const w = ev.weapon || (typeof ev.who === 'number' ? state.fighters?.[ev.who]?.weapon : null);
+        if (ev.glow === 'red') {
+          audio.charge({ unblockable: true });
+        } else if (ev.glow === 'gold') {
+          audio.charge({ gold: true });
+        } else if (ev.move === 'heavy' || ev.move === 'skill') {
+          audio.charge({ ranged: w === 'archer' || (w === 'sword' && ev.move === 'skill') });
+        }
+        break;
+      }
+      case 'skill': {
+        audio.skill(ev.weapon || 'sword');
+        const icon = WEAPON_ICONS[ev.weapon] || '✨';
+        const isMe = ev.who === mySide;
+        showCallout(
+          `${icon} ${(ev.name || 'VÕ HỌC').toUpperCase()}!`,
+          isMe ? 'Tuyệt chiêu võ học!' : `${state.fighters?.[ev.who]?.name || 'Đối thủ'} tung võ học!`,
+          isMe ? 'good' : 'danger',
+          1250
+        );
+        break;
+      }
+      case 'art': {
+        audio.art();
+        const isMe = ev.who === mySide;
+        showCallout(
+          `☯️ ${(ev.name || 'THÁI CỰC CHƯỞNG').toUpperCase()}!`,
+          isMe ? 'Khí công đỏ — không thể đỡ, phá 55 Thế!' : 'Đòn Đỏ không thể đỡ — né ngay!',
+          isMe ? 'good' : 'danger',
+          1450
+        );
+        break;
+      }
+      case 'swap': {
+        audio.swap(Boolean(ev.combo));
+        if (ev.who === mySide && ev.combo) {
+          showCallout('⚡ CHUYỂN BINH LIÊN CHIÊU!', `Đổi sang ${WEAPONS[ev.weapon]?.name || ev.weapon} — đòn kế ×1,3 sát thương!`, 'good', 1200);
         }
         break;
       }
       case 'hit':
-        audio.hit({ heavy: ev.heavy, combo: ev.combo });
+        audio.hit({
+          heavy: Boolean(ev.heavy),
+          combo: Boolean(ev.combo),
+          finisher: Boolean(ev.finisher),
+          swap: Boolean(ev.swap),
+          skill: Boolean(ev.skill),
+          art: Boolean(ev.art),
+        });
+        break;
+      case 'finisher':
+        audio.finisher();
+        triggerFinisherFlash();
+        if (ev.by === mySide) showCallout('🔥 KẾT LIỄU!', '×1,8 sát thương · Đánh rơi 2 cổ vật!', 'good', 1800);
+        else showCallout('💥 BỊ KẾT LIỄU!', 'Hứng trọn đòn kết liễu ×1,8 · Rơi 2 cổ vật!', 'danger', 1800);
         break;
       case 'throw':
         audio.throwSlam();
@@ -417,14 +643,23 @@ function handleEventsAudioAndCallout(state) {
         audio.block();
         break;
       case 'parry':
-        audio.parry();
-        if (ev.who === mySide) showCallout('✨ GẠT ĐÒN CHUẨN!', 'Đối thủ bị choáng — phản công ngay!', 'good', 1400);
-        else showCallout('⚡ Bị đối thủ gạt đòn!', 'Bạn đang bị choáng trong chốc lát', 'danger', 1300);
+        audio.parry(Boolean(ev.gold));
+        if (ev.who === mySide) {
+          showCallout(
+            ev.gold ? '✨ GẠT ĐÒN VÀNG CHUẨN!' : '✨ GẠT ĐÒN CHUẨN!',
+            ev.gold ? 'Trừ 50 Thế đối thủ — phản công ngay!' : 'Đối thủ bị khựng & mất 30 Thế — phản công ngay!',
+            'good',
+            1450
+          );
+        } else {
+          showCallout('⚡ Bị đối thủ gạt đòn!', ev.gold ? 'Mất 50 Thế & bị khựng!' : 'Bạn bị khựng & mất 30 Thế', 'danger', 1350);
+        }
         break;
       case 'guardbreak':
+      case 'posturebreak':
         audio.guardBreak();
-        if (ev.who === mySide) showCallout('💔 PHÁ THẾ ĐỠ!', 'Hết thể lực — bạn bị choáng!', 'danger', 1400);
-        else showCallout('💥 PHÁ THẾ ĐỐI THỦ!', 'Họ hết thể lực — ra đòn ngay!', 'good', 1400);
+        if (ev.who === mySide) showCallout('💔 VỠ THẾ!', 'Bạn bị choáng — dễ ăn đòn Kết liễu!', 'danger', 1650);
+        else showCallout('💥 ĐỐI THỦ VỠ THẾ!', 'Đánh ngay để tung đòn KẾT LIỄU (×1,8)!', 'good', 1650);
         break;
       case 'dodge':
         audio.dodge();
@@ -436,7 +671,7 @@ function handleEventsAudioAndCallout(state) {
         audio.whiff();
         break;
       case 'shot':
-        audio.shot(Boolean(ev.heavy));
+        audio.shot(Boolean(ev.heavy), { skill: Boolean(ev.skill), weapon: ev.weapon });
         break;
       case 'thud':
         audio.thud();
@@ -490,8 +725,11 @@ function startLessonMatch({ mode, focus, botStyle, style, map }) {
   const hello = { t: 'hello', lesson: mode, focus, map };
   if (mode === 'copy') {
     if (botStyle && STYLES[botStyle]) hello.botStyle = botStyle;
+    const myBotStyle = myBotUi.getMyBot()?.style || selectedStyle;
+    hello.weapon2 = secondWeaponFor(myBotStyle, selectedWeapon2);
   } else if (mode === 'spar') {
     hello.style = STYLES[style] ? style : selectedStyle;
+    hello.weapon2 = secondWeaponFor(hello.style, selectedWeapon2);
   }
   startConnection(hello, { isLesson: true });
 }
@@ -505,7 +743,12 @@ function startConnection(customHello = null, { isLesson = false } = {}) {
 
   let hello = customHello;
   if (!hello) {
-    hello = { t: 'hello', style: selectedStyle, map: selectedMap };
+    hello = {
+      t: 'hello',
+      style: selectedStyle,
+      weapon2: secondWeaponFor(selectedStyle, selectedWeapon2),
+      map: selectedMap,
+    };
     if (selectedMode === 'bot') {
       hello.vsBot = true;
       if (selectedBotStyle !== 'random' && STYLES[selectedBotStyle]) hello.botStyle = selectedBotStyle;
@@ -583,7 +826,7 @@ function startConnection(customHello = null, { isLesson = false } = {}) {
         mapDef: currentMapDef,
         side: mySide,
         state: msg.state,
-        labels: info?.actionLabels || {},
+        labels: { ...DEFAULT_ACTION_LABELS, ...(info?.actionLabels || {}) },
       });
       updateMatchHUD(msg.state);
       audio.matchStart();
@@ -806,8 +1049,9 @@ function showEndOverlay(msg) {
     ['☠ Hạ gục đối thủ', meS.kos ?? 0, foeS.kos ?? 0, true],
     ['💥 Sát thương gây ra', meS.dealt ?? 0, foeS.dealt ?? 0, false],
     ['🎯 Đòn đánh trúng', meS.hits ?? 0, foeS.hits ?? 0, false],
-    ['🛡 Đỡ thành công', meS.blocks ?? 0, foeS.blocks ?? 0, false],
-    ['✨ Gạt đòn (Parry)', meS.parries ?? 0, foeS.parries ?? 0, false],
+    ['🔥 Kết liễu / Vỡ thế', `${meS.finishers ?? 0} / ${meS.breaks ?? 0}`, `${foeS.finishers ?? 0} / ${foeS.breaks ?? 0}`, false],
+    ['🌀 Võ học / Khí công', `${meS.skills ?? 0} / ${meS.arts ?? 0}`, `${foeS.skills ?? 0} / ${foeS.arts ?? 0}`, false],
+    ['✨ Gạt đòn / Đỡ', `${meS.parries ?? 0} / ${meS.blocks ?? 0}`, `${foeS.parries ?? 0} / ${foeS.blocks ?? 0}`, false],
     ['📥 Số lần nhặt cổ vật', meS.picks ?? 0, foeS.picks ?? 0, false],
   ];
   $('#end-tbody').innerHTML = rows.map(([label, v0, v1, hl]) =>
@@ -907,6 +1151,18 @@ window.addEventListener('keydown', ev => {
     triggerAct('heavy');
     return;
   }
+  if ((ev.code === 'KeyR' || ev.code === 'KeyU') && !ev.repeat) {
+    triggerAct('skill');
+    return;
+  }
+  if ((ev.code === 'KeyF' || ev.code === 'KeyI') && !ev.repeat) {
+    triggerAct('art');
+    return;
+  }
+  if (ev.code === 'KeyQ' && !ev.repeat) {
+    triggerAct('swap');
+    return;
+  }
   if (ev.code === 'KeyT' && !ev.repeat) {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ t: 'auto', enabled: !autoEnabled }));
@@ -920,7 +1176,7 @@ window.addEventListener('keydown', ev => {
     }
     return;
   }
-  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyQ', 'KeyE'].includes(ev.code)) {
+  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyZ', 'KeyC'].includes(ev.code)) {
     ev.preventDefault();
     keys.add(ev.code);
   }
@@ -957,6 +1213,9 @@ canvas.addEventListener('wheel', ev => {
 // Skill bar clickable/tappable buttons
 $('#btn-light').addEventListener('pointerdown', ev => { ev.preventDefault(); triggerAct('light'); });
 $('#btn-heavy').addEventListener('pointerdown', ev => { ev.preventDefault(); triggerAct('heavy'); });
+$('#btn-skill').addEventListener('pointerdown', ev => { ev.preventDefault(); triggerAct('skill'); });
+$('#btn-art').addEventListener('pointerdown', ev => { ev.preventDefault(); triggerAct('art'); });
+$('#btn-swap').addEventListener('pointerdown', ev => { ev.preventDefault(); triggerAct('swap'); });
 $('#btn-dodge').addEventListener('pointerdown', ev => { ev.preventDefault(); triggerAct('dodge'); });
 
 const blockBtn = $('#btn-block');
@@ -1056,8 +1315,8 @@ function loop(now) {
   const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
   lastFrame = now;
   if (inMatch) {
-    if (keys.has('KeyQ')) world.adjustYaw(-1.75 * dt);
-    if (keys.has('KeyE')) world.adjustYaw(1.75 * dt);
+    if (keys.has('KeyZ')) world.adjustYaw(-1.75 * dt);
+    if (keys.has('KeyC')) world.adjustYaw(1.75 * dt);
   }
   world.render(dt);
 }
@@ -1090,6 +1349,7 @@ async function init() {
   $('#need-login').hidden = true;
   $('#lobby-body').hidden = false;
   renderStyleCards();
+  renderWeapon2Cards();
   renderMapCards();
   setTabUI('play');
   await myBotUi.init({ user, info });

@@ -1,10 +1,11 @@
-// Cảnh 3D cho Đấu Trường Cổ Vật (Sân Đình & Lôi Đài Gió).
-// Chỉ đọc state từ máy chủ để dựng sân, 7 cổ vật, 2 đấu sĩ theo 4 lối đánh, mũi tên và hiệu ứng chiến đấu.
+// Cảnh 3D cho Đấu Trường Cổ Vật (Sân Đình & Lôi Đài Gió) — hệ chiến đấu võ hiệp 2 binh khí.
+// Chỉ đọc state từ máy chủ để dựng sân, 7 cổ vật, 2 đấu sĩ với binh khí cầm tay + đeo lưng, đòn sáng đỏ/vàng, võ học, khí công và kết liễu.
 import * as T from 'ben-three';
 import { ease, easeAngle } from './motion.mjs';
-import { STYLES } from '../shared/arena.mjs';
+import { STYLES, WEAPONS, ART } from '../shared/arena.mjs';
 
-const STYLE_ICONS = { boxer: '🥊', wrestler: '🤼', sword: '🗡️', archer: '🏹' };
+const WEAPON_ICONS = { boxer: '🥊', wrestler: '🤼', sword: '🗡️', archer: '🏹', dao: '⚔️', spear: '🔱' };
+const STYLE_ICONS = WEAPON_ICONS;
 const ME_HEX = 0x2ec4a6;
 const FOE_HEX = 0xe85d3c;
 const ME_CSS = '#4ef2cc';
@@ -236,6 +237,58 @@ function makeHoldRingTexture(progress, isMe) {
   return tex;
 }
 
+function makeTaijiSigilTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const g = c.getContext('2d');
+  const cx = 128, cy = 128, r = 98;
+
+  // Outer crimson warning ring
+  g.strokeStyle = 'rgba(255, 68, 42, 0.95)';
+  g.lineWidth = 12;
+  g.beginPath();
+  g.arc(cx, cy, r + 14, 0, Math.PI * 2);
+  g.stroke();
+
+  // Inner golden rim
+  g.strokeStyle = 'rgba(255, 224, 132, 0.9)';
+  g.lineWidth = 5;
+  g.beginPath();
+  g.arc(cx, cy, r, 0, Math.PI * 2);
+  g.stroke();
+
+  // Yin (ink black) & Yang (bright ivory) halves
+  g.save();
+  g.beginPath();
+  g.arc(cx, cy, r, 0, Math.PI * 2);
+  g.clip();
+  g.fillStyle = 'rgba(18, 22, 26, 0.88)';
+  g.fillRect(0, 0, 256, 256);
+  g.fillStyle = 'rgba(255, 248, 224, 0.92)';
+  g.beginPath();
+  g.arc(cx, cy, r, -Math.PI / 2, Math.PI / 2);
+  g.arc(cx, cy + r / 2, r / 2, Math.PI / 2, -Math.PI / 2, true);
+  g.arc(cx, cy - r / 2, r / 2, Math.PI / 2, -Math.PI / 2, false);
+  g.closePath();
+  g.fill();
+
+  // Two inner eyes
+  g.fillStyle = 'rgba(18, 22, 26, 0.92)';
+  g.beginPath();
+  g.arc(cx, cy - r / 2, r * 0.16, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = 'rgba(255, 248, 224, 0.95)';
+  g.beginPath();
+  g.arc(cx, cy + r / 2, r * 0.16, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+
+  const tex = new T.CanvasTexture(c);
+  tex.colorSpace = T.SRGBColorSpace;
+  return tex;
+}
+
 // ---------- Main World Factory ----------
 
 export function createArenaWorld(canvas, { fxLayer = null } = {}) {
@@ -275,9 +328,10 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
   const vfxGroup = new T.Group();
   scene.add(envGroup, actorsGroup, relicsGroup, projGroup, vfxGroup);
 
-  // Cached procedural floor textures
+  // Cached procedural floor & sigil textures
   const sanDinhTex = makeSanDinhFloorTexture();
   const loiDaiTex = makeLoiDaiGioFloorTexture();
+  const taijiSigilTex = makeTaijiSigilTexture();
 
   // Shared materials & geos
   const skinMat = new T.MeshStandardMaterial({ color: 0xf0c7a0, roughness: 0.78, flatShading: true });
@@ -348,12 +402,14 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
   const relicMeshes = new Map(); // id → { group, crystal, ring, halo, x, z, popT, fromX, fromZ }
   const projMeshes = new Map(); // id → { group, x, z, vx, vz, heavy, trailTimer }
 
-  // Camera
+  // Camera & Hit-Stop
   let camYawOffset = 0;
   let camDistOffset = 0;
   let camLookX = 0, camLookZ = 0;
   let camPos = new T.Vector3(0, 18, -24);
   let shakeAmp = 0;
+  let slowMoT = 0; // remaining real seconds of dramatic finisher slow-mo
+  let camPunch = 0; // brief camera zoom-in pulse on finisher
   let lastHoldRingBucket = [-1, -1];
   let lastDropOrigin = [null, null]; // { x, z, t } for relic drop arc
 
@@ -692,12 +748,15 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
   function makeSectorTelegraph(range, arcDeg, { fillColor, rimColor, unblockable = false } = {}) {
     const group = new T.Group();
     group.position.y = 0.085;
-    const arcRad = (arcDeg * Math.PI) / 180;
-    const segs = Math.max(12, Math.round(arcDeg / 5));
+    const isFullCircle = arcDeg >= 355;
+    const arcRad = isFullCircle ? Math.PI * 2 : (arcDeg * Math.PI) / 180;
+    const segs = isFullCircle ? 36 : Math.max(12, Math.round(arcDeg / 5));
 
-    const fillGeo = new T.CircleGeometry(range, segs, -arcRad / 2, arcRad);
+    const fillGeo = isFullCircle
+      ? new T.CircleGeometry(range, segs)
+      : new T.CircleGeometry(range, segs, -arcRad / 2, arcRad);
     fillGeo.rotateX(-Math.PI / 2);
-    fillGeo.rotateY(-Math.PI / 2);
+    if (!isFullCircle) fillGeo.rotateY(-Math.PI / 2);
     const fillMat = new T.MeshBasicMaterial({
       color: fillColor,
       transparent: true,
@@ -720,9 +779,11 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     sweepMesh.position.y = 0.01;
 
     // Crisp outer border arc at exact hit range (NormalBlending so hue never blows out to white on bright stone!)
-    const rimGeo = new T.RingGeometry(Math.max(0.2, range - (unblockable ? 0.24 : 0.16)), range + 0.05, segs, 1, -arcRad / 2, arcRad);
+    const rimGeo = isFullCircle
+      ? new T.RingGeometry(Math.max(0.2, range - (unblockable ? 0.24 : 0.18)), range + 0.06, segs)
+      : new T.RingGeometry(Math.max(0.2, range - (unblockable ? 0.24 : 0.16)), range + 0.05, segs, 1, -arcRad / 2, arcRad);
     rimGeo.rotateX(-Math.PI / 2);
-    rimGeo.rotateY(-Math.PI / 2);
+    if (!isFullCircle) rimGeo.rotateY(-Math.PI / 2);
     const rimMat = new T.MeshBasicMaterial({
       color: rimColor,
       transparent: true,
@@ -733,7 +794,6 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     const rimMesh = new T.Mesh(rimGeo, rimMat);
     rimMesh.position.y = 0.018;
 
-    // Two radial side boundary rays so the cone edges are razor clear
     const edgeMat = new T.MeshBasicMaterial({
       color: rimColor,
       transparent: true,
@@ -741,15 +801,18 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       side: T.DoubleSide,
       depthWrite: false,
     });
-    const edgeGeo = new T.PlaneGeometry(unblockable ? 0.12 : 0.09, range);
-    edgeGeo.rotateX(-Math.PI / 2);
-    edgeGeo.translate(0, 0.014, range * 0.5);
-    const edgeL = new T.Mesh(edgeGeo, edgeMat);
-    edgeL.rotation.y = -arcRad / 2;
-    const edgeR = new T.Mesh(edgeGeo, edgeMat);
-    edgeR.rotation.y = arcRad / 2;
+    group.add(fillMesh, sweepMesh, rimMesh);
+    if (!isFullCircle) {
+      const edgeGeo = new T.PlaneGeometry(unblockable ? 0.12 : 0.09, range);
+      edgeGeo.rotateX(-Math.PI / 2);
+      edgeGeo.translate(0, 0.014, range * 0.5);
+      const edgeL = new T.Mesh(edgeGeo, edgeMat);
+      edgeL.rotation.y = -arcRad / 2;
+      const edgeR = new T.Mesh(edgeGeo, edgeMat);
+      edgeR.rotation.y = arcRad / 2;
+      group.add(edgeL, edgeR);
+    }
 
-    group.add(fillMesh, sweepMesh, rimMesh, edgeL, edgeR);
     group.visible = false;
     return { group, fillMesh, sweepMesh, rimMesh, fillMat, sweepMat, rimMat, edgeMat, unblockable };
   }
@@ -791,6 +854,17 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     const groundBeam = new T.Mesh(beamGeo, groundMat);
     groundBeam.position.set(0, 0.09, 0.75);
 
+    // Side fan beams for Tam Liên Tiễn (spread ±14°)
+    const spreadRad = (14 * Math.PI) / 180;
+    const fanBeamL = new T.Mesh(beamGeo, beamMat);
+    fanBeamL.position.set(0, 1.06, 0.75);
+    fanBeamL.rotation.y = -spreadRad;
+    fanBeamL.visible = false;
+    const fanBeamR = new T.Mesh(beamGeo, beamMat);
+    fanBeamR.position.set(0, 1.06, 0.75);
+    fanBeamR.rotation.y = spreadRad;
+    fanBeamR.visible = false;
+
     // Converging charge ring + energy orb right in front of the bow
     const chargeGroup = new T.Group();
     chargeGroup.position.set(0, 1.08, 0.92);
@@ -814,9 +888,12 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     chargeOrb.scale.setScalar(0.32);
     chargeGroup.add(chargeRing, chargeOrb);
 
-    group.add(airBeam, airCore, groundBeam, chargeGroup);
+    group.add(airBeam, airCore, groundBeam, fanBeamL, fanBeamR, chargeGroup);
     group.visible = false;
-    return { group, airBeam, airCore, groundBeam, chargeGroup, chargeRing, chargeOrb, beamMat, coreMat, groundMat, chargeRingMat, chargeOrbMat };
+    return {
+      group, airBeam, airCore, groundBeam, fanBeamL, fanBeamR,
+      chargeGroup, chargeRing, chargeOrb, beamMat, coreMat, groundMat, chargeRingMat, chargeOrbMat,
+    };
   }
 
   function makeStarGlint(colorHex, size = 0.52) {
@@ -934,55 +1011,9 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     eyeR.position.x = 0.08;
     bodyGroup.add(head, eyeL, eyeR);
 
-    // Style-specific weapons & headgear!
-    let weaponGlowMat = null;
-    let bowArrowMesh = null;
+    // Style-specific headgear & silhouette (primary identity)
     let scarfPivot = null;
-    let gloveMats = [];
-    let fistGlowL = null;
-    let fistGlowR = null;
-    let gauntletGlowMat = null;
-    let swordTipGlint = null;
-
     if (isBoxer) {
-      // Glossy Boxing Gloves on both hands!
-      const gloveMatL = new T.MeshStandardMaterial({
-        color: isMe ? 0x1ee0b5 : 0xff4532,
-        roughness: 0.32,
-        metalness: 0.15,
-      });
-      const gloveMatR = gloveMatL.clone();
-      gloveMats = [gloveMatL, gloveMatR];
-      flashMats.push(gloveMatL, gloveMatR);
-      const gloveGeo = new T.SphereGeometry(0.16, 9, 8);
-      const cuffGeo = new T.CylinderGeometry(0.095, 0.09, 0.1, 8);
-      const gL = new T.Mesh(gloveGeo, gloveMatL);
-      gL.position.set(0, -0.49, 0.04);
-      gL.scale.set(1.05, 1.1, 1.25);
-      const cL = new T.Mesh(cuffGeo, goldMat);
-      cL.position.set(0, -0.36, 0);
-      fistGlowL = new T.Mesh(
-        sphereUnitGeo,
-        new T.MeshBasicMaterial({ color: 0xffe46b, transparent: true, opacity: 0.72, depthWrite: false, blending: T.AdditiveBlending })
-      );
-      fistGlowL.position.set(0, -0.5, 0.06);
-      fistGlowL.scale.setScalar(0.54);
-      fistGlowL.visible = false;
-      armLPivot.add(gL, cL, fistGlowL);
-
-      const gR = new T.Mesh(gloveGeo, gloveMatR);
-      gR.position.set(0, -0.49, 0.04);
-      gR.scale.set(1.05, 1.1, 1.25);
-      const cR = cL.clone();
-      fistGlowR = new T.Mesh(
-        sphereUnitGeo,
-        new T.MeshBasicMaterial({ color: 0xffa038, transparent: true, opacity: 0.78, depthWrite: false, blending: T.AdditiveBlending })
-      );
-      fistGlowR.position.set(0, -0.5, 0.06);
-      fistGlowR.scale.setScalar(0.62);
-      fistGlowR.visible = false;
-      armRPivot.add(gR, cR, fistGlowR);
-
       // Headband with fluttering tails
       const band = new T.Mesh(new T.TorusGeometry(0.23, 0.035, 6, 16), trimMat);
       band.rotation.x = Math.PI / 2;
@@ -998,28 +1029,7 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       scarfPivot.add(tail1, tail2);
       bodyGroup.add(band, scarfPivot);
     } else if (isSword) {
-      // Longsword in Right Hand
-      const swordGroup = new T.Group();
-      swordGroup.position.set(0, -0.46, 0.06);
-      swordGroup.rotation.x = Math.PI * 0.44;
-      const hilt = new T.Mesh(new T.CylinderGeometry(0.03, 0.032, 0.26, 6), darkClothMat);
-      const pommel = new T.Mesh(new T.SphereGeometry(0.048, 6, 5), goldMat);
-      pommel.position.y = -0.15;
-      const guard = new T.Mesh(new T.BoxGeometry(0.28, 0.05, 0.07), goldMat);
-      guard.position.y = 0.13;
-      weaponGlowMat = steelMat.clone();
-      const blade = new T.Mesh(new T.BoxGeometry(0.065, 1.32, 0.025), weaponGlowMat);
-      blade.position.y = 0.81;
-      blade.castShadow = true;
-      const tip = new T.Mesh(new T.ConeGeometry(0.048, 0.2, 4), weaponGlowMat);
-      tip.position.y = 1.56;
-      tip.rotation.y = Math.PI / 4;
-      swordTipGlint = makeStarGlint(0xffe67a, 0.72);
-      swordTipGlint.group.position.set(0, 1.55, 0);
-      swordGroup.add(hilt, pommel, guard, blade, tip, swordTipGlint.group);
-      armRPivot.add(swordGroup);
-
-      // Martial scarf & straw/steel headband
+      // Martial scarf & topknot
       scarfPivot = new T.Group();
       scarfPivot.position.set(0, 1.24, -0.18);
       const scarf = new T.Mesh(new T.BoxGeometry(0.36, 0.68, 0.05), trimMat);
@@ -1029,57 +1039,327 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       topknot.position.set(0, 1.75, -0.04);
       bodyGroup.add(scarfPivot, topknot);
     } else if (isArcher) {
-      // Recurve Bow in Left Hand
-      const bowGroup = new T.Group();
-      bowGroup.position.set(0, -0.42, 0.18);
-      const bowArc = new T.Mesh(new T.TorusGeometry(0.56, 0.036, 6, 16, Math.PI * 1.15), woodMat);
-      bowArc.rotation.y = Math.PI / 2;
-      bowArc.rotation.z = -Math.PI * 0.575;
-      const bowString = new T.Mesh(new T.CylinderGeometry(0.008, 0.008, 1.06, 4), new T.MeshBasicMaterial({ color: 0xf4ecd4 }));
-      bowString.position.z = -0.14;
-      bowGroup.add(bowArc, bowString);
-
-      // Notched arrow (lights up during windup!)
-      weaponGlowMat = new T.MeshStandardMaterial({ color: 0xffe07a, emissive: 0xff9a24, emissiveIntensity: 0.4 });
-      bowArrowMesh = new T.Group();
-      const aShaft = new T.Mesh(new T.CylinderGeometry(0.016, 0.016, 0.86, 5), woodMat);
-      aShaft.rotation.x = Math.PI / 2;
-      aShaft.position.z = 0.25;
-      const aTip = new T.Mesh(new T.ConeGeometry(0.055, 0.16, 5), weaponGlowMat);
-      aTip.rotation.x = Math.PI / 2;
-      aTip.position.z = 0.7;
-      bowArrowMesh.add(aShaft, aTip);
-      bowArrowMesh.visible = false;
-      bowGroup.add(bowArrowMesh);
-      armLPivot.add(bowGroup);
-
-      // Quiver on back + Ranger hood/cap
-      const quiver = new T.Mesh(new T.CylinderGeometry(0.11, 0.08, 0.58, 7), woodMat);
-      quiver.position.set(-0.1, 1.0, -0.24);
-      quiver.rotation.z = -0.32;
-      const featherMat = new T.MeshBasicMaterial({ color: 0xfff0b2 });
-      for (let k = -1; k <= 1; k++) {
-        const fTip = new T.Mesh(new T.BoxGeometry(0.04, 0.12, 0.02), featherMat);
-        fTip.position.set(-0.18 + k * 0.045, 1.32, -0.24);
-        bodyGroup.add(fTip);
-      }
+      // Ranger hood/cap
       const hood = new T.Mesh(new T.ConeGeometry(0.29, 0.36, 7), trimMat);
       hood.position.set(0, 1.72, -0.02);
-      bodyGroup.add(quiver, hood);
+      bodyGroup.add(hood);
     } else if (isWrestler) {
-      // Heavy taped gauntlets + horned/braided headband
-      gauntletGlowMat = goldMat.clone();
-      const wrapGeo = new T.CylinderGeometry(0.115, 0.105, 0.24, 7);
-      const wL = new T.Mesh(wrapGeo, gauntletGlowMat);
-      wL.position.set(0, -0.38, 0);
-      const wR = new T.Mesh(wrapGeo, gauntletGlowMat);
-      wR.position.set(0, -0.38, 0);
-      armLPivot.add(wL);
-      armRPivot.add(wR);
       const band = new T.Mesh(new T.CylinderGeometry(0.25, 0.25, 0.09, 9), goldMat);
       band.position.y = 1.62;
       bodyGroup.add(band);
     }
+
+    // ---- Modular 6-Weapon Mounts (Held in Hands + Stowed on Back!) ----
+    const weaponIds = Array.isArray(f.weapons) && f.weapons.length ? [...new Set(f.weapons)] : [f.style];
+    if (f.weapon && !weaponIds.includes(f.weapon)) weaponIds.push(f.weapon);
+
+    const backHolsterGroup = new T.Group();
+    backHolsterGroup.position.set(0, 0.96, -0.22);
+    bodyGroup.add(backHolsterGroup);
+
+    const crimsonTasselMat = new T.MeshStandardMaterial({
+      color: 0xd92626,
+      emissive: 0x4a0808,
+      emissiveIntensity: 0.28,
+      roughness: 0.65,
+      flatShading: true,
+    });
+    const darkLacquerMat = new T.MeshStandardMaterial({ color: 0x3b1f16, roughness: 0.55, flatShading: true });
+    const scabbardMat = new T.MeshStandardMaterial({ color: 0x20272c, roughness: 0.68, metalness: 0.22, flatShading: true });
+
+    const heldWeapons = {};   // weaponId → { parts: Object3D[], ... }
+    const stowedWeapons = {}; // weaponId → Group (mounted on backHolsterGroup)
+
+    // References to active-weapon animated parts
+    let weaponGlowMat = null; // sword blade
+    let bowArrowMesh = null;
+    let bowGlowMat = null;
+    let gloveMats = [];
+    let fistGlowL = null;
+    let fistGlowR = null;
+    let gauntletGlowMat = null;
+    let swordTipGlint = null;
+    let daoGlowMat = null;
+    let daoGlintL = null;
+    let daoGlintR = null;
+    let spearGlowMat = null;
+    let spearTipGlint = null;
+    let spearTassel = null;
+
+    function buildCurvedDaoMesh(bladeMat, mirror = 1) {
+      const g = new T.Group();
+      const grip = new T.Mesh(new T.CylinderGeometry(0.025, 0.028, 0.22, 6), darkClothMat);
+      const pomRing = new T.Mesh(new T.TorusGeometry(0.042, 0.012, 5, 10), goldMat);
+      pomRing.position.y = -0.14;
+      const tassel = new T.Mesh(new T.ConeGeometry(0.036, 0.16, 5), crimsonTasselMat);
+      tassel.position.set(0, -0.24, 0);
+      tassel.rotation.x = Math.PI;
+      const discGuard = new T.Mesh(new T.CylinderGeometry(0.085, 0.085, 0.028, 8), goldMat);
+      discGuard.position.y = 0.11;
+      // Curved broad willow-leaf saber blade (2 segments angled slightly for a clean curved silhouette)
+      const bladeLower = new T.Mesh(new T.BoxGeometry(0.072, 0.44, 0.024), bladeMat);
+      bladeLower.position.set(0.01 * mirror, 0.34, 0);
+      bladeLower.castShadow = true;
+      const bladeUpper = new T.Mesh(new T.BoxGeometry(0.095, 0.4, 0.022), bladeMat);
+      bladeUpper.position.set(0.055 * mirror, 0.72, 0);
+      bladeUpper.rotation.z = -0.22 * mirror;
+      bladeUpper.castShadow = true;
+      const bladeTip = new T.Mesh(new T.ConeGeometry(0.068, 0.22, 4), bladeMat);
+      bladeTip.position.set(0.115 * mirror, 0.99, 0);
+      bladeTip.rotation.z = -0.34 * mirror;
+      bladeTip.rotation.y = Math.PI / 4;
+      const glint = makeStarGlint(0xffe066, 0.62);
+      glint.group.position.set(0.12 * mirror, 1.0, 0);
+      g.add(grip, pomRing, tassel, discGuard, bladeLower, bladeUpper, bladeTip, glint.group);
+      return { group: g, glint };
+    }
+
+    function ensureWeaponVisual(wId) {
+      if (heldWeapons[wId]) return;
+      const parts = [];
+      const stow = new T.Group();
+
+      if (wId === 'boxer') {
+        const gloveMatL = new T.MeshStandardMaterial({
+          color: isMe ? 0x1ee0b5 : 0xff4532,
+          roughness: 0.32,
+          metalness: 0.15,
+        });
+        const gloveMatR = gloveMatL.clone();
+        gloveMats = [gloveMatL, gloveMatR];
+        flashMats.push(gloveMatL, gloveMatR);
+        const gloveGeo = new T.SphereGeometry(0.16, 9, 8);
+        const cuffGeo = new T.CylinderGeometry(0.095, 0.09, 0.1, 8);
+
+        const wrapL = new T.Group();
+        const gL = new T.Mesh(gloveGeo, gloveMatL);
+        gL.position.set(0, -0.49, 0.04);
+        gL.scale.set(1.05, 1.1, 1.25);
+        const cL = new T.Mesh(cuffGeo, goldMat);
+        cL.position.set(0, -0.36, 0);
+        fistGlowL = new T.Mesh(
+          sphereUnitGeo,
+          new T.MeshBasicMaterial({ color: 0xffe46b, transparent: true, opacity: 0.72, depthWrite: false, blending: T.AdditiveBlending })
+        );
+        fistGlowL.position.set(0, -0.5, 0.06);
+        fistGlowL.scale.setScalar(0.54);
+        fistGlowL.visible = false;
+        wrapL.add(gL, cL, fistGlowL);
+        armLPivot.add(wrapL);
+        parts.push(wrapL);
+
+        const wrapR = new T.Group();
+        const gR = new T.Mesh(gloveGeo, gloveMatR);
+        gR.position.set(0, -0.49, 0.04);
+        gR.scale.set(1.05, 1.1, 1.25);
+        const cR = cL.clone();
+        fistGlowR = new T.Mesh(
+          sphereUnitGeo,
+          new T.MeshBasicMaterial({ color: 0xffa038, transparent: true, opacity: 0.78, depthWrite: false, blending: T.AdditiveBlending })
+        );
+        fistGlowR.position.set(0, -0.5, 0.06);
+        fistGlowR.scale.setScalar(0.62);
+        fistGlowR.visible = false;
+        wrapR.add(gR, cR, fistGlowR);
+        armRPivot.add(wrapR);
+        parts.push(wrapR);
+
+        // Stowed: pair of gloves hung at lower back waist
+        const sL = new T.Mesh(gloveGeo, gloveMatL);
+        sL.scale.setScalar(0.75);
+        sL.position.set(-0.15, -0.32, -0.02);
+        const sR = new T.Mesh(gloveGeo, gloveMatR);
+        sR.scale.setScalar(0.75);
+        sR.position.set(0.15, -0.32, -0.02);
+        stow.add(sL, sR);
+      } else if (wId === 'wrestler') {
+        gauntletGlowMat = goldMat.clone();
+        const wrapGeo = new T.CylinderGeometry(0.118, 0.106, 0.26, 7);
+        const wL = new T.Mesh(wrapGeo, gauntletGlowMat);
+        wL.position.set(0, -0.38, 0);
+        const wR = new T.Mesh(wrapGeo, gauntletGlowMat);
+        wR.position.set(0, -0.38, 0);
+        armLPivot.add(wL);
+        armRPivot.add(wR);
+        parts.push(wL, wR);
+
+        // Stowed: bronze iron rings on waist
+        const rL = new T.Mesh(new T.TorusGeometry(0.11, 0.032, 6, 12), goldMat);
+        rL.position.set(-0.18, -0.3, -0.02);
+        const rR = rL.clone();
+        rR.position.x = 0.18;
+        stow.add(rL, rR);
+      } else if (wId === 'sword') {
+        const swordGroup = new T.Group();
+        swordGroup.position.set(0, -0.46, 0.06);
+        swordGroup.rotation.x = Math.PI * 0.44;
+        const hilt = new T.Mesh(new T.CylinderGeometry(0.03, 0.032, 0.26, 6), darkClothMat);
+        const pommel = new T.Mesh(new T.SphereGeometry(0.048, 6, 5), goldMat);
+        pommel.position.y = -0.15;
+        const guard = new T.Mesh(new T.BoxGeometry(0.28, 0.05, 0.07), goldMat);
+        guard.position.y = 0.13;
+        weaponGlowMat = steelMat.clone();
+        const blade = new T.Mesh(new T.BoxGeometry(0.065, 1.32, 0.025), weaponGlowMat);
+        blade.position.y = 0.81;
+        blade.castShadow = true;
+        const tip = new T.Mesh(new T.ConeGeometry(0.048, 0.2, 4), weaponGlowMat);
+        tip.position.y = 1.56;
+        tip.rotation.y = Math.PI / 4;
+        swordTipGlint = makeStarGlint(0xffe67a, 0.72);
+        swordTipGlint.group.position.set(0, 1.55, 0);
+        swordGroup.add(hilt, pommel, guard, blade, tip, swordTipGlint.group);
+        armRPivot.add(swordGroup);
+        parts.push(swordGroup);
+
+        // Stowed: sheathed longsword slung diagonally on back
+        const sheath = new T.Group();
+        sheath.rotation.z = -0.58;
+        const scab = new T.Mesh(new T.BoxGeometry(0.085, 1.38, 0.05), scabbardMat);
+        scab.position.y = -0.08;
+        const sGuard = new T.Mesh(new T.BoxGeometry(0.26, 0.05, 0.07), goldMat);
+        sGuard.position.y = 0.62;
+        const sHilt = new T.Mesh(new T.CylinderGeometry(0.03, 0.032, 0.26, 6), darkClothMat);
+        sHilt.position.y = 0.76;
+        const sPom = new T.Mesh(new T.SphereGeometry(0.048, 6, 5), goldMat);
+        sPom.position.y = 0.9;
+        sheath.add(scab, sGuard, sHilt, sPom);
+        stow.add(sheath);
+      } else if (wId === 'archer') {
+        const bowGroup = new T.Group();
+        bowGroup.position.set(0, -0.42, 0.18);
+        const bowArc = new T.Mesh(new T.TorusGeometry(0.56, 0.036, 6, 16, Math.PI * 1.15), woodMat);
+        bowArc.rotation.y = Math.PI / 2;
+        bowArc.rotation.z = -Math.PI * 0.575;
+        const bowString = new T.Mesh(new T.CylinderGeometry(0.008, 0.008, 1.06, 4), new T.MeshBasicMaterial({ color: 0xf4ecd4 }));
+        bowString.position.z = -0.14;
+        bowGroup.add(bowArc, bowString);
+
+        bowGlowMat = new T.MeshStandardMaterial({ color: 0xffe07a, emissive: 0xff9a24, emissiveIntensity: 0.4 });
+        bowArrowMesh = new T.Group();
+        const aShaft = new T.Mesh(new T.CylinderGeometry(0.016, 0.016, 0.86, 5), woodMat);
+        aShaft.rotation.x = Math.PI / 2;
+        aShaft.position.z = 0.25;
+        const aTip = new T.Mesh(new T.ConeGeometry(0.055, 0.16, 5), bowGlowMat);
+        aTip.rotation.x = Math.PI / 2;
+        aTip.position.z = 0.7;
+        bowArrowMesh.add(aShaft, aTip);
+        bowArrowMesh.visible = false;
+        bowGroup.add(bowArrowMesh);
+        armLPivot.add(bowGroup);
+        parts.push(bowGroup);
+
+        // Stowed: recurve bow + quiver on back
+        const sBow = new T.Mesh(new T.TorusGeometry(0.52, 0.034, 6, 14, Math.PI * 1.12), woodMat);
+        sBow.rotation.z = -Math.PI * 0.25;
+        sBow.position.set(0.06, 0.05, -0.05);
+        const quiver = new T.Mesh(new T.CylinderGeometry(0.1, 0.075, 0.56, 7), woodMat);
+        quiver.position.set(-0.12, 0.04, -0.03);
+        quiver.rotation.z = -0.32;
+        const featherMat = new T.MeshBasicMaterial({ color: 0xfff0b2 });
+        for (let k = -1; k <= 1; k++) {
+          const fTip = new T.Mesh(new T.BoxGeometry(0.04, 0.12, 0.02), featherMat);
+          fTip.position.set(-0.19 + k * 0.045, 0.35, -0.03);
+          stow.add(fTip);
+        }
+        stow.add(sBow, quiver);
+      } else if (wId === 'dao') {
+        // SONG ĐAO: twin curved Chinese sabers (left & right hands!)
+        daoGlowMat = steelMat.clone();
+        const rightDao = buildCurvedDaoMesh(daoGlowMat, 1);
+        rightDao.group.position.set(0, -0.45, 0.06);
+        rightDao.group.rotation.x = Math.PI * 0.42;
+        daoGlintR = rightDao.glint;
+        armRPivot.add(rightDao.group);
+        parts.push(rightDao.group);
+
+        const leftDao = buildCurvedDaoMesh(daoGlowMat, -1);
+        leftDao.group.position.set(0, -0.45, 0.06);
+        leftDao.group.rotation.x = Math.PI * 0.42;
+        daoGlintL = leftDao.glint;
+        armLPivot.add(leftDao.group);
+        parts.push(leftDao.group);
+
+        // Stowed: twin curved dao crossed in an X across the back!
+        for (const sign of [-1, 1]) {
+          const sd = new T.Group();
+          sd.rotation.z = sign * 0.64;
+          sd.position.set(sign * 0.05, 0.02, -0.03 * (sign > 0 ? 1 : 2));
+          const sc = new T.Mesh(new T.BoxGeometry(0.088, 0.92, 0.038), scabbardMat);
+          const gd = new T.Mesh(new T.CylinderGeometry(0.078, 0.078, 0.026, 8), goldMat);
+          gd.position.y = 0.46;
+          const hd = new T.Mesh(new T.CylinderGeometry(0.024, 0.026, 0.2, 6), darkClothMat);
+          hd.position.y = 0.58;
+          const ts = new T.Mesh(new T.ConeGeometry(0.032, 0.14, 5), crimsonTasselMat);
+          ts.position.y = 0.74;
+          sd.add(sc, gd, hd, ts);
+          stow.add(sd);
+        }
+      } else if (wId === 'spear') {
+        // THƯƠNG: long wuxia spear with crimson silk tassel & gleaming leaf spearhead!
+        spearGlowMat = steelMat.clone();
+        const spearGroup = new T.Group();
+        spearGroup.position.set(0, -0.44, 0.08);
+        spearGroup.rotation.x = Math.PI * 0.46;
+
+        const shaft = new T.Mesh(new T.CylinderGeometry(0.028, 0.032, 2.15, 7), darkLacquerMat);
+        shaft.position.y = 0.55;
+        shaft.castShadow = true;
+        const buttCap = new T.Mesh(new T.ConeGeometry(0.038, 0.16, 6), goldMat);
+        buttCap.rotation.x = Math.PI;
+        buttCap.position.y = -0.58;
+        const midBand = new T.Mesh(new T.CylinderGeometry(0.036, 0.036, 0.08, 7), goldMat);
+        midBand.position.y = 0.2;
+        const neckCollar = new T.Mesh(new T.CylinderGeometry(0.048, 0.036, 0.12, 8), goldMat);
+        neckCollar.position.y = 1.62;
+
+        // Vivid red silk tassel right under the spearhead!
+        spearTassel = new T.Group();
+        spearTassel.position.set(0, 1.56, 0);
+        const tuftMain = new T.Mesh(new T.ConeGeometry(0.11, 0.34, 7), crimsonTasselMat);
+        tuftMain.position.y = -0.16;
+        const tuftRing = new T.Mesh(new T.TorusGeometry(0.06, 0.025, 5, 10), crimsonTasselMat);
+        tuftRing.rotation.x = Math.PI / 2;
+        spearTassel.add(tuftMain, tuftRing);
+
+        // Long gleaming leaf-shaped spearhead
+        const headLower = new T.Mesh(new T.BoxGeometry(0.11, 0.22, 0.032), spearGlowMat);
+        headLower.position.y = 1.78;
+        headLower.castShadow = true;
+        const headTip = new T.Mesh(new T.ConeGeometry(0.088, 0.44, 4), spearGlowMat);
+        headTip.position.y = 2.08;
+        headTip.rotation.y = Math.PI / 4;
+        headTip.scale.set(1.0, 1.0, 0.48);
+        headTip.castShadow = true;
+
+        spearTipGlint = makeStarGlint(0xffe67a, 0.82);
+        spearTipGlint.group.position.set(0, 2.26, 0);
+        spearGroup.add(shaft, buttCap, midBand, neckCollar, spearTassel, headLower, headTip, spearTipGlint.group);
+        armRPivot.add(spearGroup);
+        parts.push(spearGroup);
+
+        // Stowed: long spear slung diagonally across the back with red tassel peeking over shoulder!
+        const spStow = new T.Group();
+        spStow.rotation.z = -0.52;
+        spStow.position.set(0.02, 0.06, -0.05);
+        const sShaft = new T.Mesh(new T.CylinderGeometry(0.026, 0.03, 1.95, 7), darkLacquerMat);
+        const sCollar = new T.Mesh(new T.CylinderGeometry(0.044, 0.034, 0.1, 7), goldMat);
+        sCollar.position.y = 0.95;
+        const sTassel = new T.Mesh(new T.ConeGeometry(0.095, 0.28, 7), crimsonTasselMat);
+        sTassel.position.y = 0.8;
+        const sHead = new T.Mesh(new T.ConeGeometry(0.078, 0.36, 4), steelMat);
+        sHead.position.y = 1.18;
+        sHead.rotation.y = Math.PI / 4;
+        sHead.scale.set(1, 1, 0.48);
+        spStow.add(sShaft, sCollar, sTassel, sHead);
+        stow.add(spStow);
+      }
+
+      backHolsterGroup.add(stow);
+      heldWeapons[wId] = parts;
+      stowedWeapons[wId] = stow;
+    }
+
+    for (const wId of weaponIds) ensureWeaponVisual(wId);
 
     // Ground ring + Forward Facing Arrow Chevron (crucial for block arc & aim readability!)
     const ringMat = new T.MeshBasicMaterial({ color: accentHex, transparent: true, opacity: 0.82, side: T.DoubleSide, depthWrite: false });
@@ -1094,29 +1374,67 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     faceChevron.position.set(0, 0.08, 0.96);
     root.add(groundRing, faceChevron);
 
-    // Per-move ground attack telegraphs (exact range & arc from shared/arena.mjs)
-    const styleDef = STYLES[f.style] || STYLES.boxer;
+    // Per-weapon ground attack telegraphs (exact range & arc from shared/arena.mjs) + shared Thái Cực Chưởng!
     const telegraphs = {};
-    for (const key of ['light', 'heavy', 'kick']) {
-      const m = styleDef[key];
-      if (!m || m.ranged || !m.arc) continue;
-      const isHeavy = key === 'heavy';
-      const unblock = Boolean(m.unblockable);
-      const tel = makeSectorTelegraph(m.range, m.arc, {
-        fillColor: unblock ? 0xc81c10 : isHeavy ? 0xc84a06 : (isMe ? 0x0c8ea8 : 0xc43214),
-        rimColor: unblock ? 0xff3b14 : isHeavy ? 0xff700a : (isMe ? 0x20e4ff : 0xff5a32),
-        unblockable: unblock,
-      });
-      root.add(tel.group);
-      telegraphs[key] = tel;
+    function ensureTelegraphsFor(wId) {
+      const wDef = WEAPONS[wId];
+      if (!wDef) return;
+      for (const key of ['light', 'heavy', 'kick', 'skill']) {
+        const m = wDef[key];
+        const tKey = `${wId}:${key}`;
+        if (!m || m.ranged || !m.arc || telegraphs[tKey]) continue;
+        const isHeavyOrSkill = key === 'heavy' || key === 'skill';
+        const unblock = Boolean(m.unblockable);
+        const tel = makeSectorTelegraph(m.range, m.arc, {
+          fillColor: unblock ? 0xc81c10 : isHeavyOrSkill ? 0xd08a08 : (isMe ? 0x0c8ea8 : 0xc43214),
+          rimColor: unblock ? 0xff2c14 : isHeavyOrSkill ? 0xffd224 : (isMe ? 0x20e4ff : 0xff5a32),
+          unblockable: unblock,
+        });
+        root.add(tel.group);
+        telegraphs[tKey] = tel;
+      }
     }
-    const aimRig = isArcher ? makeArcherAimRig() : null;
-    if (aimRig) root.add(aimRig.group);
+    for (const wId of weaponIds) ensureTelegraphsFor(wId);
 
-    // Frontal Block Shield Arc (±75° = 150° arc facing +Z) with crisp glowing top/bottom rims!
+    // Shared Khí công (Thái Cực Chưởng) telegraph + spinning Yin-Yang sigil disc!
+    const artTel = makeSectorTelegraph(ART.range, ART.arc, {
+      fillColor: 0xb81414,
+      rimColor: 0xff321c,
+      unblockable: true,
+    });
+    root.add(artTel.group);
+    telegraphs.art = artTel;
+
+    const taijiDiscMat = new T.MeshBasicMaterial({
+      map: taijiSigilTex,
+      transparent: true,
+      opacity: 0.92,
+      side: T.DoubleSide,
+      depthWrite: false,
+    });
+    const taijiDisc = new T.Mesh(new T.PlaneGeometry(2.6, 2.6), taijiDiscMat);
+    taijiDisc.rotation.x = -Math.PI / 2;
+    taijiDisc.position.y = 0.11;
+    taijiDisc.visible = false;
+    root.add(taijiDisc);
+
+    // Universal aim sightline rig (for Archer arrows / Tam Liên Tiễn & Sword Kiếm Khí!)
+    const aimRig = makeArcherAimRig();
+    root.add(aimRig.group);
+
+    // Wuxia Red (Unblockable) & Gold (Deflectable Heavy/Skill) Windup Glint Stars!
+    const redGlint = makeStarGlint(0xff2818, 1.55);
+    redGlint.group.position.set(0, 1.38, 0.45);
+    root.add(redGlint.group);
+
+    const goldGlint = makeStarGlint(0xffd834, 1.38);
+    goldGlint.group.position.set(0, 1.35, 0.45);
+    root.add(goldGlint.group);
+
+    // Frontal Block Shield Arc (±75° = 150° arc facing +Z) with crisp glowing top/bottom rims + universal parry glint!
     const shieldGroup = new T.Group();
     const shieldMat = new T.MeshBasicMaterial({
-      color: isSword ? 0x38d2f5 : 0x26b8e8,
+      color: 0x26b8e8,
       transparent: true,
       opacity: 0.34,
       side: T.DoubleSide,
@@ -1141,21 +1459,16 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     shieldRimTop.position.y = 1.65;
     const shieldRimBot = new T.Mesh(shieldRimGeo, shieldRimMat);
     shieldRimBot.position.y = 0.27;
-    const parryGlint = isSword ? makeStarGlint(0xffc824, 1.25) : null;
-    if (parryGlint) {
-      parryGlint.group.position.set(0, 1.18, 1.08);
-      shieldGroup.add(parryGlint.group);
-    }
-    shieldGroup.add(shieldArc, shieldRimTop, shieldRimBot);
+    const parryGlint = makeStarGlint(0xffc824, 1.25);
+    parryGlint.group.position.set(0, 1.18, 1.08);
+    shieldGroup.add(parryGlint.group, shieldArc, shieldRimTop, shieldRimBot);
     shieldGroup.visible = false;
     root.add(shieldGroup);
 
-    // Armored / Unblockable Warning Aura (Wrestler Ôm quật windup)
+    // Armored / Unblockable Warning Aura (Ôm quật, Thiết Sơn Kháo, Thái Cực Chưởng)
     const armorAura = new T.Group();
-    const armorCol = new T.Mesh(
-      new T.CylinderGeometry(0.84, 1.02, 1.85, 14, 1, true),
-      new T.MeshBasicMaterial({ color: 0xe84214, transparent: true, opacity: 0.36, side: T.DoubleSide, depthWrite: false })
-    );
+    const armorColMat = new T.MeshBasicMaterial({ color: 0xe84214, transparent: true, opacity: 0.36, side: T.DoubleSide, depthWrite: false });
+    const armorCol = new T.Mesh(new T.CylinderGeometry(0.84, 1.02, 1.85, 14, 1, true), armorColMat);
     armorCol.position.y = 0.96;
     const armorRings = [];
     const armorRingMat = new T.MeshBasicMaterial({ color: 0xff6218, transparent: true, opacity: 0.92, depthWrite: false });
@@ -1169,6 +1482,58 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     armorAura.add(armorCol);
     armorAura.visible = false;
     root.add(armorAura);
+
+    // Broken Posture (Vỡ thế!) Vulnerable Finisher Warning Ring
+    const brokenAura = new T.Group();
+    const brokenRingMat = new T.MeshBasicMaterial({
+      color: 0xff2a1e,
+      transparent: true,
+      opacity: 0.9,
+      side: T.DoubleSide,
+      depthWrite: false,
+    });
+    const brokenRing = new T.Mesh(new T.RingGeometry(0.88, 1.24, 24), brokenRingMat);
+    brokenRing.rotation.x = -Math.PI / 2;
+    brokenRing.position.y = 0.1;
+    const brokenCrossMat = new T.MeshBasicMaterial({
+      color: 0xffd24c,
+      transparent: true,
+      opacity: 0.95,
+      side: T.DoubleSide,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+    });
+    const brkDiamond = new T.Mesh(flareDiamondGeo, brokenCrossMat);
+    brkDiamond.scale.set(1.5, 1.2, 1);
+    brkDiamond.position.y = 1.28;
+    const brkDiamond2 = new T.Mesh(flareDiamondGeo, brokenCrossMat);
+    brkDiamond2.scale.set(1.5, 1.2, 1);
+    brkDiamond2.rotation.z = Math.PI / 2;
+    brkDiamond2.position.y = 1.28;
+    brokenAura.add(brokenRing, brkDiamond, brkDiamond2);
+    brokenAura.visible = false;
+    root.add(brokenAura);
+
+    // Swap Bonus ("Chuyển binh liên chiêu") Golden-Cyan Swirl Ring
+    const swapBonusAura = new T.Group();
+    const swapBonusMat = new T.MeshBasicMaterial({
+      color: 0xffe46b,
+      transparent: true,
+      opacity: 0.82,
+      side: T.DoubleSide,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+    });
+    const sbArcGeo = new T.TorusGeometry(0.82, 0.045, 5, 18, Math.PI * 0.85);
+    for (let k = 0; k < 2; k++) {
+      const sba = new T.Mesh(sbArcGeo, swapBonusMat);
+      sba.rotation.x = Math.PI / 2 + (k === 0 ? 0.25 : -0.25);
+      sba.rotation.z = k * Math.PI;
+      sba.position.y = 0.72 + k * 0.42;
+      swapBonusAura.add(sba);
+    }
+    swapBonusAura.visible = false;
+    root.add(swapBonusAura);
 
     // Invulnerability / Spawn Shield Sphere
     const invulnDome = new T.Mesh(
@@ -1286,16 +1651,19 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     rallyGroup.visible = false;
     root.add(rallyGroup);
 
-    // Overhead label (Name + optional AI pill)
-    const label = makeFighterLabelSprite(f.name, f.style, accentCss, '');
+    // Overhead label (Name + current weapon icon + optional AI pill)
+    const initWeapon = f.weapon || f.style;
+    const label = makeFighterLabelSprite(f.name, initWeapon, accentCss, '');
     label.position.y = 2.58;
     root.add(label);
 
     actorsGroup.add(root);
 
-    return {
+    const rig = {
       side: f.side,
       style: f.style,
+      weapon: initWeapon,
+      weapons: weaponIds,
       isMe,
       accentHex,
       accentCss,
@@ -1306,14 +1674,29 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       armLPivot,
       armRPivot,
       scarfPivot,
+      heldWeapons,
+      stowedWeapons,
+      ensureWeaponVisual,
+      ensureTelegraphsFor,
       weaponGlowMat,
       bowArrowMesh,
+      bowGlowMat,
       gloveMats,
       fistGlowL,
       fistGlowR,
       gauntletGlowMat,
       swordTipGlint,
+      daoGlowMat,
+      daoGlintL,
+      daoGlintR,
+      spearGlowMat,
+      spearTipGlint,
+      spearTassel,
       parryGlint,
+      redGlint,
+      goldGlint,
+      taijiDisc,
+      taijiDiscMat,
       telegraphs,
       aimRig,
       flashMats,
@@ -1322,7 +1705,14 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       shieldMat,
       shieldRimMat,
       armorAura,
+      armorColMat,
+      armorRingMat,
       armorRings,
+      brokenAura,
+      brokenRingMat,
+      brokenCrossMat,
+      swapBonusAura,
+      swapBonusMat,
       invulnDome,
       stunGroup,
       orbitGroup,
@@ -1344,16 +1734,41 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       walkPhase: 0,
       jabAlt: 1,
       hitFlashT: 0,
+      swapSpinT: 0,
       ghostTimer: 0,
       blockAge: 0,
       windupElapsed: 0,
       windupKey: '',
       chargeSparkTimer: 0,
       lastWindupMove: null,
+      lastWindupWeapon: initWeapon,
       lastWindupT: -10,
       lastState: f,
       aiText: '',
     };
+
+    syncRigWeaponVisibility(rig, initWeapon);
+    return rig;
+  }
+
+  function syncRigWeaponVisibility(rig, activeWeapon) {
+    if (!rig || !activeWeapon) return;
+    rig.ensureWeaponVisual(activeWeapon);
+    rig.ensureTelegraphsFor(activeWeapon);
+    const prev = rig.weapon;
+    rig.weapon = activeWeapon;
+    const allIds = new Set([...(rig.weapons || []), activeWeapon, ...Object.keys(rig.heldWeapons)]);
+    const otherId = (rig.weapons || []).find(w => w !== activeWeapon) || null;
+    for (const id of allIds) {
+      const held = rig.heldWeapons[id] || [];
+      const showHeld = id === activeWeapon;
+      for (const obj of held) obj.visible = showHeld;
+      const stowed = rig.stowedWeapons[id];
+      if (stowed) stowed.visible = id === otherId && id !== activeWeapon;
+    }
+    if (prev && prev !== activeWeapon) {
+      rig.swapSpinT = 0.2;
+    }
   }
 
   // ---------- VFX Helpers ----------
@@ -1644,14 +2059,14 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     }
   }
 
-  function spawnSwordThrust(x, z, face) {
-    const len = 3.75;
+  function spawnSwordThrust(x, z, face, { length = 3.75, outerColor = 0xffa61a, ringColor = 0xffe87a } = {}) {
+    const len = length;
     const wrap = new T.Group();
     wrap.position.set(x, 1.06, z);
     wrap.rotation.y = face;
 
     const outerMat = new T.MeshBasicMaterial({
-      color: 0xffa61a,
+      color: outerColor,
       transparent: true,
       opacity: 0.9,
       side: T.DoubleSide,
@@ -1676,7 +2091,7 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
 
     // Ground flash line under the thrust
     const gMat = new T.MeshBasicMaterial({
-      color: 0xffd85e,
+      color: ringColor,
       transparent: true,
       opacity: 0.65,
       side: T.DoubleSide,
@@ -1700,16 +2115,127 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
 
     // Twin sonic boom rings along the piercing axis!
     const dx = Math.sin(face), dz = Math.cos(face);
-    spawnVerticalRing(x + dx * 1.25, 1.06, z + dz * 1.25, face, 0xffe87a, {
+    spawnVerticalRing(x + dx * 1.25, 1.06, z + dz * 1.25, face, ringColor, {
       startScale: 0.28, endScale: 1.55, life: 0.24, opacity: 0.92, forwardSpeed: 2.5,
     });
     spawnVerticalRing(x + dx * 2.55, 1.06, z + dz * 2.55, face, 0xffffff, {
       startScale: 0.22, endScale: 1.15, life: 0.22, opacity: 0.85, forwardSpeed: 3.5,
     });
-    spawnParticles(x + dx * 1.8, 1.06, z + dz * 1.8, 10, 0xffe46b, {
+    spawnParticles(x + dx * 1.8, 1.06, z + dz * 1.8, 10, ringColor, {
       speed: 2.4, up: 1.8, gravity: 5, life: 0.32, scale: 1.05,
       dirX: dx, dirZ: dz, dirBoost: 7.2,
     });
+  }
+
+  function spawnTaijiPalmWave(x, z, face) {
+    // Thái Cực Chưởng: spinning Yin-Yang ground sigil + opposing ink-black & bright-ivory arcs + crimson unblockable shockwave!
+    const discMat = new T.MeshBasicMaterial({
+      map: taijiSigilTex,
+      transparent: true,
+      opacity: 0.96,
+      side: T.DoubleSide,
+      depthWrite: false,
+    });
+    const dx = Math.sin(face), dz = Math.cos(face);
+    const cx = x + dx * 1.25, cz = z + dz * 1.25;
+    const disc = new T.Mesh(new T.PlaneGeometry(3.6, 3.6), discMat);
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.set(cx, 0.14, cz);
+    pushFx(disc, 0.56, (u, dt) => {
+      disc.rotation.z -= dt * 7.5;
+      const sc = 0.72 + (1 - (1 - u) * (1 - u)) * 0.78;
+      disc.scale.setScalar(sc);
+      discMat.opacity = 0.96 * (1 - u);
+    });
+
+    // Twin Yin-Yang sweeping crescents (ink black & radiant ivory-gold)
+    spawnLayeredArc(x, z, face, {
+      radius: 2.75, arc: (110 * Math.PI) / 180,
+      outerColor: 0x161c22, coreColor: 0xfff8dc,
+      life: 0.36, y: 1.12, tiltX: 0.12, tiltZ: 0.16, sweep: 4.2, startYaw: -0.32, sparkCount: 10,
+    });
+    spawnLayeredArc(x, z, face, {
+      radius: 2.45, arc: (106 * Math.PI) / 180,
+      outerColor: 0xff3b22, coreColor: 0xffe478,
+      life: 0.32, y: 0.92, tiltX: -0.14, tiltZ: -0.18, sweep: -4.2, startYaw: 0.32, sparkCount: 8,
+    });
+    spawnVerticalRing(cx, 1.08, cz, face, 0xfff4d0, {
+      startScale: 0.45, endScale: 2.4, life: 0.34, opacity: 0.95, forwardSpeed: 5.5,
+    });
+    spawnShockRing(cx, cz, 0xff3622, { startScale: 0.5, endScale: 3.8, life: 0.38, opacity: 0.92 });
+    spawnParticles(cx, 1.05, cz, 16, 0xfff6dc, {
+      speed: 5.6, up: 3.4, gravity: 5, life: 0.45, scale: 1.15, dirX: dx, dirZ: dz, dirBoost: 6.2,
+    });
+    spawnParticles(cx, 1.0, cz, 12, 0x1a2228, {
+      speed: 5.2, up: 3.0, gravity: 5, life: 0.42, scale: 1.1, dirX: dx, dirZ: dz, dirBoost: 5.2,
+    });
+    addShake(0.42);
+  }
+
+  function spawnFinisherBurst(x, z) {
+    // Massive crimson-gold wuxia finisher cross-slash & shockwave!
+    const group = new T.Group();
+    group.position.set(x, 1.2, z);
+    const redMat = new T.MeshBasicMaterial({
+      color: 0xff2c1a,
+      transparent: true,
+      opacity: 0.98,
+      side: T.DoubleSide,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+    });
+    const goldFlareMat = new T.MeshBasicMaterial({
+      color: 0xffe46b,
+      transparent: true,
+      opacity: 1,
+      side: T.DoubleSide,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+    });
+    for (const ang of [Math.PI / 5, -Math.PI / 5]) {
+      const b1 = new T.Mesh(flareDiamondGeo, redMat);
+      b1.scale.set(6.2, 2.2, 1);
+      b1.rotation.z = ang;
+      const b2 = new T.Mesh(flareDiamondGeo, goldFlareMat);
+      b2.scale.set(5.4, 1.05, 1);
+      b2.rotation.z = ang;
+      const b3 = new T.Mesh(flareDiamondGeo, redMat);
+      b3.scale.set(6.2, 2.2, 1);
+      b3.rotation.y = Math.PI / 2;
+      b3.rotation.z = ang;
+      group.add(b1, b2, b3);
+    }
+    const core = new T.Mesh(sphereUnitGeo, goldFlareMat);
+    core.scale.setScalar(1.35);
+    group.add(core);
+
+    pushFx(group, 0.55, u => {
+      const sc = u < 0.18 ? 0.45 + (u / 0.18) * 1.05 : 1.5 - ((u - 0.18) / 0.82) * 0.4;
+      group.scale.setScalar(sc);
+      group.rotation.y += 0.04;
+      redMat.opacity = 0.98 * (1 - u);
+      goldFlareMat.opacity = Math.max(0, 1 - u * 1.25);
+    });
+
+    spawnVerticalPillar(x, z, 0xff3b22, { radius: 1.85, height: 7.4, life: 0.54, opacity: 0.82 });
+    spawnVerticalPillar(x, z, 0xffe46b, { radius: 0.95, height: 8.2, life: 0.46, opacity: 0.72 });
+    spawnShockRing(x, z, 0xff341c, { startScale: 0.4, endScale: 6.4, life: 0.52, opacity: 0.98 });
+    spawnShockRing(x, z, 0xffe67a, { startScale: 0.3, endScale: 4.4, life: 0.4, opacity: 0.96, y: 0.22 });
+    spawnParticles(x, 1.15, z, 24, 0xffd84c, { speed: 10.5, up: 6.0, gravity: 10, life: 0.62, scale: 1.35 });
+    spawnParticles(x, 1.15, z, 16, 0xff3822, { speed: 9.2, up: 5.2, gravity: 9, life: 0.58, scale: 1.25, geo: shardGeo });
+  }
+
+  function spawnSwapRing(x, z, combo = false) {
+    spawnShockRing(x, z, combo ? 0xffe466 : 0x56f5d8, {
+      startScale: 0.35, endScale: combo ? 3.2 : 2.1, life: combo ? 0.36 : 0.24, opacity: 0.92,
+    });
+    if (combo) {
+      spawnShockRing(x, z, 0x56f5d8, { startScale: 0.5, endScale: 2.5, life: 0.28, opacity: 0.85, y: 0.95 });
+      spawnImpactBurst(x, 1.1, z, 0xffe466, { scale: 1.35, life: 0.22 });
+      spawnParticles(x, 1.0, z, 16, 0xffe878, { speed: 6.4, up: 4.2, gravity: 7, life: 0.42, scale: 1.1 });
+    } else {
+      spawnParticles(x, 0.95, z, 8, 0x8efcf0, { speed: 4.2, up: 2.8, gravity: 6, life: 0.28, scale: 0.85 });
+    }
   }
 
   function spawnWrestlerPushWave(x, z, face) {
@@ -1742,11 +2268,12 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     spawnShockRing(x + dx * 1.0, z + dz * 1.0, 0xff6e28, { startScale: 0.35, endScale: 2.2, life: 0.26, opacity: 0.8 });
   }
 
-  function spawnParryCrossFlash(x, z) {
+  function spawnParryCrossFlash(x, z, gold = false) {
     const group = new T.Group();
     group.position.set(x, 1.18, z);
+    const flareScale = gold ? 1.38 : 1.0;
     const mat = new T.MeshBasicMaterial({
-      color: 0xfff27a,
+      color: gold ? 0xffd028 : 0xfff27a,
       transparent: true,
       opacity: 1,
       side: T.DoubleSide,
@@ -1763,96 +2290,128 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     });
     for (const ang of [Math.PI / 4, -Math.PI / 4]) {
       const b1 = new T.Mesh(flareDiamondGeo, mat);
-      b1.scale.set(3.8, 1.5, 1);
+      b1.scale.set(3.8 * flareScale, 1.5 * flareScale, 1);
       b1.rotation.z = ang;
       const b2 = new T.Mesh(flareDiamondGeo, mat);
-      b2.scale.set(3.8, 1.5, 1);
+      b2.scale.set(3.8 * flareScale, 1.5 * flareScale, 1);
       b2.rotation.y = Math.PI / 2;
       b2.rotation.z = ang;
       group.add(b1, b2);
     }
     const core = new T.Mesh(sphereUnitGeo, coreMat);
-    core.scale.setScalar(0.95);
+    core.scale.setScalar(0.95 * flareScale);
     group.add(core);
 
-    pushFx(group, 0.32, u => {
+    pushFx(group, gold ? 0.42 : 0.32, u => {
       const s = u < 0.2 ? 0.55 + (u / 0.2) * 0.75 : 1.3 - ((u - 0.2) / 0.8) * 0.35;
       group.scale.setScalar(s);
       group.rotation.y += 0.06;
       mat.opacity = 1 - u;
       coreMat.opacity = Math.max(0, 1 - u * 1.5);
     });
-    spawnVerticalPillar(x, z, 0xffe86b, { radius: 1.15, height: 5.4, life: 0.36, opacity: 0.65 });
+    spawnVerticalPillar(x, z, gold ? 0xffc824 : 0xffe86b, {
+      radius: gold ? 1.45 : 1.15, height: gold ? 6.4 : 5.4, life: gold ? 0.44 : 0.36, opacity: gold ? 0.78 : 0.65,
+    });
   }
 
-  function spawnShotBurst(x, z, face, heavy) {
-    const dx = Math.sin(face), dz = Math.cos(face);
-    const bx = x + dx * 0.85;
-    const bz = z + dz * 0.85;
-    const color = heavy ? 0xff9824 : 0x9ef4ff;
-    const coreColor = heavy ? 0xfff4a8 : 0xffffff;
-
-    // Muzzle ring perpendicular to shot
-    spawnVerticalRing(bx, 1.06, bz, face, color, {
-      startScale: 0.22, endScale: heavy ? 1.75 : 0.95, life: heavy ? 0.26 : 0.17, opacity: 0.92, forwardSpeed: heavy ? 4.5 : 2.5,
-    });
-    if (heavy) {
-      spawnVerticalRing(bx + dx * 0.7, 1.06, bz + dz * 0.7, face, 0xffe46b, {
-        startScale: 0.25, endScale: 1.25, life: 0.22, opacity: 0.88, forwardSpeed: 7.5,
+  function spawnShotBurst(x, z, face, heavy, { skill = false, weapon = 'archer', n = 1 } = {}) {
+    if (weapon === 'sword' && skill) {
+      // Kiếm Khí release slash burst!
+      spawnLayeredArc(x, z, face, {
+        radius: 3.1, arc: (118 * Math.PI) / 180,
+        outerColor: 0x38f2cf, coreColor: 0xfff6b8,
+        life: 0.3, y: 1.08, tiltX: 0.08, tiltZ: -0.1, sweep: 5.5, startYaw: -0.45, sparkCount: 12,
       });
+      const dx = Math.sin(face), dz = Math.cos(face);
+      spawnVerticalRing(x + dx * 1.1, 1.08, z + dz * 1.1, face, 0x62f8dc, {
+        startScale: 0.38, endScale: 2.1, life: 0.28, opacity: 0.92, forwardSpeed: 6.0,
+      });
+      spawnParticles(x + dx * 1.1, 1.05, z + dz * 1.1, 12, 0xffe87a, {
+        speed: 4.5, up: 2.2, gravity: 4, life: 0.34, scale: 1.05, dirX: dx, dirZ: dz, dirBoost: 8.0,
+      });
+      return;
     }
 
-    // Instant high-visibility tracer streak so even point-blank fast arrows are always seen!
-    const len = heavy ? 11.5 : 5.8;
-    const wrap = new T.Group();
-    wrap.position.set(bx, 1.05, bz);
-    wrap.rotation.y = face;
-    const tMat = new T.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: heavy ? 0.88 : 0.72,
-      side: T.DoubleSide,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-    });
-    const cMat = new T.MeshBasicMaterial({
-      color: coreColor,
-      transparent: true,
-      opacity: 0.95,
-      side: T.DoubleSide,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-    });
-    const tracer = new T.Mesh(streakUnitGeo, tMat);
-    tracer.scale.set(heavy ? 2.6 : 1.35, heavy ? 2.6 : 1.35, len);
-    tracer.position.z = len * 0.5;
-    const tracerCore = new T.Mesh(streakUnitGeo, cMat);
-    tracerCore.scale.set(heavy ? 1.1 : 0.6, heavy ? 1.1 : 0.6, len * 0.95);
-    tracerCore.position.z = len * 0.5;
-    wrap.add(tracer, tracerCore);
+    const shots = skill && n > 1 ? n : 1;
+    const spreadRad = (14 * Math.PI) / 180;
+    for (let i = 0; i < shots; i++) {
+      const ang = face + (shots > 1 ? (i - (shots - 1) / 2) * spreadRad : 0);
+      const dx = Math.sin(ang), dz = Math.cos(ang);
+      const bx = x + dx * 0.85;
+      const bz = z + dz * 0.85;
+      const color = heavy ? 0xff9824 : skill ? 0x52f8d4 : 0x9ef4ff;
+      const coreColor = heavy || skill ? 0xfff4a8 : 0xffffff;
 
-    pushFx(wrap, heavy ? 0.26 : 0.17, u => {
-      const shrink = Math.max(0.1, 1 - u * 0.85);
-      tracer.scale.x = (heavy ? 2.6 : 1.35) * shrink;
-      tracer.scale.y = (heavy ? 2.6 : 1.35) * shrink;
-      tracerCore.scale.x = (heavy ? 1.1 : 0.6) * shrink;
-      tracerCore.scale.y = (heavy ? 1.1 : 0.6) * shrink;
-      tMat.opacity = (heavy ? 0.88 : 0.72) * (1 - u);
-      cMat.opacity = Math.max(0, 0.95 * (1 - u * 1.3));
-    });
+      if (i === Math.floor(shots / 2)) {
+        spawnVerticalRing(bx, 1.06, bz, ang, color, {
+          startScale: 0.22, endScale: heavy ? 1.75 : skill ? 1.45 : 0.95, life: heavy ? 0.26 : 0.19, opacity: 0.92, forwardSpeed: heavy ? 4.5 : 3.2,
+        });
+        if (heavy) {
+          spawnVerticalRing(bx + dx * 0.7, 1.06, bz + dz * 0.7, ang, 0xffe46b, {
+            startScale: 0.25, endScale: 1.25, life: 0.22, opacity: 0.88, forwardSpeed: 7.5,
+          });
+        }
+      }
 
-    spawnParticles(bx, 1.08, bz, heavy ? 14 : 6, heavy ? 0xffb336 : 0xd8f8ff, {
-      speed: heavy ? 4.8 : 3.2, up: 1.8, gravity: 6, life: heavy ? 0.32 : 0.22, scale: heavy ? 1.15 : 0.85,
-      dirX: dx, dirZ: dz, dirBoost: heavy ? 7.5 : 4.2,
-    });
+      const len = heavy ? 11.5 : skill ? 8.2 : 5.8;
+      const wrap = new T.Group();
+      wrap.position.set(bx, 1.05, bz);
+      wrap.rotation.y = ang;
+      const tMat = new T.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: heavy ? 0.88 : skill ? 0.8 : 0.72,
+        side: T.DoubleSide,
+        depthWrite: false,
+        blending: T.AdditiveBlending,
+      });
+      const cMat = new T.MeshBasicMaterial({
+        color: coreColor,
+        transparent: true,
+        opacity: 0.95,
+        side: T.DoubleSide,
+        depthWrite: false,
+        blending: T.AdditiveBlending,
+      });
+      const tracer = new T.Mesh(streakUnitGeo, tMat);
+      tracer.scale.set(heavy ? 2.6 : skill ? 1.8 : 1.35, heavy ? 2.6 : skill ? 1.8 : 1.35, len);
+      tracer.position.z = len * 0.5;
+      const tracerCore = new T.Mesh(streakUnitGeo, cMat);
+      tracerCore.scale.set(heavy ? 1.1 : 0.75, heavy ? 1.1 : 0.75, len * 0.95);
+      tracerCore.position.z = len * 0.5;
+      wrap.add(tracer, tracerCore);
+
+      pushFx(wrap, heavy ? 0.26 : skill ? 0.22 : 0.17, u => {
+        const shrink = Math.max(0.1, 1 - u * 0.85);
+        tracer.scale.x = (heavy ? 2.6 : skill ? 1.8 : 1.35) * shrink;
+        tracer.scale.y = (heavy ? 2.6 : skill ? 1.8 : 1.35) * shrink;
+        tracerCore.scale.x = (heavy ? 1.1 : 0.75) * shrink;
+        tracerCore.scale.y = (heavy ? 1.1 : 0.75) * shrink;
+        tMat.opacity = (heavy ? 0.88 : 0.75) * (1 - u);
+        cMat.opacity = Math.max(0, 0.95 * (1 - u * 1.3));
+      });
+
+      if (i === Math.floor(shots / 2)) {
+        spawnParticles(bx, 1.08, bz, heavy ? 14 : skill ? 12 : 6, heavy ? 0xffb336 : skill ? 0x7efce0 : 0xd8f8ff, {
+          speed: heavy ? 4.8 : 3.6, up: 1.8, gravity: 6, life: heavy ? 0.32 : 0.24, scale: heavy ? 1.15 : 0.9,
+          dirX: dx, dirZ: dz, dirBoost: heavy ? 7.5 : 4.8,
+        });
+      }
+    }
   }
 
-  function spawnMoveReleaseVfx(rig, moveKind, { combo = false, isThrow = false } = {}) {
+  function spawnMoveReleaseVfx(rig, moveKind, { combo = false, isThrow = false, weapon = null } = {}) {
     if (!rig) return;
     const face = rig.tface ?? rig.face;
     const x = rig.x;
     const z = rig.z;
     const mk = moveKind || 'light';
+    const wId = weapon || rig.weapon || rig.style;
+
+    if (mk === 'art') {
+      spawnTaijiPalmWave(x, z, face);
+      return;
+    }
 
     if (mk === 'kick') {
       // Archer close-range Đá đẩy!
@@ -1871,21 +2430,110 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       return;
     }
 
-    if (rig.style === 'sword') {
+    if (wId === 'dao') {
+      // SONG ĐAO: rapid twin curved-blade slashes, 360° Xoáy đao, and 4-hit Loạn Hoa Trảm!
+      if (mk === 'skill') {
+        rig.jabAlt *= -1;
+        const dir = rig.jabAlt;
+        spawnLayeredArc(x, z, face, {
+          radius: 2.35, arc: (124 * Math.PI) / 180,
+          outerColor: dir > 0 ? 0xff3b52 : 0x202a32, coreColor: 0xffe478,
+          life: 0.26, y: 1.08, tiltX: dir * 0.28, tiltZ: dir * 0.34,
+          sweep: dir * 6.8, startYaw: -dir * 0.5, sparkCount: 9,
+        });
+        spawnLayeredArc(x, z, face, {
+          radius: 2.15, arc: (110 * Math.PI) / 180,
+          outerColor: 0xff9238, coreColor: 0xffffff,
+          life: 0.22, y: 0.96, tiltX: -dir * 0.22, tiltZ: -dir * 0.28,
+          sweep: -dir * 6.0, startYaw: dir * 0.4, sparkCount: 6,
+        });
+      } else if (mk === 'heavy') {
+        // Xoáy đao (360° full spin!)
+        spawnLayeredArc(x, z, face, {
+          radius: 2.55, arc: Math.PI * 1.96,
+          outerColor: 0xffa624, coreColor: 0xfff8cc,
+          life: 0.32, y: 1.05, tiltX: 0.08, tiltZ: 0.08, sweep: 9.2, startYaw: 0, sparkCount: 14,
+        });
+        spawnLayeredArc(x, z, face, {
+          radius: 2.15, arc: Math.PI * 1.85,
+          outerColor: 0x1a262c, coreColor: 0xff6e38,
+          life: 0.26, y: 0.88, tiltX: -0.08, tiltZ: -0.08, sweep: -8.5, startYaw: 1.2, sparkCount: 8,
+        });
+        spawnShockRing(x, z, 0xffb834, { startScale: 0.45, endScale: 2.7, life: 0.28, opacity: 0.85 });
+      } else {
+        rig.jabAlt *= -1;
+        const dir = rig.jabAlt;
+        spawnLayeredArc(x, z, face, {
+          radius: combo ? 2.5 : 2.2, arc: (combo ? 128 : 108) * (Math.PI / 180),
+          outerColor: combo ? 0xffc828 : (rig.isMe ? 0x3ef0d8 : 0xff7a52), coreColor: 0xffffff,
+          life: combo ? 0.26 : 0.19, y: 1.05, tiltX: dir * 0.22, tiltZ: dir * 0.26,
+          sweep: dir * 6.4, startYaw: -dir * 0.46, sparkCount: combo ? 10 : 6,
+        });
+        if (combo) {
+          spawnLayeredArc(x, z, face, {
+            radius: 2.4, arc: (120 * Math.PI) / 180,
+            outerColor: 0xff5a28, coreColor: 0xfff4a8,
+            life: 0.24, y: 1.05, tiltX: -dir * 0.24, tiltZ: -dir * 0.26,
+            sweep: -dir * 6.4, startYaw: dir * 0.46, sparkCount: 8,
+          });
+        }
+      }
+      return;
+    }
+
+    if (wId === 'spear') {
+      // THƯƠNG: 3.4m Đâm thương, 200° Quét thương, 360° Hồi Mã Thương!
+      if (mk === 'skill') {
+        spawnLayeredArc(x, z, face, {
+          radius: 3.65, arc: Math.PI * 1.98,
+          outerColor: 0xff3b28, coreColor: 0xffe87a,
+          life: 0.4, y: 1.06, tiltX: 0.06, tiltZ: 0.06, sweep: 10.2, startYaw: 0, sparkCount: 18,
+        });
+        spawnLayeredArc(x, z, face, {
+          radius: 3.15, arc: Math.PI * 1.9,
+          outerColor: 0x161d24, coreColor: 0xffffff,
+          life: 0.34, y: 0.92, tiltX: -0.06, tiltZ: 0.08, sweep: -9.0, startYaw: 1.0, sparkCount: 10,
+        });
+        spawnShockRing(x, z, 0xffd23c, { startScale: 0.5, endScale: 4.1, life: 0.38, opacity: 0.94 });
+        spawnShockRing(x, z, 0xff4228, { startScale: 0.4, endScale: 3.4, life: 0.3, opacity: 0.88, y: 0.22 });
+        addShake(0.35);
+      } else if (mk === 'heavy') {
+        spawnLayeredArc(x, z, face, {
+          radius: 3.35, arc: (206 * Math.PI) / 180,
+          outerColor: 0xff9824, coreColor: 0xfff6c8,
+          life: 0.3, y: 1.06, tiltX: 0.08, tiltZ: -0.1, sweep: 6.4, startYaw: -0.65, sparkCount: 12,
+        });
+        spawnShockRing(x, z, 0xffae34, { startScale: 0.4, endScale: 3.3, life: 0.28, opacity: 0.72 });
+      } else {
+        spawnSwordThrust(x, z, face, {
+          length: 3.55,
+          outerColor: combo ? 0xffc830 : (rig.isMe ? 0x4ef2d8 : 0xff7048),
+          ringColor: combo ? 0xffe87a : 0xffd288,
+        });
+      }
+      return;
+    }
+
+    if (wId === 'sword') {
       if (mk === 'heavy') {
         spawnSwordThrust(x, z, face);
-      } else {
+      } else if (mk !== 'skill') {
         spawnLayeredArc(x, z, face, {
-          radius: 2.95, arc: (116 * Math.PI) / 180,
-          outerColor: rig.isMe ? 0x52e8ff : 0xff8456, coreColor: 0xf4ffff,
+          radius: combo ? 3.15 : 2.95, arc: (116 * Math.PI) / 180,
+          outerColor: combo ? 0xffd23c : (rig.isMe ? 0x52e8ff : 0xff8456), coreColor: 0xf4ffff,
           life: 0.24, y: 1.08, tiltX: 0.12, tiltZ: -0.14, sweep: 5.2, startYaw: -0.42, sparkCount: 8,
         });
       }
       return;
     }
 
-    if (rig.style === 'boxer') {
-      if (mk === 'heavy') {
+    if (wId === 'boxer') {
+      if (mk === 'skill') {
+        // Liên Hoàn Quyền: rapid fiery golden rush punch cones!
+        rig.jabAlt *= -1;
+        spawnBoxerJab(x, z, face, rig.jabAlt, { combo: true, isMe: rig.isMe });
+        spawnShockRing(x, z, 0xffb830, { startScale: 0.3, endScale: 2.0, life: 0.22, opacity: 0.72 });
+      } else if (mk === 'heavy') {
         spawnLayeredArc(x, z, face, {
           radius: 2.55, arc: (98 * Math.PI) / 180,
           outerColor: 0xff5a16, coreColor: 0xfff08a,
@@ -1899,8 +2547,23 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       return;
     }
 
-    if (rig.style === 'wrestler') {
-      if (mk === 'heavy') {
+    if (wId === 'wrestler') {
+      if (mk === 'skill') {
+        // Thiết Sơn Kháo: armored shoulder ram shockwave!
+        const dx = Math.sin(face), dz = Math.cos(face);
+        spawnLayeredArc(x, z, face, {
+          radius: 2.45, arc: (102 * Math.PI) / 180,
+          outerColor: 0xffb224, coreColor: 0xfff6cc,
+          life: 0.3, y: 1.05, tiltX: 0.1, sweep: 2.0, startYaw: -0.12, sparkCount: 12,
+        });
+        spawnVerticalRing(x + dx * 1.1, 1.05, z + dz * 1.1, face, 0xffd244, {
+          startScale: 0.45, endScale: 2.25, life: 0.3, opacity: 0.94, forwardSpeed: 6.5,
+        });
+        spawnShockRing(x + dx * 0.9, z + dz * 0.9, 0xff9a28, { startScale: 0.45, endScale: 3.1, life: 0.34, opacity: 0.88 });
+        spawnParticles(x + dx * 1.0, 0.35, z + dz * 1.0, 14, 0xe8c488, {
+          speed: 5.2, up: 3.4, gravity: 10, life: 0.44, scale: 1.25, dirX: dx, dirZ: dz, dirBoost: 6.0,
+        });
+      } else if (mk === 'heavy') {
         spawnWrestlerGrabClaws(x, z, face);
       } else {
         spawnWrestlerPushWave(x, z, face);
@@ -2005,7 +2668,79 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
 
   function createArrowVisual(p) {
     const group = new T.Group();
-    const scale = p.heavy ? 1.48 : 1.12;
+    const isSwordQi = p.weapon === 'sword' && Boolean(p.skill);
+
+    if (isSwordQi) {
+      // KIẾM KHÍ: wide flying jade-gold crescent energy wave (NOT an arrow!)
+      const inkArcGeo = new T.RingGeometry(0.62, 1.38, 22, 1, -Math.PI * 0.42, Math.PI * 0.84);
+      inkArcGeo.rotateX(-Math.PI / 2);
+      inkArcGeo.rotateY(-Math.PI / 2);
+      const inkWave = new T.Mesh(
+        inkArcGeo,
+        new T.MeshBasicMaterial({ color: 0x102a30, transparent: true, opacity: 0.72, side: T.DoubleSide, depthWrite: false })
+      );
+      inkWave.position.z = -0.32;
+
+      const qiArcGeo = new T.RingGeometry(0.84, 1.48, 22, 1, -Math.PI * 0.4, Math.PI * 0.8);
+      qiArcGeo.rotateX(-Math.PI / 2);
+      qiArcGeo.rotateY(-Math.PI / 2);
+      const qiWave = new T.Mesh(
+        qiArcGeo,
+        new T.MeshBasicMaterial({
+          color: 0x4ef5d2,
+          transparent: true,
+          opacity: 0.9,
+          side: T.DoubleSide,
+          depthWrite: false,
+          blending: T.AdditiveBlending,
+        })
+      );
+      qiWave.position.z = -0.18;
+
+      const edgeGeo = new T.RingGeometry(1.22, 1.54, 22, 1, -Math.PI * 0.36, Math.PI * 0.72);
+      edgeGeo.rotateX(-Math.PI / 2);
+      edgeGeo.rotateY(-Math.PI / 2);
+      const edgeWave = new T.Mesh(
+        edgeGeo,
+        new T.MeshBasicMaterial({
+          color: 0xfff8cc,
+          transparent: true,
+          opacity: 0.98,
+          side: T.DoubleSide,
+          depthWrite: false,
+          blending: T.AdditiveBlending,
+        })
+      );
+      edgeWave.position.y = 0.04;
+      edgeWave.position.z = -0.12;
+
+      // Ground light wash under the flying Sword Qi
+      const groundWash = new T.Mesh(
+        new T.PlaneGeometry(1.9, 1.6),
+        new T.MeshBasicMaterial({
+          color: 0x52f8d4,
+          transparent: true,
+          opacity: 0.42,
+          side: T.DoubleSide,
+          depthWrite: false,
+          blending: T.AdditiveBlending,
+        })
+      );
+      groundWash.rotation.x = -Math.PI / 2;
+      groundWash.position.set(0, -0.94, 0.15);
+
+      const wavePivot = new T.Group();
+      wavePivot.rotation.z = 0.22; // sleek wuxia diagonal slash tilt!
+      wavePivot.add(inkWave, qiWave, edgeWave);
+      group.add(wavePivot, groundWash);
+      group.position.set(p.x, 1.08, p.z);
+      group.rotation.y = Math.atan2(p.vx, p.vz);
+      projGroup.add(group);
+      return { group, x: p.x, z: p.z, vx: p.vx, vz: p.vz, heavy: false, skill: true, weapon: 'sword', trailTimer: 0 };
+    }
+
+    const isTriple = Boolean(p.skill);
+    const scale = p.heavy ? 1.48 : isTriple ? 1.24 : 1.12;
     const shaft = new T.Mesh(
       new T.CylinderGeometry(0.03 * scale, 0.03 * scale, 1.15 * scale, 6),
       woodMat
@@ -2014,19 +2749,19 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
 
     const tip = new T.Mesh(
       new T.ConeGeometry(0.095 * scale, 0.3 * scale, 6),
-      new T.MeshBasicMaterial({ color: p.heavy ? 0xffc83c : 0xe4fcff })
+      new T.MeshBasicMaterial({ color: p.heavy ? 0xffc83c : isTriple ? 0x7efce0 : 0xe4fcff })
     );
     tip.rotation.x = Math.PI / 2;
     tip.position.z = 0.64 * scale;
 
     // Outer blazing comet cone + bright white inner core
-    const trailLen = p.heavy ? 2.8 : 1.6;
+    const trailLen = p.heavy ? 2.8 : isTriple ? 2.15 : 1.6;
     const trail = new T.Mesh(
       new T.ConeGeometry(0.14 * scale, trailLen, 7),
       new T.MeshBasicMaterial({
-        color: p.heavy ? 0xff6e1a : 0x7ef2ff,
+        color: p.heavy ? 0xff6e1a : isTriple ? 0x3ef0cc : 0x7ef2ff,
         transparent: true,
-        opacity: p.heavy ? 0.82 : 0.62,
+        opacity: p.heavy ? 0.82 : isTriple ? 0.76 : 0.62,
         depthWrite: false,
         blending: T.AdditiveBlending,
       })
@@ -2037,7 +2772,7 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     const trailCore = new T.Mesh(
       new T.ConeGeometry(0.065 * scale, trailLen * 0.85, 6),
       new T.MeshBasicMaterial({
-        color: p.heavy ? 0xfff6b8 : 0xffffff,
+        color: p.heavy || isTriple ? 0xfff6b8 : 0xffffff,
         transparent: true,
         opacity: 0.92,
         depthWrite: false,
@@ -2049,11 +2784,11 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
 
     // Ground projection glow streak so arrow path reads unmistakably from top-down camera!
     const groundStreak = new T.Mesh(
-      new T.PlaneGeometry(p.heavy ? 0.34 : 0.2, trailLen * 1.1),
+      new T.PlaneGeometry(p.heavy ? 0.34 : isTriple ? 0.26 : 0.2, trailLen * 1.1),
       new T.MeshBasicMaterial({
-        color: p.heavy ? 0xff9a2e : 0x8ef6ff,
+        color: p.heavy ? 0xff9a2e : isTriple ? 0x52f8d4 : 0x8ef6ff,
         transparent: true,
-        opacity: p.heavy ? 0.55 : 0.34,
+        opacity: p.heavy ? 0.55 : isTriple ? 0.45 : 0.34,
         side: T.DoubleSide,
         depthWrite: false,
         blending: T.AdditiveBlending,
@@ -2066,7 +2801,7 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     group.position.set(p.x, 1.05, p.z);
     group.rotation.y = Math.atan2(p.vx, p.vz);
     projGroup.add(group);
-    return { group, x: p.x, z: p.z, vx: p.vx, vz: p.vz, heavy: p.heavy, trailTimer: 0 };
+    return { group, x: p.x, z: p.z, vx: p.vx, vz: p.vz, heavy: p.heavy, skill: isTriple, weapon: p.weapon || 'archer', trailTimer: 0 };
   }
 
   // ---------- Event Effects Processor ----------
@@ -2086,59 +2821,111 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       else { hitDirX = Math.sin(byRig.face); hitDirZ = Math.cos(byRig.face); }
     }
 
-    // Helper: spawn attacker's melee swing visual if this interaction came from melee (not an archer arrow)
+    // Helper: spawn attacker's melee swing visual if this interaction came from melee (not an arrow or Kiếm Khí projectile)
     const triggerMeleeSwingIfRelevant = (rig, moveOverride = null, opts = {}) => {
       if (!rig) return;
       const mk = moveOverride || rig.lastWindupMove || rig.lastState?.act?.move || 'light';
-      if (rig.style === 'archer' && mk !== 'kick') return; // ranged arrow already showed shot burst + comet
-      spawnMoveReleaseVfx(rig, mk, opts);
+      const wId = opts.weapon || rig.lastWindupWeapon || rig.weapon || rig.style;
+      if (mk !== 'art') {
+        if (wId === 'archer' && mk !== 'kick') return;
+        if (wId === 'sword' && mk === 'skill') return; // Kiếm Khí already showed crescent release
+      }
+      spawnMoveReleaseVfx(rig, mk, { ...opts, weapon: wId });
     };
 
     switch (ev.type) {
       case 'windup': {
         if (!whoRig) break;
         whoRig.lastWindupMove = ev.move || 'light';
+        whoRig.lastWindupWeapon = ev.weapon || whoRig.weapon || whoRig.style;
         whoRig.lastWindupT = elapsed;
-        if (ev.move === 'heavy') {
-          const isUnblock = whoRig.style === 'wrestler';
-          spawnShockRing(whoRig.x, whoRig.z, isUnblock ? 0xff4c24 : 0xffd252, {
-            startScale: 0.35, endScale: isUnblock ? 2.4 : 1.9, life: 0.28, opacity: 0.85,
+        if (ev.glow === 'red') {
+          spawnShockRing(whoRig.x, whoRig.z, 0xff2c1a, {
+            startScale: 0.35, endScale: 2.6, life: 0.3, opacity: 0.92,
           });
-          if (isUnblock) {
-            spawnFloatingText(whoRig.x, 2.35, whoRig.z, '⚠️ KHÔNG ĐỠ ĐƯỢC!', '#ff8442', false, 0.62);
-            spawnParticles(whoRig.x, 0.95, whoRig.z, 8, 0xff7b28, { speed: 3.4, up: 3.2, gravity: 5, life: 0.32, scale: 0.95 });
-          } else {
-            spawnParticles(whoRig.x, 1.05, whoRig.z, 6, 0xffe46b, { speed: 2.8, up: 2.5, gravity: 4, life: 0.28, scale: 0.85 });
-          }
+          spawnFloatingText(whoRig.x, 2.38, whoRig.z, '🔴 KHÔNG ĐỠ ĐƯỢC!', '#ff6248', false, 0.65);
+          spawnParticles(whoRig.x, 1.0, whoRig.z, 10, 0xff4224, { speed: 3.8, up: 3.4, gravity: 5, life: 0.34, scale: 1.0 });
+        } else if (ev.glow === 'gold') {
+          spawnShockRing(whoRig.x, whoRig.z, 0xffd638, {
+            startScale: 0.35, endScale: 2.15, life: 0.28, opacity: 0.88,
+          });
+          spawnParticles(whoRig.x, 1.1, whoRig.z, 8, 0xffe46b, { speed: 3.2, up: 2.8, gravity: 4, life: 0.3, scale: 0.92 });
+        } else if (ev.move === 'heavy' || ev.move === 'skill') {
+          spawnShockRing(whoRig.x, whoRig.z, 0x62f6dc, { startScale: 0.3, endScale: 1.85, life: 0.24, opacity: 0.78 });
+          spawnParticles(whoRig.x, 1.05, whoRig.z, 6, 0x9efcf0, { speed: 2.6, up: 2.2, gravity: 4, life: 0.26, scale: 0.82 });
+        }
+        break;
+      }
+      case 'skill': {
+        if (!whoRig) break;
+        const icon = WEAPON_ICONS[ev.weapon || whoRig.weapon] || '✨';
+        spawnFloatingText(whoRig.x, 2.68, whoRig.z, `${icon} ${(ev.name || 'VÕ HỌC').toUpperCase()}!`, '#ffe57a', true, 1.05);
+        spawnShockRing(whoRig.x, whoRig.z, 0xffd244, { startScale: 0.4, endScale: 2.9, life: 0.34, opacity: 0.9 });
+        spawnParticles(whoRig.x, 1.0, whoRig.z, 10, 0xffe878, { speed: 4.5, up: 3.2, gravity: 5, life: 0.34, scale: 0.95 });
+        break;
+      }
+      case 'art': {
+        if (!whoRig) break;
+        spawnFloatingText(whoRig.x, 2.75, whoRig.z, `☯️ ${(ev.name || 'THÁI CỰC CHƯỞNG').toUpperCase()}!`, '#ff745c', true, 1.15);
+        spawnShockRing(whoRig.x, whoRig.z, 0xff3622, { startScale: 0.45, endScale: 3.2, life: 0.38, opacity: 0.94 });
+        spawnParticles(whoRig.x, 1.0, whoRig.z, 10, 0xfff6dc, { speed: 4.4, up: 3.6, gravity: 4, life: 0.36, scale: 1.0 });
+        break;
+      }
+      case 'swap': {
+        if (whoRig && ev.weapon) syncRigWeaponVisibility(whoRig, ev.weapon);
+        spawnSwapRing(ex, ez, Boolean(ev.combo));
+        const wObj = WEAPONS[ev.weapon];
+        if (ev.combo) {
+          spawnFloatingText(ex, 2.48, ez, `⚡ CHUYỂN BINH LIÊN CHIÊU!`, '#ffe878', true, 1.05);
+        } else if (wObj) {
+          spawnFloatingText(ex, 2.15, ez, `⇄ ${wObj.icon} ${wObj.name}`, '#8efcf0', false, 0.72);
         }
         break;
       }
       case 'hit': {
-        if (whoRig) whoRig.hitFlashT = ev.heavy || ev.combo ? 0.22 : 0.15;
-        triggerMeleeSwingIfRelevant(byRig, ev.move, { combo: Boolean(ev.combo) });
+        if (whoRig) whoRig.hitFlashT = ev.finisher ? 0.34 : (ev.heavy || ev.combo || ev.skill || ev.art) ? 0.22 : 0.15;
+        const moveK = ev.art ? 'art' : ev.skill ? 'skill' : ev.move;
+        triggerMeleeSwingIfRelevant(byRig, moveK, { combo: Boolean(ev.combo) });
 
-        const isBig = Boolean(ev.heavy || ev.combo);
-        const burstColor = ev.combo ? 0xffe052 : ev.heavy ? 0xff6e32 : 0xfff2ba;
-        spawnImpactBurst(ex, 1.12, ez, burstColor, { scale: ev.combo ? 1.55 : ev.heavy ? 1.35 : 0.92, life: isBig ? 0.2 : 0.14 });
+        const isBig = Boolean(ev.heavy || ev.combo || ev.finisher || ev.skill || ev.art || ev.swap);
+        const burstColor = ev.finisher ? 0xff321c : ev.art ? 0xff4c2e : ev.swap ? 0x62f8dc : ev.combo ? 0xffe052 : (ev.heavy || ev.skill) ? 0xff6e32 : 0xfff2ba;
+        spawnImpactBurst(ex, 1.12, ez, burstColor, { scale: ev.finisher ? 1.9 : isBig ? 1.45 : 0.92, life: isBig ? 0.22 : 0.14 });
 
-        const dmgTxt = ev.combo ? `⚡ COMBO -${Math.round(ev.dmg)}!` : `-${Math.round(ev.dmg)}`;
-        spawnFloatingText(ex, 2.15, ez, dmgTxt, ev.combo ? '#ffe45c' : ev.heavy ? '#ff7d52' : '#ffffff', isBig);
+        let dmgTxt = `-${Math.round(ev.dmg)}`;
+        let dmgCol = '#ffffff';
+        if (ev.finisher) { dmgTxt = `🔥 KẾT LIỄU -${Math.round(ev.dmg)}!`; dmgCol = '#ff5a38'; }
+        else if (ev.art) { dmgTxt = `☯️ -${Math.round(ev.dmg)}!`; dmgCol = '#ff9866'; }
+        else if (ev.swap) { dmgTxt = `⚡ LIÊN CHIÊU -${Math.round(ev.dmg)}!`; dmgCol = '#ffe878'; }
+        else if (ev.combo) { dmgTxt = `⚡ COMBO -${Math.round(ev.dmg)}!`; dmgCol = '#ffe45c'; }
+        else if (ev.skill) { dmgTxt = `✨ -${Math.round(ev.dmg)}!`; dmgCol = '#ffd254'; }
+        else if (ev.heavy) { dmgCol = '#ff7d52'; }
+
+        spawnFloatingText(ex, 2.18, ez, dmgTxt, dmgCol, isBig);
         spawnParticles(ex, 1.1, ez, isBig ? 16 : 9, burstColor, {
           speed: isBig ? 6.5 : 4.2, up: 3.4, life: isBig ? 0.42 : 0.34, scale: isBig ? 1.2 : 0.95,
           dirX: hitDirX, dirZ: hitDirZ, dirBoost: isBig ? 5.2 : 3.2,
         });
         if (isBig) {
-          spawnShockRing(ex, ez, ev.combo ? 0xffe066 : 0xff7b48, { startScale: 0.3, endScale: 2.7, life: 0.28, opacity: 0.9 });
-          addShake(ev.combo ? 0.44 : 0.38);
+          spawnShockRing(ex, ez, burstColor, { startScale: 0.3, endScale: 2.7, life: 0.28, opacity: 0.9 });
+          addShake(ev.finisher ? 0.92 : ev.combo || ev.art ? 0.46 : 0.38);
         } else {
           spawnShockRing(ex, ez, 0xfff0b2, { startScale: 0.25, endScale: 1.35, life: 0.18, opacity: 0.62 });
           addShake(0.15);
         }
         break;
       }
+      case 'finisher': {
+        // Dramatic wuxia finisher: slow-motion hit-stop, camera punch-in, maximum shake & massive crimson-gold burst!
+        slowMoT = 0.28;
+        camPunch = 3.4;
+        addShake(0.95);
+        spawnFinisherBurst(ex, ez);
+        spawnFloatingText(ex, 2.8, ez, '🔥 KẾT LIỄU! ×1,8', '#ffe46b', true, 1.45);
+        break;
+      }
       case 'throw': {
         if (whoRig) whoRig.hitFlashT = 0.28;
-        if (byRig) spawnMoveReleaseVfx(byRig, 'heavy', { isThrow: true });
+        if (byRig) spawnMoveReleaseVfx(byRig, 'heavy', { isThrow: true, weapon: 'wrestler' });
         spawnImpactBurst(ex, 1.05, ez, 0xff7426, { scale: 1.85, life: 0.26 });
         spawnVerticalPillar(ex, ez, 0xff8c34, { radius: 1.35, height: 5.0, life: 0.42, opacity: 0.68 });
         spawnFloatingText(ex, 2.38, ez, `💥 ÔM QUẬT -${Math.round(ev.dmg)}!`, '#ff9c42', true);
@@ -2165,23 +2952,27 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       }
       case 'parry': {
         triggerMeleeSwingIfRelevant(byRig);
-        spawnParryCrossFlash(ex, ez);
-        spawnFloatingText(ex, 2.42, ez, '✨ GẠT ĐÒN!', '#fff07a', true);
-        spawnShockRing(ex, ez, 0xfff288, { startScale: 0.3, endScale: 4.0, life: 0.36, opacity: 0.98 });
-        spawnShockRing(ex, ez, 0xffffff, { startScale: 0.2, endScale: 2.3, life: 0.24, opacity: 0.92, y: 0.2 });
-        spawnParticles(ex, 1.2, ez, 24, 0xfff49a, { speed: 9.0, up: 4.6, life: 0.48, scale: 1.22 });
-        addShake(0.5);
+        const isGoldParry = Boolean(ev.gold);
+        spawnParryCrossFlash(ex, ez, isGoldParry);
+        spawnFloatingText(ex, 2.48, ez, isGoldParry ? '✨ GẠT ĐÒN VÀNG! -50 THẾ' : '✨ GẠT ĐÒN!', isGoldParry ? '#ffd438' : '#fff07a', true);
+        spawnShockRing(ex, ez, isGoldParry ? 0xffcc24 : 0xfff288, { startScale: 0.3, endScale: isGoldParry ? 4.8 : 4.0, life: 0.38, opacity: 0.98 });
+        spawnShockRing(ex, ez, 0xffffff, { startScale: 0.2, endScale: isGoldParry ? 2.8 : 2.3, life: 0.26, opacity: 0.92, y: 0.2 });
+        spawnParticles(ex, 1.2, ez, isGoldParry ? 32 : 24, isGoldParry ? 0xffd842 : 0xfff49a, { speed: isGoldParry ? 10.5 : 9.0, up: 5.0, life: 0.52, scale: isGoldParry ? 1.35 : 1.22 });
+        addShake(isGoldParry ? 0.62 : 0.5);
         break;
       }
-      case 'guardbreak': {
-        if (whoRig) whoRig.hitFlashT = 0.26;
+      case 'guardbreak':
+      case 'posturebreak': {
+        if (whoRig) whoRig.hitFlashT = 0.3;
         triggerMeleeSwingIfRelevant(byRig);
-        spawnImpactBurst(ex, 1.15, ez, 0xff5a4a, { scale: 1.6, life: 0.24 });
-        spawnVerticalPillar(ex, ez, 0xff5242, { radius: 1.1, height: 4.4, life: 0.36, opacity: 0.62 });
-        spawnFloatingText(ex, 2.35, ez, '💔 PHÁ THẾ!', '#ff6a6a', true);
-        spawnShockRing(ex, ez, 0xff5a4a, { startScale: 0.4, endScale: 3.7, life: 0.36, opacity: 0.92 });
-        spawnParticles(ex, 1.1, ez, 20, 0x72e8ff, { speed: 8.5, up: 4.8, life: 0.52, scale: 1.3, geo: shardGeo });
-        addShake(0.54);
+        spawnImpactBurst(ex, 1.18, ez, 0xff4a38, { scale: 1.85, life: 0.28 });
+        spawnVerticalPillar(ex, ez, 0xff4632, { radius: 1.25, height: 5.2, life: 0.42, opacity: 0.72 });
+        spawnFloatingText(ex, 2.45, ez, '💥 VỠ THẾ!', '#ff6a58', true, 1.25);
+        spawnShockRing(ex, ez, 0xff4e3a, { startScale: 0.4, endScale: 4.2, life: 0.4, opacity: 0.95 });
+        spawnShockRing(ex, ez, 0xffd24c, { startScale: 0.3, endScale: 3.1, life: 0.32, opacity: 0.88, y: 0.2 });
+        spawnParticles(ex, 1.15, ez, 24, 0xffd24c, { speed: 9.0, up: 5.2, life: 0.56, scale: 1.35, geo: shardGeo });
+        spawnParticles(ex, 1.1, ez, 12, 0xff4e3a, { speed: 7.5, up: 4.5, life: 0.48, scale: 1.2, geo: shardGeo });
+        addShake(0.64);
         break;
       }
       case 'evade': {
@@ -2199,12 +2990,16 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       }
       case 'whiff': {
         if (!whoRig) break;
-        spawnMoveReleaseVfx(whoRig, ev.move);
+        spawnMoveReleaseVfx(whoRig, ev.move, { weapon: whoRig.lastWindupWeapon || whoRig.weapon });
         break;
       }
       case 'shot': {
         if (whoRig) {
-          spawnShotBurst(whoRig.x, whoRig.z, whoRig.tface ?? whoRig.face, Boolean(ev.heavy));
+          spawnShotBurst(whoRig.x, whoRig.z, whoRig.tface ?? whoRig.face, Boolean(ev.heavy), {
+            skill: Boolean(ev.skill),
+            weapon: ev.weapon || whoRig.weapon,
+            n: ev.n || 1,
+          });
         } else {
           spawnParticles(ex, 1.15, ez, ev.heavy ? 12 : 6, ev.heavy ? 0xffb336 : 0xfff0b2, { speed: 4.5, up: 1.6, life: 0.28 });
         }
@@ -2288,6 +3083,8 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     camYawOffset = 0;
     camDistOffset = 0;
     shakeAmp = 0;
+    slowMoT = 0;
+    camPunch = 0;
     lastHoldRingBucket = [-1, -1];
     lastDropOrigin = [null, null];
 
@@ -2341,7 +3138,13 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       rig.tz = f.z;
       rig.tface = f.face;
 
-      // Track block start time for sword parry glint & windup move kind
+      // Sync currently equipped weapon (held in hands vs stowed on back)
+      const curWeapon = f.weapon || f.style;
+      if (curWeapon !== rig.weapon) {
+        syncRigWeaponVisibility(rig, curWeapon);
+      }
+
+      // Track block start time for deflect glint & windup move kind
       if (f.act?.kind === 'block') {
         if (rig.lastState?.act?.kind !== 'block') rig.blockAge = 0;
       } else {
@@ -2349,14 +3152,15 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       }
       if (f.act?.phase === 'windup' && f.act.move) {
         rig.lastWindupMove = f.act.move;
+        rig.lastWindupWeapon = f.act.weapon || curWeapon;
       }
 
-      // Update AI pill label
+      // Update AI pill label & weapon icon
       const aiActionId = state.ai?.[i] || null;
       const nextAiText = aiActionId ? (actionLabels[aiActionId] || aiActionId) : '';
-      if (nextAiText !== rig.aiText || f.name !== rig.lastState?.name) {
+      if (nextAiText !== rig.aiText || f.name !== rig.lastState?.name || curWeapon !== rig.lastState?.weapon) {
         rig.aiText = nextAiText;
-        updateFighterLabel(rig.label, f.name, f.style, rig.accentCss, nextAiText);
+        updateFighterLabel(rig.label, f.name, curWeapon, rig.accentCss, nextAiText);
       }
 
       // Hold progress ring update (quantized to 2% steps)
@@ -2533,21 +3337,42 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     let armLX = 0, armLZ = 0, armRX = 0, armRZ = 0;
     let legLX = 0, legRX = 0;
 
-    // Style idle guard baseline
-    if (rig.style === 'boxer') {
+    // Weapon-specific idle guard baseline (reads from currently equipped weapon!)
+    const curW = f.weapon || rig.weapon || rig.style;
+    if (curW === 'boxer') {
       armLX = -1.15; armLZ = 0.18;
       armRX = -1.25; armRZ = -0.18;
       bodyY = Math.abs(Math.sin(elapsed * 6.5)) * 0.05;
-    } else if (rig.style === 'wrestler') {
+    } else if (curW === 'wrestler') {
       bodyPitch = 0.12;
       armLX = -0.65; armLZ = 0.26;
       armRX = -0.65; armRZ = -0.26;
-    } else if (rig.style === 'sword') {
+    } else if (curW === 'sword') {
       armRX = -0.75; armRZ = -0.1;
       armLX = -0.25; armLZ = 0.2;
-    } else if (rig.style === 'archer') {
+    } else if (curW === 'archer') {
       armLX = -1.1; armLZ = 0.12;
       armRX = -0.55; armRZ = -0.1;
+    } else if (curW === 'dao') {
+      bodyPitch = 0.08;
+      armLX = -0.95; armLZ = 0.34;
+      armRX = -1.08; armRZ = -0.28;
+      bodyY = Math.abs(Math.sin(elapsed * 5.8)) * 0.04;
+    } else if (curW === 'spear') {
+      bodyYaw = -0.22;
+      armRX = -0.82; armRZ = -0.16;
+      armLX = -1.12; armLZ = 0.32;
+    }
+
+    // Brief weapon-draw flourish spin when swapping!
+    if (rig.swapSpinT > 0) {
+      rig.swapSpinT = Math.max(0, rig.swapSpinT - dt);
+      bodyYaw += Math.sin((rig.swapSpinT / 0.2) * Math.PI) * 0.95;
+    }
+
+    // Spear silk tassel gentle sway
+    if (rig.spearTassel) {
+      rig.spearTassel.rotation.z = Math.sin(elapsed * 9) * 0.16;
     }
 
     // Walk animation
@@ -2560,21 +3385,58 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       bodyPitch += 0.08;
     }
 
-    // Action overrides!
+    // Action overrides & per-frame VFX state reset!
     const act = f.act;
+    const isBroken = !f.ko && (f.broken || 0) > 0;
     rig.shieldGroup.visible = false;
     if (rig.parryGlint) rig.parryGlint.group.visible = false;
+    if (rig.redGlint) rig.redGlint.group.visible = false;
+    if (rig.goldGlint) rig.goldGlint.group.visible = false;
+    if (rig.taijiDisc) rig.taijiDisc.visible = false;
     rig.armorAura.visible = false;
     rig.stunGroup.visible = false;
+    if (rig.brokenAura) {
+      rig.brokenAura.visible = isBroken;
+      if (isBroken) {
+        rig.brokenAura.rotation.y += dt * 5.5;
+        const bp = 0.92 + Math.sin(elapsed * 22) * 0.12;
+        rig.brokenAura.scale.set(bp, 1, bp);
+        rig.brokenRingMat.opacity = 0.65 + Math.sin(elapsed * 20) * 0.3;
+        rig.brokenCrossMat.opacity = 0.65 + Math.sin(elapsed * 26) * 0.35;
+      }
+    }
+    if (rig.swapBonusAura) {
+      const sbOn = Boolean(f.swapBonus) && !f.ko;
+      rig.swapBonusAura.visible = sbOn;
+      if (sbOn) {
+        rig.swapBonusAura.rotation.y += dt * 8.5;
+        rig.swapBonusMat.opacity = 0.65 + Math.sin(elapsed * 18) * 0.22;
+      }
+    }
     for (const tel of Object.values(rig.telegraphs)) tel.group.visible = false;
-    if (rig.aimRig) rig.aimRig.group.visible = false;
+    if (rig.aimRig) {
+      rig.aimRig.group.visible = false;
+      rig.aimRig.fanBeamL.visible = false;
+      rig.aimRig.fanBeamR.visible = false;
+    }
     if (rig.fistGlowL) rig.fistGlowL.visible = false;
     if (rig.fistGlowR) rig.fistGlowR.visible = false;
     if (rig.swordTipGlint) rig.swordTipGlint.group.visible = false;
+    if (rig.daoGlintL) rig.daoGlintL.group.visible = false;
+    if (rig.daoGlintR) rig.daoGlintR.group.visible = false;
+    if (rig.spearTipGlint) rig.spearTipGlint.group.visible = false;
     if (rig.bowArrowMesh) rig.bowArrowMesh.visible = false;
-    if (rig.weaponGlowMat && rig.style === 'sword') {
+    if (rig.weaponGlowMat) {
       rig.weaponGlowMat.emissive.setHex(0x2a3b48);
       rig.weaponGlowMat.emissiveIntensity = 0.22;
+    }
+    if (rig.daoGlowMat) {
+      rig.daoGlowMat.emissive.setHex(0x2a3b48);
+      rig.daoGlowMat.emissiveIntensity = 0.22;
+    }
+    if (rig.spearGlowMat) {
+      rig.spearGlowMat.emissive.setHex(0x2a3b48);
+      rig.spearGlowMat.emissiveIntensity = 0.22;
     }
     if (rig.gauntletGlowMat) {
       rig.gauntletGlowMat.emissive.setHex(0x704c08);
@@ -2596,14 +3458,16 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
         rig.windupKey = '';
         rig.blockAge += dt;
         rig.shieldGroup.visible = true;
-        const isParryFlash = rig.style === 'sword' && rig.blockAge < 0.24;
+        // Universal deflect window: 0.25s for Sword, 0.18s for all other weapons!
+        const deflectWin = curW === 'sword' ? 0.25 : 0.18;
+        const isParryFlash = rig.blockAge < deflectWin;
         rig.shieldMat.color.setHex(isParryFlash ? 0xe08200 : 0x0e8ec8);
         rig.shieldMat.opacity = isParryFlash ? 0.46 : 0.34 + Math.sin(elapsed * 10) * 0.04;
         rig.shieldRimMat.color.setHex(isParryFlash ? 0xffb800 : 0x2ce4ff);
         rig.shieldRimMat.opacity = isParryFlash ? 1.0 : 0.9;
         if (rig.parryGlint && isParryFlash) {
           rig.parryGlint.group.visible = true;
-          const u = rig.blockAge / 0.24;
+          const u = rig.blockAge / deflectWin;
           const sc = 0.75 + Math.sin(u * Math.PI) * 0.55;
           rig.parryGlint.group.scale.setScalar(sc);
           rig.parryGlint.group.rotation.z = elapsed * 10;
@@ -2612,9 +3476,10 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
         bodyPitch = -0.08;
         armLX = -1.45; armLZ = -0.35;
         armRX = -1.45; armRZ = 0.35;
-        if (rig.style === 'sword' && rig.weaponGlowMat && isParryFlash) {
-          rig.weaponGlowMat.emissive.setHex(0xffe878);
-          rig.weaponGlowMat.emissiveIntensity = 1.35;
+        const activeBladeMat = curW === 'sword' ? rig.weaponGlowMat : curW === 'dao' ? rig.daoGlowMat : curW === 'spear' ? rig.spearGlowMat : null;
+        if (activeBladeMat && isParryFlash) {
+          activeBladeMat.emissive.setHex(0xffe878);
+          activeBladeMat.emissiveIntensity = 1.35;
         }
       } else if (act.kind === 'dodge') {
         rig.windupKey = '';
@@ -2631,22 +3496,27 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       } else if (act.kind === 'stun') {
         rig.windupKey = '';
         rig.stunGroup.visible = true;
-        rig.stunGroup.rotation.y += dt * 5.8;
-        bodyPitch = -0.24;
-        bodyRoll = Math.sin(elapsed * 22) * 0.16;
-        armLX = -0.3; armLZ = 0.5;
-        armRX = -0.3; armRZ = -0.5;
-      } else if (act.kind === 'light' || act.kind === 'heavy') {
+        rig.stunGroup.rotation.y += dt * (isBroken ? 8.5 : 5.8);
+        bodyPitch = isBroken ? 0.36 : -0.24;
+        bodyY = isBroken ? -0.12 : 0;
+        bodyRoll = Math.sin(elapsed * (isBroken ? 28 : 22)) * (isBroken ? 0.22 : 0.16);
+        armLX = -0.3; armLZ = 0.55;
+        armRX = -0.3; armRZ = -0.55;
+      } else if (act.kind === 'light' || act.kind === 'heavy' || act.kind === 'skill' || act.kind === 'art') {
         const isWindup = act.phase === 'windup';
+        const isActive = act.phase === 'active';
         const isHeavy = act.kind === 'heavy';
+        const isSkill = act.kind === 'skill';
+        const isArt = act.kind === 'art';
         const moveKey = act.move || act.kind;
-        const moveDef = STYLES[rig.style]?.[moveKey] || STYLES[rig.style]?.[act.kind];
+        const actWeapon = act.weapon || curW;
+        const moveDef = isArt ? ART : (WEAPONS[actWeapon]?.[moveKey] || WEAPONS[actWeapon]?.[act.kind]);
 
         // Smooth 60fps windup progress for telegraphs & charge animations!
         let windupProg = 0;
         if (isWindup) {
           const wDur = moveDef?.windup || 0.25;
-          const nextKey = `${moveKey}`;
+          const nextKey = `${actWeapon}:${moveKey}`;
           if (rig.windupKey !== nextKey) {
             rig.windupKey = nextKey;
             rig.windupElapsed = Math.max(0, wDur - (act.t ?? wDur));
@@ -2658,26 +3528,162 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
           windupProg = Math.min(1, Math.max(0.08, rig.windupElapsed / Math.max(0.05, wDur)));
 
           // Melee ground telegraph sector
-          const tel = rig.telegraphs[moveKey];
+          const telKey = isArt ? 'art' : `${actWeapon}:${moveKey}`;
+          const tel = rig.telegraphs[telKey];
           if (tel) {
             tel.group.visible = true;
             const sweepScale = 0.14 + windupProg * 0.86;
             tel.sweepMesh.scale.set(sweepScale, 1, sweepScale);
             const pulse = 0.78 + Math.sin(elapsed * (tel.unblockable ? 28 : 18)) * 0.22;
-            tel.rimMat.opacity = (tel.unblockable ? 0.95 : isHeavy ? 0.86 : 0.65) * pulse;
-            tel.sweepMat.opacity = (tel.unblockable ? 0.44 : isHeavy ? 0.34 : 0.24) * (0.65 + windupProg * 0.35);
+            tel.rimMat.opacity = (tel.unblockable ? 0.95 : (isHeavy || isSkill) ? 0.88 : 0.65) * pulse;
+            tel.sweepMat.opacity = (tel.unblockable ? 0.44 : (isHeavy || isSkill) ? 0.36 : 0.24) * (0.65 + windupProg * 0.35);
+          }
+
+          // Wuxia Red / Gold Glint Stars!
+          if (act.glow === 'red' && rig.redGlint) {
+            rig.redGlint.group.visible = true;
+            rig.redGlint.group.rotation.z = elapsed * 14;
+            rig.redGlint.group.scale.setScalar(0.7 + Math.sin(windupProg * Math.PI) * 0.75);
+            rig.armorAura.visible = true;
+            rig.armorColMat.color.setHex(0xe82414);
+            rig.armorRingMat.color.setHex(0xff381c);
+            rig.armorAura.rotation.y += dt * 8.5;
+            if (rig.armorRings.length >= 2) {
+              rig.armorRings[0].rotation.z += dt * 10;
+              rig.armorRings[1].rotation.z -= dt * 12;
+            }
+          } else if (act.glow === 'gold' && rig.goldGlint) {
+            rig.goldGlint.group.visible = true;
+            rig.goldGlint.group.rotation.z = elapsed * 11;
+            rig.goldGlint.group.scale.setScalar(0.6 + Math.sin(windupProg * Math.PI) * 0.65);
+            if (moveDef?.armored) {
+              rig.armorAura.visible = true;
+              rig.armorColMat.color.setHex(0xe09a14);
+              rig.armorRingMat.color.setHex(0xffd438);
+              rig.armorAura.rotation.y += dt * 7.5;
+            }
           }
         } else {
           rig.windupKey = '';
           rig.windupElapsed = 0;
         }
 
-        if (act.move === 'kick') {
-          // Archer close-range push kick!
+        if (isArt) {
+          // THÁI CỰC CHƯỞNG (shared Yin-Yang palm strike!)
+          if (isWindup) {
+            if (rig.taijiDisc) {
+              rig.taijiDisc.visible = true;
+              rig.taijiDisc.rotation.z = -elapsed * 6.5;
+              const ts = 0.55 + windupProg * 0.55;
+              rig.taijiDisc.scale.setScalar(ts);
+            }
+            bodyPitch = -0.18;
+            bodyYaw = -0.35 + Math.sin(elapsed * 18) * 0.08;
+            armLX = -1.15; armLZ = 0.58;
+            armRX = -1.15; armRZ = -0.58;
+          } else {
+            bodyPitch = 0.34;
+            bodyYaw = 0;
+            armLX = -1.78; armLZ = -0.12;
+            armRX = -1.78; armRZ = 0.12;
+          }
+        } else if (act.move === 'kick') {
           if (isWindup) { legRX = 0.45; bodyPitch = -0.18; }
           else { legRX = -1.55; bodyPitch = -0.28; }
-        } else if (rig.style === 'boxer') {
-          if (isHeavy) {
+        } else if (actWeapon === 'dao') {
+          if (isSkill) {
+            // Loạn Hoa Trảm: rapid crisscrossing flurry!
+            if (isWindup) {
+              bodyPitch = 0.25;
+              armLX = -1.45; armLZ = 0.85;
+              armRX = -1.45; armRZ = -0.85;
+              if (rig.daoGlowMat) { rig.daoGlowMat.emissive.setHex(0xff5238); rig.daoGlowMat.emissiveIntensity = 1.2 + windupProg * 0.8; }
+              if (rig.daoGlintL) { rig.daoGlintL.group.visible = true; rig.daoGlintL.group.rotation.z = elapsed * 14; }
+              if (rig.daoGlintR) { rig.daoGlintR.group.visible = true; rig.daoGlintR.group.rotation.z = -elapsed * 14; }
+            } else {
+              const flurry = Math.sin(elapsed * 42);
+              bodyPitch = 0.22;
+              bodyYaw = flurry * 0.95;
+              armLX = -1.55; armLZ = flurry * 0.9;
+              armRX = -1.55; armRZ = -flurry * 0.9;
+              if (rig.daoGlowMat) { rig.daoGlowMat.emissive.setHex(0xffd24c); rig.daoGlowMat.emissiveIntensity = 1.3; }
+            }
+          } else if (isHeavy) {
+            // Xoáy đao (360° whirl)
+            if (isWindup) {
+              bodyPitch = 0.18; bodyYaw = -0.95;
+              armLX = -1.2; armLZ = 1.05; armRX = -1.2; armRZ = -1.05;
+              if (rig.daoGlowMat) { rig.daoGlowMat.emissive.setHex(0xffcc30); rig.daoGlowMat.emissiveIntensity = 0.9 + windupProg; }
+              if (rig.daoGlintR) { rig.daoGlintR.group.visible = true; rig.daoGlintR.group.rotation.z = elapsed * 12; }
+            } else {
+              bodyYaw = (elapsed * 24) % (Math.PI * 2);
+              armLX = -1.5; armLZ = 1.1; armRX = -1.5; armRZ = -1.1;
+              if (rig.daoGlowMat) { rig.daoGlowMat.emissive.setHex(0xffe478); rig.daoGlowMat.emissiveIntensity = 1.1; }
+            }
+          } else {
+            const useR = rig.jabAlt > 0;
+            if (isWindup) {
+              bodyYaw = useR ? -0.65 : 0.65;
+              if (useR) { armRX = -1.3; armRZ = -0.78; } else { armLX = -1.3; armLZ = 0.78; }
+              if (rig.daoGlowMat) { rig.daoGlowMat.emissive.setHex(0x62f2ff); rig.daoGlowMat.emissiveIntensity = 0.85; }
+            } else {
+              bodyYaw = useR ? 0.78 : -0.78;
+              if (useR) { armRX = -1.55; armRZ = 0.72; } else { armLX = -1.55; armLZ = -0.72; }
+              if (rig.daoGlowMat) { rig.daoGlowMat.emissive.setHex(0x9efcf0); rig.daoGlowMat.emissiveIntensity = 0.75; }
+            }
+          }
+        } else if (actWeapon === 'spear') {
+          if (isSkill) {
+            // Hồi Mã Thương (360° wide sweep)
+            if (isWindup) {
+              bodyPitch = 0.16; bodyYaw = -1.05;
+              armRX = -1.35; armRZ = -0.95; armLX = -1.15; armLZ = 0.45;
+              if (rig.spearGlowMat) { rig.spearGlowMat.emissive.setHex(0xffc824); rig.spearGlowMat.emissiveIntensity = 1.0 + windupProg * 1.1; }
+              if (rig.spearTipGlint) { rig.spearTipGlint.group.visible = true; rig.spearTipGlint.group.rotation.z = elapsed * 14; rig.spearTipGlint.group.scale.setScalar(0.8 + windupProg * 0.8); }
+            } else {
+              bodyYaw = (elapsed * 20) % (Math.PI * 2);
+              armRX = -1.52; armRZ = 0.55; armLX = -1.2; armLZ = -0.45;
+              if (rig.spearGlowMat) { rig.spearGlowMat.emissive.setHex(0xff5228); rig.spearGlowMat.emissiveIntensity = 1.3; }
+            }
+          } else if (isHeavy) {
+            // Quét thương (200° arc)
+            if (isWindup) {
+              bodyYaw = -0.92; armRX = -1.38; armRZ = -0.88; armLX = -1.05; armLZ = 0.4;
+              if (rig.spearGlowMat) { rig.spearGlowMat.emissive.setHex(0xffd244); rig.spearGlowMat.emissiveIntensity = 0.85 + windupProg * 1.1; }
+              if (rig.spearTipGlint) { rig.spearTipGlint.group.visible = true; rig.spearTipGlint.group.rotation.z = elapsed * 12; }
+            } else {
+              bodyYaw = 1.05; armRX = -1.48; armRZ = 0.88; armLX = -1.15; armLZ = -0.35;
+              if (rig.spearGlowMat) { rig.spearGlowMat.emissive.setHex(0xffe87a); rig.spearGlowMat.emissiveIntensity = 1.0; }
+            }
+          } else {
+            // Đâm thương (long thrust)
+            if (isWindup) {
+              bodyYaw = -0.48; armRX = -0.58; armRZ = -0.25; armLX = -1.2; armLZ = 0.35;
+              if (rig.spearGlowMat) { rig.spearGlowMat.emissive.setHex(0x62f2ff); rig.spearGlowMat.emissiveIntensity = 0.9; }
+              if (rig.spearTipGlint) { rig.spearTipGlint.group.visible = true; rig.spearTipGlint.mat.color.setHex(0x9efcf0); }
+            } else {
+              bodyYaw = 0.36; bodyPitch = 0.28; armRX = -1.72; armRZ = 0.08; armLX = -1.4; armLZ = 0.12;
+              if (rig.spearGlowMat) { rig.spearGlowMat.emissive.setHex(0x9efcf0); rig.spearGlowMat.emissiveIntensity = 0.8; }
+            }
+          }
+        } else if (actWeapon === 'boxer') {
+          if (isSkill) {
+            // Liên Hoàn Quyền: rapid 3-punch rush!
+            if (isWindup) {
+              bodyPitch = 0.26;
+              armLX = -1.25; armRX = -1.25;
+              if (rig.fistGlowL) { rig.fistGlowL.visible = true; rig.fistGlowL.material.color.setHex(0xffb830); rig.fistGlowL.scale.setScalar(0.65); }
+              if (rig.fistGlowR) { rig.fistGlowR.visible = true; rig.fistGlowR.material.color.setHex(0xffb830); rig.fistGlowR.scale.setScalar(0.65); }
+            } else {
+              const flurry = Math.sin(elapsed * 38);
+              bodyPitch = 0.24;
+              bodyYaw = flurry * 0.55;
+              armRX = flurry > 0 ? -1.85 : -0.9;
+              armLX = flurry <= 0 ? -1.85 : -0.9;
+              if (rig.fistGlowL) { rig.fistGlowL.visible = true; rig.fistGlowL.scale.setScalar(0.7); }
+              if (rig.fistGlowR) { rig.fistGlowR.visible = true; rig.fistGlowR.scale.setScalar(0.7); }
+            }
+          } else if (isHeavy) {
             if (isWindup) {
               bodyYaw = -0.68; armRX = -0.9; armRZ = -0.88;
               if (rig.fistGlowR) {
@@ -2706,18 +3712,19 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
               if (fg) { fg.visible = true; fg.material.color.setHex(0xffe87a); fg.scale.setScalar(0.58); }
             }
           }
-        } else if (rig.style === 'wrestler') {
-          if (isHeavy) {
-            // Ôm quật (Unblockable + Armored windup!)
+        } else if (actWeapon === 'wrestler') {
+          if (isSkill) {
+            // Thiết Sơn Kháo: armored shoulder charge!
             if (isWindup) {
-              rig.armorAura.visible = true;
-              rig.armorAura.rotation.y += dt * 7.5;
-              if (rig.armorRings.length >= 2) {
-                rig.armorRings[0].rotation.z += dt * 9;
-                rig.armorRings[1].rotation.z -= dt * 11;
-                const sc = 0.94 + Math.sin(elapsed * 24) * 0.08;
-                rig.armorAura.scale.set(sc, 1, sc);
-              }
+              bodyPitch = 0.32; bodyYaw = -0.82;
+              armLX = -0.8; armLZ = 0.45; armRX = -1.2; armRZ = -0.25;
+              if (rig.gauntletGlowMat) { rig.gauntletGlowMat.emissive.setHex(0xffb824); rig.gauntletGlowMat.emissiveIntensity = 1.1 + windupProg * 0.9; }
+            } else {
+              bodyPitch = 0.42; bodyYaw = 0.62;
+              armLX = -1.35; armRX = -1.35;
+            }
+          } else if (isHeavy) {
+            if (isWindup) {
               if (rig.gauntletGlowMat) {
                 rig.gauntletGlowMat.emissive.setHex(0xff5a18);
                 rig.gauntletGlowMat.emissiveIntensity = 1.1 + windupProg * 0.9;
@@ -2741,9 +3748,39 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
               bodyPitch = 0.28; armLX = -1.75; armRX = -1.75;
             }
           }
-        } else if (rig.style === 'sword') {
-          if (isHeavy) {
-            // Đâm thẳng
+        } else if (actWeapon === 'sword') {
+          if (isSkill) {
+            // Kiếm Khí: overhead/side qi-charge + Jade sightline beam!
+            if (isWindup) {
+              bodyYaw = -0.88; armRX = -1.65; armRZ = -0.55;
+              if (rig.weaponGlowMat) { rig.weaponGlowMat.emissive.setHex(0x4ef5d2); rig.weaponGlowMat.emissiveIntensity = 1.1 + windupProg * 1.1; }
+              if (rig.swordTipGlint) {
+                rig.swordTipGlint.group.visible = true;
+                rig.swordTipGlint.group.rotation.z = elapsed * 14;
+                rig.swordTipGlint.group.scale.setScalar(0.75 + windupProg * 0.75);
+                rig.swordTipGlint.mat.color.setHex(0x7efce0);
+              }
+              if (rig.aimRig) {
+                rig.aimRig.group.visible = true;
+                rig.aimRig.airBeam.scale.set(0.9, 1, 11);
+                rig.aimRig.airCore.scale.set(0.32, 1, 11);
+                rig.aimRig.groundBeam.scale.set(1.15, 1, 11);
+                rig.aimRig.beamMat.color.setHex(0x4ef5d2);
+                rig.aimRig.beamMat.opacity = 0.32 + windupProg * 0.42;
+                rig.aimRig.coreMat.opacity = 0.55 + windupProg * 0.4;
+                rig.aimRig.groundMat.color.setHex(0x52f8d4);
+                rig.aimRig.groundMat.opacity = 0.24 + windupProg * 0.28;
+                rig.aimRig.chargeGroup.visible = true;
+                rig.aimRig.chargeRing.scale.setScalar(Math.max(0.3, 1.0 - windupProg * 0.65));
+                rig.aimRig.chargeRingMat.color.setHex(0x7efce0);
+                rig.aimRig.chargeOrb.scale.setScalar(0.24 + windupProg * 0.34);
+                rig.aimRig.chargeOrbMat.color.setHex(0xfff6c0);
+              }
+            } else {
+              bodyYaw = 0.95; armRX = -1.48; armRZ = 0.85;
+              if (rig.weaponGlowMat) { rig.weaponGlowMat.emissive.setHex(0x7efce0); rig.weaponGlowMat.emissiveIntensity = 1.25; }
+            }
+          } else if (isHeavy) {
             if (isWindup) {
               bodyYaw = -0.68; armRX = -0.5; armRZ = -0.55;
               if (rig.weaponGlowMat) {
@@ -2761,7 +3798,6 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
               if (rig.weaponGlowMat) { rig.weaponGlowMat.emissive.setHex(0xffe87a); rig.weaponGlowMat.emissiveIntensity = 1.1; }
             }
           } else {
-            // Chém ngang
             if (isWindup) {
               bodyYaw = -0.82; armRX = -1.35; armRZ = -0.82;
               if (rig.weaponGlowMat) { rig.weaponGlowMat.emissive.setHex(0x62f0ff); rig.weaponGlowMat.emissiveIntensity = 0.95; }
@@ -2775,47 +3811,52 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
               if (rig.weaponGlowMat) { rig.weaponGlowMat.emissive.setHex(0x9ef8ff); rig.weaponGlowMat.emissiveIntensity = 0.8; }
             }
           }
-        } else if (rig.style === 'archer') {
+        } else if (actWeapon === 'archer') {
           if (isWindup) {
             bodyYaw = -0.55;
             armLX = -1.52; armLZ = 0.1;
             armRX = -1.42; armRZ = -0.35;
             if (rig.bowArrowMesh) {
               rig.bowArrowMesh.visible = true;
-              rig.bowArrowMesh.position.z = isHeavy ? -0.04 - windupProg * 0.18 : -0.06;
+              rig.bowArrowMesh.position.z = isHeavy || isSkill ? -0.04 - windupProg * 0.18 : -0.06;
             }
-            if (rig.weaponGlowMat) {
-              rig.weaponGlowMat.emissiveIntensity = isHeavy ? 1.1 + windupProg * 1.4 + Math.sin(elapsed * 24) * 0.35 : 0.75;
+            if (rig.bowGlowMat) {
+              rig.bowGlowMat.emissiveIntensity = isHeavy || isSkill ? 1.1 + windupProg * 1.4 + Math.sin(elapsed * 24) * 0.35 : 0.75;
             }
-            // Aim sightline beam & bow charge convergence ring!
             if (rig.aimRig) {
               rig.aimRig.group.visible = true;
-              const len = isHeavy ? 19.5 : 12.5;
-              const width = isHeavy ? Math.max(0.32, 1.35 - windupProg * 0.9) : 0.65;
+              const len = isHeavy ? 19.5 : isSkill ? 17.0 : 12.5;
+              const width = isHeavy ? Math.max(0.32, 1.35 - windupProg * 0.9) : isSkill ? 0.8 : 0.65;
               rig.aimRig.airBeam.scale.set(width, 1, len);
               rig.aimRig.airCore.scale.set(width * 0.38, 1, len);
               rig.aimRig.groundBeam.scale.set(width * 1.15, 1, len);
-              rig.aimRig.beamMat.color.setHex(isHeavy ? (windupProg > 0.72 ? 0xff7b24 : 0xffd252) : 0x8ef4ff);
-              rig.aimRig.beamMat.opacity = isHeavy ? 0.32 + windupProg * 0.48 : 0.34;
-              rig.aimRig.coreMat.opacity = isHeavy ? 0.45 + windupProg * 0.52 : 0.55;
-              rig.aimRig.groundMat.color.setHex(isHeavy ? 0xff9a2e : 0x7ef2ff);
-              rig.aimRig.groundMat.opacity = isHeavy ? 0.24 + windupProg * 0.34 : 0.22;
+              if (isSkill) {
+                rig.aimRig.fanBeamL.visible = true;
+                rig.aimRig.fanBeamR.visible = true;
+                rig.aimRig.fanBeamL.scale.set(width * 0.85, 1, len);
+                rig.aimRig.fanBeamR.scale.set(width * 0.85, 1, len);
+              }
+              rig.aimRig.beamMat.color.setHex(isHeavy ? (windupProg > 0.72 ? 0xff7b24 : 0xffd252) : isSkill ? 0x52f8d4 : 0x8ef4ff);
+              rig.aimRig.beamMat.opacity = isHeavy || isSkill ? 0.32 + windupProg * 0.48 : 0.34;
+              rig.aimRig.coreMat.opacity = isHeavy || isSkill ? 0.45 + windupProg * 0.52 : 0.55;
+              rig.aimRig.groundMat.color.setHex(isHeavy ? 0xff9a2e : isSkill ? 0x52f8d4 : 0x7ef2ff);
+              rig.aimRig.groundMat.opacity = isHeavy || isSkill ? 0.24 + windupProg * 0.34 : 0.22;
 
               rig.aimRig.chargeGroup.visible = true;
-              const ringSc = isHeavy ? Math.max(0.28, 1.25 - windupProg * 0.92) : 0.48;
+              const ringSc = isHeavy || isSkill ? Math.max(0.28, 1.25 - windupProg * 0.92) : 0.48;
               rig.aimRig.chargeRing.scale.setScalar(ringSc);
-              rig.aimRig.chargeRing.rotation.z = elapsed * (isHeavy ? 9 : 5);
-              rig.aimRig.chargeRingMat.color.setHex(isHeavy ? 0xffb834 : 0x9ef6ff);
-              rig.aimRig.chargeOrb.scale.setScalar(isHeavy ? 0.22 + windupProg * 0.42 : 0.22);
+              rig.aimRig.chargeRing.rotation.z = elapsed * (isHeavy || isSkill ? 9 : 5);
+              rig.aimRig.chargeRingMat.color.setHex(isHeavy ? 0xffb834 : isSkill ? 0x62f8dc : 0x9ef6ff);
+              rig.aimRig.chargeOrb.scale.setScalar(isHeavy || isSkill ? 0.22 + windupProg * 0.42 : 0.22);
               rig.aimRig.chargeOrbMat.color.setHex(isHeavy ? 0xfff29a : 0xe8ffff);
 
-              if (isHeavy) {
+              if (isHeavy || isSkill) {
                 rig.chargeSparkTimer -= dt;
                 if (rig.chargeSparkTimer <= 0) {
                   rig.chargeSparkTimer = 0.065;
                   const bx = rig.x + Math.sin(rig.face) * 0.92;
                   const bz = rig.z + Math.cos(rig.face) * 0.92;
-                  spawnParticles(bx + (Math.random() - 0.5) * 0.55, 1.08 + (Math.random() - 0.5) * 0.35, bz + (Math.random() - 0.5) * 0.55, 1, 0xffd24c, {
+                  spawnParticles(bx + (Math.random() - 0.5) * 0.55, 1.08 + (Math.random() - 0.5) * 0.35, bz + (Math.random() - 0.5) * 0.55, 1, isHeavy ? 0xffd24c : 0x7efce0, {
                     speed: 1.4, up: 1.2, gravity: 2, life: 0.24, scale: 0.75,
                   });
                 }
@@ -2827,6 +3868,7 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
             armRX = -0.8; armRZ = -0.55;
           }
         }
+        if (isActive) bodyPitch += 0.06;
       }
     } else {
       rig.windupKey = '';
@@ -2860,7 +3902,13 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
   }
 
   function render(dtRaw) {
-    const dt = Math.min(0.05, Math.max(0.001, dtRaw));
+    const realDt = Math.min(0.05, Math.max(0.001, dtRaw));
+    let timeScale = 1;
+    if (slowMoT > 0) {
+      slowMoT = Math.max(0, slowMoT - realDt);
+      timeScale = slowMoT > 0.1 ? 0.16 : 0.16 + ((0.1 - slowMoT) / 0.1) * 0.84;
+    }
+    const dt = realDt * timeScale;
     elapsed += dt;
 
     // Animate flames (Sân Đình)
@@ -2909,15 +3957,17 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       }
     }
 
-    // Extrapolate fast arrows smoothly between 10Hz ticks + emit glowing flight sparks
+    // Extrapolate fast arrows & Kiếm Khí smoothly between 10Hz ticks + emit glowing flight sparks
     for (const pm of projMeshes.values()) {
       pm.group.position.x += pm.vx * dt;
       pm.group.position.z += pm.vz * dt;
       pm.trailTimer -= dt;
       if (pm.trailTimer <= 0) {
-        pm.trailTimer = pm.heavy ? 0.022 : 0.042;
-        spawnParticles(pm.group.position.x, 1.05, pm.group.position.z, 1, pm.heavy ? 0xffb336 : 0xa8f6ff, {
-          speed: 1.2, up: 0.9, gravity: 2.5, life: pm.heavy ? 0.24 : 0.16, scale: pm.heavy ? 0.95 : 0.65,
+        const isSwordQi = pm.weapon === 'sword' && pm.skill;
+        pm.trailTimer = isSwordQi ? 0.02 : pm.heavy ? 0.022 : 0.042;
+        const sparkCol = isSwordQi ? (Math.random() < 0.5 ? 0x52f8d4 : 0xffe87a) : pm.heavy ? 0xffb336 : pm.skill ? 0x7efce0 : 0xa8f6ff;
+        spawnParticles(pm.group.position.x, 1.05, pm.group.position.z, isSwordQi ? 2 : 1, sparkCol, {
+          speed: isSwordQi ? 2.4 : 1.2, up: 1.0, gravity: 2.5, life: isSwordQi ? 0.28 : pm.heavy ? 0.24 : 0.16, scale: isSwordQi ? 1.05 : pm.heavy ? 0.95 : 0.65,
         });
       }
     }
@@ -3006,23 +4056,24 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
 
         const sep = Math.hypot(me.x - foe.x, me.z - foe.z);
         const R = currentMapDef?.radius || 20;
-        const baseDist = Math.max(14.5, Math.min(R * 1.35 + 6, 13.5 + sep * 0.55)) + camDistOffset;
-        const baseHeight = Math.max(10.5, baseDist * 0.72);
+        if (camPunch > 0.01) camPunch *= Math.exp(-6.5 * realDt); else camPunch = 0;
+        const baseDist = Math.max(11.0, Math.min(R * 1.35 + 6, 13.5 + sep * 0.55) + camDistOffset - camPunch);
+        const baseHeight = Math.max(9.0, baseDist * 0.72);
         // Side 0 spawns at -Z looking toward +Z → camera at angle PI (-Z). Side 1 spawns at +Z → camera at angle 0 (+Z).
         const camAngle = (mySide === 0 ? Math.PI : 0) + camYawOffset;
 
         const wantX = camLookX + Math.sin(camAngle) * baseDist;
         const wantZ = camLookZ + Math.cos(camAngle) * baseDist;
-        camPos.x = ease(camPos.x, wantX, 7.5, dt);
-        camPos.y = ease(camPos.y, baseHeight, 7.5, dt);
-        camPos.z = ease(camPos.z, wantZ, 7.5, dt);
+        camPos.x = ease(camPos.x, wantX, 7.5, realDt);
+        camPos.y = ease(camPos.y, baseHeight, 7.5, realDt);
+        camPos.z = ease(camPos.z, wantZ, 7.5, realDt);
 
         let sx = 0, sy = 0, sz = 0;
         if (shakeAmp > 0.005) {
           sx = (Math.random() - 0.5) * shakeAmp;
           sy = (Math.random() - 0.5) * shakeAmp * 0.7;
           sz = (Math.random() - 0.5) * shakeAmp;
-          shakeAmp *= Math.exp(-11 * dt);
+          shakeAmp *= Math.exp(-11 * realDt);
         } else {
           shakeAmp = 0;
         }

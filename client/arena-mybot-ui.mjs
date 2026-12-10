@@ -2,7 +2,12 @@
 // và danh sách bot người chơi khác cho mục "Đấu bot người khác" trong Đấu Trường Cổ Vật.
 import { STYLES, ARENA_MAPS } from '../shared/arena.mjs';
 
-const STYLE_ICONS = { boxer: '🥊', wrestler: '🤼', sword: '🗡️', archer: '🏹' };
+const STYLE_ICONS = { boxer: '🥊', wrestler: '🤼', sword: '🗡️', archer: '🏹', dao: '⚔️', spear: '🔱' };
+const DEFAULT_ACTION_LABELS = {
+  approach: 'Áp sát', retreat: 'Lùi', strafeL: 'Vòng trái', strafeR: 'Vòng phải', relic: 'Nhặt cổ vật',
+  light: 'Đòn nhẹ', heavy: 'Đòn mạnh', block: 'Đỡ', dodgeOut: 'Né ra', dodgeIn: 'Né vào', wait: 'Đứng thở',
+  skill: 'Võ học', art: 'Khí công', swap: 'Đổi binh khí',
+};
 const DEFAULT_MODES = [
   { id: 'copy', icon: '🪞', name: 'Dạy theo tay', blurb: 'Bạn tự đánh với máy, bot xem và bắt chước từng bước đi, cú né, đòn đánh.' },
   { id: 'spar', icon: '🥋', name: 'Đấu tập', blurb: 'Bạn đánh với chính bot của mình. Bot học tăng cường ngay trong trận.' },
@@ -76,7 +81,7 @@ export function createMyBotUI({
   const getFocuses = () => info?.myBot?.focuses || DEFAULT_FOCUSES;
   const getStyles = () => info?.styles || Object.values(STYLES);
   const getMaps = () => info?.maps || Object.values(ARENA_MAPS);
-  const getLabels = () => info?.actionLabels || {};
+  const getLabels = () => ({ ...DEFAULT_ACTION_LABELS, ...(info?.actionLabels || {}) });
   const styleName = id => STYLES[id]?.name || id || 'Ngẫu nhiên';
   const styleIcon = id => STYLE_ICONS[id] || '🎲';
   const modeMeta = id => getModes().find(m => m.id === id) || { id, icon: '🎓', name: id };
