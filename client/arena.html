@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Mindstead · Đấu Trường Cổ Vật</title>
+<link rel="icon" href="data:,">
 <style>
   * { box-sizing: border-box; }
   html, body {
@@ -355,6 +356,132 @@
   .tab-badge.empty {
     background: rgba(255, 255, 255, 0.1);
     color: #b8ccb9;
+  }
+  .unseen-dot {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 19px; height: 19px; padding: 0 5px; border-radius: 99px;
+    background: linear-gradient(135deg, #ff594a, #d42626);
+    border: 1px solid rgba(255, 224, 214, 0.6);
+    color: #fff; font-size: 10.5px; font-weight: 900;
+    font-variant-numeric: tabular-nums;
+    box-shadow: 0 0 10px rgba(255, 68, 56, 0.55);
+  }
+  .unseen-dot[hidden] { display: none; }
+
+  /* ---- Challenge Link Box (My Bot) ---- */
+  .chal-box {
+    margin-top: 10px; padding: 12px 14px; border-radius: 12px;
+    background: linear-gradient(135deg, rgba(38, 32, 18, 0.88), rgba(18, 30, 26, 0.92));
+    border: 1px solid rgba(255, 214, 112, 0.34);
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .chal-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .chal-title { font-size: 13px; font-weight: 800; color: #ffe7a0; display: flex; align-items: center; gap: 6px; }
+  .chal-url-row { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
+  .chal-url-input {
+    flex: 1; min-width: 200px;
+    background: rgba(9, 15, 13, 0.86);
+    color: #dff5ea;
+    border: 1px solid rgba(255, 226, 150, 0.24);
+    border-radius: 9px;
+    padding: 7px 10px;
+    font: 600 12.2px/1.25 ui-monospace, SFMono-Regular, Consolas, monospace;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .chal-url-input:focus { outline: none; border-color: #46e2c2; }
+  .chal-sub { font-size: 11.8px; color: #bdd3c4; margin: 0; line-height: 1.38; }
+  .chal-results {
+    display: flex; flex-direction: column; gap: 5px;
+    max-height: 210px; overflow-y: auto; padding-right: 3px;
+  }
+  .chal-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    padding: 7px 10px; border-radius: 9px;
+    background: rgba(12, 20, 17, 0.72);
+    border: 1px solid rgba(255, 240, 204, 0.09);
+    border-left: 3px solid rgba(255, 224, 134, 0.45);
+    font-size: 12.2px;
+  }
+  .chal-row.win { border-left-color: #46e2c2; }
+  .chal-row.loss { border-left-color: #ff7a60; }
+  .chal-row.draw { border-left-color: #ffd978; }
+  .chal-row.fresh {
+    background: rgba(46, 196, 166, 0.12);
+    border-color: rgba(70, 226, 194, 0.32);
+    border-left-width: 3px;
+  }
+  .chal-row-main { color: #f6eed9; line-height: 1.35; }
+  .chal-row-main b { color: #fff6dc; }
+  .chal-row-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #9db7a7; }
+
+  /* ---- Challenge Invite Screen (?thach=CODE) ---- */
+  .chal-invite-hero {
+    padding: 15px 16px; border-radius: 14px; margin-bottom: 12px;
+    background: linear-gradient(135deg, rgba(44, 34, 20, 0.92), rgba(20, 40, 34, 0.94));
+    border: 1.5px solid rgba(255, 218, 122, 0.46);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .chal-invite-title {
+    margin: 0; font-size: 18px; font-weight: 900; color: #ffebb0; line-height: 1.3;
+  }
+  .chal-bot-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 10px 12px; border-radius: 11px;
+    background: rgba(11, 19, 16, 0.72);
+    border: 1px solid rgba(255, 240, 204, 0.14);
+  }
+  .chal-who-box {
+    padding: 11px 13px; border-radius: 12px; margin-bottom: 10px;
+    background: rgba(12, 22, 18, 0.78);
+    border: 1px solid rgba(70, 226, 194, 0.28);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .chal-who-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    font-size: 12.5px; color: #d4e8da;
+  }
+  .chal-login-link {
+    font-size: 12px; font-weight: 700; color: #8ef7df; text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .chal-login-link:hover { color: #ffe7a0; }
+  .chal-error-box {
+    text-align: center; padding: 24px 16px; border-radius: 14px;
+    background: rgba(48, 22, 20, 0.62);
+    border: 1px solid rgba(255, 134, 114, 0.36);
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  .chal-error-ico { font-size: 40px; line-height: 1; }
+  .chal-error-title { margin: 0; font-size: 19px; font-weight: 800; color: #ffd4c8; }
+  .chal-error-desc { margin: 0; font-size: 13px; color: #e2c8c0; max-width: 440px; }
+
+  /* ---- Live Challenge Result Notification (non-blocking top-right) ---- */
+  .chal-notify {
+    position: fixed; top: 14px; right: 14px; z-index: 55;
+    width: min(360px, calc(100vw - 28px));
+    padding: 11px 13px; border-radius: 13px;
+    background: linear-gradient(135deg, rgba(16, 30, 26, 0.96), rgba(28, 36, 22, 0.96));
+    border: 1.5px solid rgba(255, 220, 128, 0.58);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+    display: flex; align-items: flex-start; gap: 10px;
+    animation: chalSlideIn 0.24s ease-out;
+  }
+  .chal-notify[hidden] { display: none; }
+  .chal-notify.win { border-color: #46e2c2; }
+  .chal-notify.loss { border-color: #ff846a; }
+  .chal-notify-ico { font-size: 20px; line-height: 1.1; flex: none; margin-top: 1px; }
+  .chal-notify-body { flex: 1; min-width: 0; }
+  .chal-notify-title { font-size: 13px; font-weight: 800; color: #fff6dc; line-height: 1.32; }
+  .chal-notify-sub { font-size: 11.5px; color: #bdd3c4; margin-top: 2px; }
+  .chal-notify-acts { display: flex; align-items: center; gap: 5px; flex: none; }
+  .chal-notify-acts button { padding: 5px 8px; font-size: 11.5px; border-radius: 8px; }
+  @keyframes chalSlideIn {
+    from { opacity: 0; transform: translateX(18px); }
+    to { opacity: 1; transform: translateX(0); }
   }
 
   /* Mode grid (4 = 2x2) */
@@ -1150,18 +1277,69 @@
 
   <div id="toast" class="toast glass" role="status" aria-live="polite" hidden></div>
 
+  <!-- Non-blocking Live Challenge Result Notification -->
+  <div id="chal-notify" class="chal-notify" role="status" aria-live="polite" hidden>
+    <div id="chal-notify-ico" class="chal-notify-ico">🔗</div>
+    <div class="chal-notify-body">
+      <div id="chal-notify-title" class="chal-notify-title"></div>
+      <div id="chal-notify-sub" class="chal-notify-sub"></div>
+    </div>
+    <div class="chal-notify-acts">
+      <button id="chal-notify-view" type="button" class="primary">Xem</button>
+      <button id="chal-notify-close" type="button" aria-label="Đóng">✕</button>
+    </div>
+  </div>
+
   <!-- Lobby Overlay -->
   <div id="lobby-overlay" class="overlay">
     <div class="card glass">
       <div class="card-head">
-        <h1 class="card-title">🥊 Đấu Trường Cổ Vật</h1>
-        <a class="btn-link" href="/">← Menu chính</a>
+        <h1 id="lobby-card-title" class="card-title">🥊 Đấu Trường Cổ Vật</h1>
+        <a id="lobby-home-link" class="btn-link" href="/">← Menu chính</a>
       </div>
       <p id="lobby-user-line" class="sub">Đang tải thông tin đấu trường…</p>
 
       <div id="need-login" class="sub-panel" hidden>
         <p style="margin:0 0 10px;color:#ffdca8">Bạn cần đăng nhập tài khoản Mindstead trước khi vào Đấu Trường Cổ Vật.</p>
         <a class="btn-link primary" href="/" style="color:#061d18;background:#35d6b5">Đăng nhập ở Menu chính</a>
+      </div>
+
+      <!-- Challenge Invite View (?thach=CODE) -->
+      <div id="challenge-view" hidden>
+        <div id="chal-error" class="chal-error-box" hidden>
+          <div class="chal-error-ico">🔗</div>
+          <h2 class="chal-error-title">Link không còn dùng được</h2>
+          <p id="chal-error-desc" class="chal-error-desc">Link thách đấu này đã hết hạn, bị đổi mã hoặc chủ bot chưa tạo bot.</p>
+          <div class="inline-row" style="justify-content:center;margin-top:4px">
+            <a class="btn-link primary" href="/" style="color:#061d18;background:linear-gradient(135deg,#2ec4a6,#1b8c76)">← Về trang chủ</a>
+            <a id="chal-error-arena-link" class="btn-link" href="/arena.html" hidden>⚔️ Vào Đấu Trường</a>
+          </div>
+        </div>
+
+        <div id="chal-invite" hidden>
+          <div id="chal-invite-hero" class="chal-invite-hero"></div>
+
+          <div id="chal-who-box" class="chal-who-box"></div>
+
+          <div class="section-label">1. Chọn lối đánh của bạn</div>
+          <div id="chal-style-grid" class="style-grid"></div>
+          <div id="chal-guest-note" class="art-note" style="margin-top:8px;background:rgba(24,52,44,0.34);border-color:rgba(70,226,194,0.3)" hidden>
+            <span>✨ Khách dùng <b>binh khí phụ mặc định</b> của lối và mở cùng các chiêu như bot đối diện cho công bằng.</span>
+          </div>
+
+          <div class="section-label">2. Chọn sân đấu</div>
+          <div id="chal-map-grid" class="map-grid"></div>
+
+          <div class="quick-guide">
+            <b>Điều khiển nhanh:</b> <b>WASD</b> di chuyển · <b>J / Chuột trái</b> đòn nhẹ · <b>K / Chuột phải</b> đòn mạnh · <b>R</b> võ học · <b>Q</b> đổi binh khí · <b>F</b> khí công · <b>Space</b> né · <b>Shift / L</b> đỡ &amp; gạt. Giữ đủ <b>7 cổ vật</b> hoặc dẫn điểm khi hết giờ để thắng!
+          </div>
+
+          <p id="chal-status" class="status-msg"></p>
+
+          <div class="lobby-actions" style="justify-content:flex-end">
+            <button id="chal-start-btn" type="button" class="primary" style="padding:12px 26px;font-size:15px">⚔️ Vào đánh luôn</button>
+          </div>
+        </div>
       </div>
 
       <div id="lobby-body" hidden>
@@ -1175,7 +1353,7 @@
             🏅 Thành tựu <span id="tab-ach-badge" class="tab-badge empty">0/12</span>
           </button>
           <button type="button" class="lobby-tab" data-tab="mybot" role="tab" aria-selected="false">
-            🧠 Bot của tôi <span id="tab-mybot-badge" class="tab-badge empty">…</span>
+            🧠 Bot của tôi <span id="tab-mybot-badge" class="tab-badge empty">…</span><span id="tab-mybot-unseen" class="unseen-dot" hidden>0</span>
           </button>
         </div>
 
@@ -1286,7 +1464,9 @@
       <div class="lobby-actions" style="justify-content:center">
         <button id="rematch-now-btn" type="button" class="primary">🔄 Đấu lại ngay</button>
         <button id="back-lobby-btn" type="button">⚙️ Đổi lối đánh</button>
-        <a class="btn-link" href="/">← Menu chính</a>
+        <button id="end-share-chal-btn" type="button" hidden>📋 Gửi link thách đấu</button>
+        <a id="end-register-btn" class="btn-link primary" href="/" style="color:#061d18;background:linear-gradient(135deg,#2ec4a6,#1b8c76)" hidden>✨ Đăng ký để có bot riêng</a>
+        <a id="end-home-link" class="btn-link" href="/">← Menu chính</a>
       </div>
     </div>
   </div>

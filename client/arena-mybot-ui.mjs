@@ -45,16 +45,41 @@ function fmtShortTime(iso) {
   }
 }
 
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* fallback */ }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function createMyBotUI({
   onStartLesson,
   onSelectPlayerBot,
   onSwitchTab,
   onToast,
   onProgressChanged,
+  onChallengeNotify,
 } = {}) {
   const rootEl = document.querySelector('#mybot-root');
   const statusEl = document.querySelector('#mybot-status');
   const badgeEl = document.querySelector('#tab-mybot-badge');
+  const unseenDotEl = document.querySelector('#tab-mybot-unseen');
   const pbotListEl = document.querySelector('#playerbot-list');
   const pbotCountEl = document.querySelector('#pbot-count');
   const refreshPbotsBtn = document.querySelector('#refresh-pbots');
@@ -67,8 +92,12 @@ export function createMyBotUI({
   let shelfMax = 5;
   let botList = [];
   let selectedBotOwner = null;
+  let challenge = null; // { code, url, bot, results, unseen, totals }
+  let myBotTabOpen = false;
   let inMatch = false;
   let pollTimer = null;
+  let chalPollTimer = null;
+  let lastKnownResultAt = null;
   let wasBusyMode = null;
   let pendingReq = false;
 
@@ -141,6 +170,109 @@ export function createMyBotUI({
     badgeEl.className = 'tab-badge';
   }
 
+  function updateUnseenBadge() {
+    if (!unseenDotEl) return;
+    const n = challenge?.unseen || 0;
+    unseenDotEl.hidden = n <= 0;
+    if (n > 0) {
+      unseenDotEl.textContent = n > 99 ? '99+' : String(n);
+      unseenDotEl.title = `${n} kết quả thách đấu mới chưa xem`;
+    }
+  }
+
+  async function markChallengeSeen() {
+    if (!user || user.isAdmin || !challenge || !challenge.unseen) return;
+    challenge.unseen = 0;
+    updateUnseenBadge();
+    try {
+      await apiJson('/api/arena/challenge/seen', {});
+    } catch { /* ignore */ }
+  }
+
+  function scheduleChallengePoll() {
+    clearTimeout(chalPollTimer);
+    chalPollTimer = null;
+    if (!user || user.isAdmin || inMatch || !myBot) return;
+    chalPollTimer = setTimeout(async () => {
+      if (!document.hidden && !inMatch) {
+        await refreshChallenge({ fromPoll: true });
+      }
+      scheduleChallengePoll();
+    }, 4000);
+  }
+
+  async function refreshChallenge({ initial = false, fromPoll = false } = {}) {
+    if (!user || user.isAdmin) return null;
+    try {
+      const { ok, data } = await apiJson('/api/arena/challenge');
+      if (!ok || !data) return challenge;
+      const results = Array.isArray(data.results) ? data.results : [];
+      const newest = results[0] || null;
+      if (initial || lastKnownResultAt === null) {
+        lastKnownResultAt = newest ? newest.at : 0;
+      } else if (newest && newest.at > lastKnownResultAt) {
+        lastKnownResultAt = newest.at;
+        onChallengeNotify?.(newest);
+        if (fromPoll) refreshBot();
+      }
+      challenge = data;
+      if (myBotTabOpen && !inMatch && challenge.unseen > 0) {
+        markChallengeSeen();
+      }
+      updateUnseenBadge();
+      patchChallengeSection();
+      return challenge;
+    } catch {
+      return challenge;
+    }
+  }
+
+  function pushChallengeResult(result, unseen) {
+    if (!result) return;
+    if (result.at && lastKnownResultAt !== null && result.at <= lastKnownResultAt) return;
+    if (result.at) lastKnownResultAt = result.at;
+
+    if (challenge) {
+      const items = Array.isArray(challenge.results) ? challenge.results : [];
+      items.unshift(result);
+      if (items.length > 30) items.length = 30;
+      challenge.results = items;
+      const t = challenge.totals || { plays: 0, botWins: 0, botLosses: 0, draws: 0 };
+      t.plays += 1;
+      if (result.draw) t.draws += 1;
+      else if (result.botWon) t.botWins += 1;
+      else t.botLosses += 1;
+      challenge.totals = t;
+      challenge.unseen = typeof unseen === 'number' ? unseen : (challenge.unseen || 0) + 1;
+    } else {
+      refreshChallenge({ initial: true });
+    }
+
+    if (myBotTabOpen && !inMatch && challenge?.unseen > 0) {
+      markChallengeSeen();
+    }
+    updateUnseenBadge();
+    patchChallengeSection();
+    onChallengeNotify?.(result);
+    if (!inMatch) refreshBot();
+  }
+
+  async function copyChallengeLink() {
+    if (!challenge?.url) {
+      await refreshChallenge({ initial: lastKnownResultAt === null });
+    }
+    if (!challenge?.url) {
+      onToast?.('Bạn cần tạo bot trước để có link thách đấu.');
+      return { ok: false, url: null };
+    }
+    const fullUrl = `${location.origin}${challenge.url}`;
+    const copied = await copyText(fullUrl);
+    onToast?.(copied
+      ? '📋 Đã chép link thách đấu bot — gửi cho bạn bè ngay!'
+      : `Link thách đấu: ${fullUrl}`);
+    return { ok: true, url: fullUrl, copied };
+  }
+
   function schedulePoll() {
     clearTimeout(pollTimer);
     pollTimer = null;
@@ -191,6 +323,7 @@ export function createMyBotUI({
     updateTabBadge();
     renderMyBot();
     schedulePoll();
+    scheduleChallengePoll();
   }
 
   async function refreshBots() {
@@ -293,6 +426,141 @@ export function createMyBotUI({
     }));
   }
 
+  // ---- Challenge Link & Recent Results Box ----
+
+  function formatChallengeRow(r) {
+    const foeTag = r.guest ? `${esc(r.foeName)} (khách)` : esc(r.foeName);
+    const sec = r.seconds ?? 0;
+    const relics = `${r.botRelics ?? 0}–${r.foeRelics ?? 0} cổ vật`;
+    let cls = 'draw';
+    let main = '';
+    if (r.draw) {
+      cls = 'draw';
+      main = `🤝 <b>${foeTag}</b> hoà bot của bạn sau <b>${sec} giây</b> · ${relics}`;
+    } else if (r.botWon) {
+      cls = 'win';
+      main = `🏆 Bot của bạn thắng <b>${foeTag}</b> sau <b>${sec} giây</b> · ${relics}`;
+    } else {
+      cls = 'loss';
+      main = `⚔️ <b>${foeTag}</b> hạ bot của bạn sau <b>${sec} giây</b> · ${relics}`;
+    }
+    const reasonTxt = r.reason === 'hold' ? 'Giữ 7 cổ vật' : r.reason === 'forfeit' ? 'Bỏ cuộc' : '';
+    return `
+      <div class="chal-row ${cls}">
+        <div class="chal-row-main">${main}</div>
+        <div class="chal-row-meta">
+          <span class="mini-pill">${styleIcon(r.foeStyle)} ${esc(styleName(r.foeStyle))}</span>
+          ${reasonTxt ? `<span>${reasonTxt}</span>` : ''}
+          <span class="hist-time">${esc(fmtShortTime(r.at))}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderChallengeInner() {
+    if (user?.isAdmin) return '';
+    const t = challenge?.totals || { plays: 0, botWins: 0, botLosses: 0, draws: 0 };
+    const results = Array.isArray(challenge?.results) ? challenge.results : [];
+
+    if (!myBot) {
+      if (!results.length) return '';
+      return `
+        <div class="chal-box">
+          <div class="chal-head">
+            <div class="chal-title">🔗 Lịch sử thách đấu bạn bè</div>
+            <div class="inline-row" style="gap:5px">
+              <span class="mini-pill">${t.plays} trận</span>
+              <span class="mini-pill teal">🏆 ${t.botWins} thắng</span>
+              <span class="mini-pill">💀 ${t.botLosses} thua</span>
+              ${t.draws ? `<span class="mini-pill">🤝 ${t.draws} hoà</span>` : ''}
+            </div>
+          </div>
+          <p class="chal-sub">Tạo bot mới hoặc lấy bot từ tủ ra để mở lại link thách đấu gửi bạn bè.</p>
+          <div class="chal-results">${results.map(formatChallengeRow).join('')}</div>
+        </div>
+      `;
+    }
+
+    if (!challenge?.code || !challenge?.url) {
+      return `
+        <div class="chal-box">
+          <div class="chal-title">🔗 Thách đấu bạn bè</div>
+          <p class="chal-sub">Đang tạo link thách đấu cho bot của bạn…</p>
+        </div>
+      `;
+    }
+
+    const fullUrl = `${location.origin}${challenge.url}`;
+    const listHtml = results.length
+      ? results.map(formatChallengeRow).join('')
+      : `<div style="font-size:12px;color:#9eb8a8;padding:4px 2px">Chưa có ai mở link thách đấu bot của bạn. Chép link gửi bạn bè thử tài ngay!</div>`;
+
+    return `
+      <div class="chal-box">
+        <div class="chal-head">
+          <div class="chal-title">🔗 Thách đấu bạn bè</div>
+          <div class="inline-row" style="gap:5px">
+            <span class="mini-pill gold">🎮 ${t.plays} trận</span>
+            <span class="mini-pill teal">🏆 ${t.botWins} bot thắng</span>
+            <span class="mini-pill">💀 ${t.botLosses} bot thua</span>
+            ${t.draws ? `<span class="mini-pill">🤝 ${t.draws} hoà</span>` : ''}
+          </div>
+        </div>
+        <p class="chal-sub">Gửi link này cho bạn bè — họ chỉ cần nhập tên là đánh với <b>${esc(myBot.name)}</b> ngay, không cần tài khoản!</p>
+        <div class="chal-url-row">
+          <input id="mb-chal-url" class="chal-url-input" type="text" readonly value="${esc(fullUrl)}" aria-label="Link thách đấu bot">
+          <button id="mb-chal-copy" type="button" class="primary">📋 Chép link</button>
+          <button id="mb-chal-renew" type="button" ${pendingReq ? 'disabled' : ''} title="Tạo mã link mới; link cũ sẽ hết dùng">🔄 Đổi link</button>
+        </div>
+        <div class="chal-results">${listHtml}</div>
+      </div>
+    `;
+  }
+
+  function wireChallengeEvents() {
+    const urlInput = rootEl?.querySelector('#mb-chal-url');
+    urlInput?.addEventListener('click', () => urlInput.select());
+
+    rootEl?.querySelector('#mb-chal-copy')?.addEventListener('click', () => {
+      copyChallengeLink();
+    });
+
+    rootEl?.querySelector('#mb-chal-renew')?.addEventListener('click', async () => {
+      if (pendingReq) return;
+      if (!confirm('Đổi link thách đấu mới?\n\nLink cũ sẽ không còn dùng được nữa (lịch sử kết quả vẫn được giữ nguyên).')) {
+        return;
+      }
+      pendingReq = true;
+      setStatus('Đang tạo link thách đấu mới…');
+      patchChallengeSection();
+      try {
+        const { ok, data } = await apiJson('/api/arena/challenge/new', {});
+        pendingReq = false;
+        if (!ok || !data?.ok) {
+          setStatus(data?.error || 'Không đổi được link thách đấu.', true);
+          patchChallengeSection();
+          return;
+        }
+        setStatus('');
+        challenge = data;
+        updateUnseenBadge();
+        patchChallengeSection();
+        onToast?.('🔄 Đã đổi link thách đấu mới! Link cũ đã hết dùng.');
+      } catch {
+        pendingReq = false;
+        setStatus('Lỗi mạng khi đổi link thách đấu.', true);
+        patchChallengeSection();
+      }
+    });
+  }
+
+  function patchChallengeSection() {
+    const slot = rootEl?.querySelector('#mb-challenge-section');
+    if (!slot) return;
+    slot.innerHTML = renderChallengeInner();
+    wireChallengeEvents();
+  }
+
   // ---- Shared Helpers: Bot Weapon2 Picker & Shelf ----
 
   function renderBotWeapon2Grid({ styleId, selectedId, dataAttr, disabled = false }) {
@@ -378,6 +646,7 @@ export function createMyBotUI({
           renaming = false;
           applyBotSnapshot(data.bot, data.shelf);
           refreshBots();
+          refreshChallenge();
           onToast?.(`📤 Đã lấy bot "${data.bot.name}" ra sử dụng!`);
         } catch {
           pendingReq = false;
@@ -453,6 +722,8 @@ export function createMyBotUI({
         <button id="mb-create-btn" type="button" class="primary" ${pendingReq ? 'disabled' : ''}>✨ Tạo Bot của tôi</button>
       </div>
 
+      <div id="mb-challenge-section">${renderChallengeInner()}</div>
+
       ${shelf.length ? renderShelfSection() : ''}
     `;
 
@@ -492,6 +763,7 @@ export function createMyBotUI({
         setStatus('');
         createNameDraft = '';
         applyBotSnapshot(data.bot);
+        refreshChallenge();
         onToast?.(`✨ Đã tạo bot "${data.bot.name}"! Đang khởi tạo não ban đầu…`);
       } catch {
         pendingReq = false;
@@ -500,6 +772,7 @@ export function createMyBotUI({
       }
     });
 
+    wireChallengeEvents();
     wireShelfEvents();
   }
 
@@ -777,6 +1050,8 @@ export function createMyBotUI({
 
       ${busy ? renderBusyCard(busy) : ''}
 
+      <div id="mb-challenge-section">${renderChallengeInner()}</div>
+
       <div class="section-label" style="margin-top:11px">Binh khí phụ của bot ${usedW2 && !bot.weapon2 ? `(Mặc định → ${styleIcon(usedW2)} ${esc(styleName(usedW2))})` : ''}</div>
       ${renderBotWeapon2Grid({ styleId: bot.style, selectedId: bot.weapon2 || null, dataAttr: 'data-bot-w2', disabled: Boolean(busy || pendingReq) })}
 
@@ -888,6 +1163,7 @@ export function createMyBotUI({
         setStatus('');
         applyBotSnapshot(null, data.shelf);
         refreshBots();
+        refreshChallenge();
         onToast?.(`📦 Đã cất bot "${bot.name}" vào tủ! Bạn có thể tạo bot mới hoặc lấy bot khác ra dùng.`);
       } catch {
         pendingReq = false;
@@ -955,6 +1231,7 @@ export function createMyBotUI({
         setStatus('');
         applyBotSnapshot(null);
         refreshBots();
+        refreshChallenge();
         onToast?.('🔄 Đã xoá bot cũ. Bạn có thể tạo bot mới với đủ 30 lượt tập!');
       } catch {
         pendingReq = false;
@@ -1035,6 +1312,7 @@ export function createMyBotUI({
       });
     });
 
+    wireChallengeEvents();
     wireShelfEvents();
   }
 
@@ -1049,24 +1327,41 @@ export function createMyBotUI({
       user = u;
       info = i;
       if (p !== undefined) profile = p;
-      await Promise.all([refreshBot(), refreshBots()]);
+      await Promise.all([refreshBot(), refreshBots(), refreshChallenge({ initial: true })]);
+      scheduleChallengePoll();
     },
     setProfile(p) {
       profile = p || null;
       renderMyBot();
     },
+    setTabOpen(open) {
+      myBotTabOpen = Boolean(open);
+      if (myBotTabOpen) {
+        refreshChallenge().then(() => {
+          if (challenge?.unseen > 0) markChallengeSeen();
+        });
+      }
+    },
     refreshBot,
     refreshBots,
+    refreshChallenge,
+    pushChallengeResult,
+    copyChallengeLink,
     applyBotSnapshot,
     setInMatch(active) {
       inMatch = Boolean(active);
       if (inMatch) {
         clearTimeout(pollTimer);
         pollTimer = null;
+        clearTimeout(chalPollTimer);
+        chalPollTimer = null;
       } else {
         schedulePoll();
+        scheduleChallengePoll();
       }
     },
+    hasChallengeLink: () => Boolean(myBot && challenge?.code),
+    getChallenge: () => challenge,
     getMyBot: () => myBot,
     getSelectedBotOwner: () => selectedBotOwner,
     setMyBotStatus: setStatus,

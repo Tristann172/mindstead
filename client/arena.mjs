@@ -41,6 +41,13 @@ const world = createArenaWorld(canvas, { fxLayer });
 const audio = createArenaAudio();
 
 // ---- App State ----
+const challengeParam = new URLSearchParams(location.search).get('thach')?.trim() || '';
+const challengeMode = Boolean(challengeParam);
+let challengeCode = challengeParam ? challengeParam.toUpperCase() : null;
+let challengeBot = null; // { ownerName, name, style, weapon2, lessonsUsed, record, profile, ready }
+let challengeMe = null; // { name, guest } | null
+let challengeEditingName = false;
+let challengeNameDraft = '';
 let user = null;
 let info = null; // GET /api/arena/info
 let profile = null; // GET /api/arena/me → profile (null for admin)
@@ -58,6 +65,8 @@ let lastMatchHello = null;
 let lastMatchWasLesson = false;
 let prevRally = [false, false];
 
+const isGuestSession = () => Boolean(challengeMe?.guest) || (challengeMode && !user);
+
 // Lobby selections
 let activeTab = 'play'; // 'play' | 'achievements' | 'mybot'
 let selectedStyle = 'boxer';
@@ -73,6 +82,7 @@ const myBotUi = createMyBotUI({
   onSwitchTab: tab => setTabUI(tab),
   onToast: msg => showToast(msg, 3200),
   onProgressChanged: () => refreshProfile(),
+  onChallengeNotify: res => showChallengeNotification(res),
 });
 
 try {
@@ -106,6 +116,7 @@ let inputTimer = null;
 // UI timers
 let toastTimer = null;
 let calloutTimer = null;
+let chalNotifyTimer = null;
 
 function showToast(msg, ms = 2400) {
   const el = $('#toast');
@@ -113,6 +124,32 @@ function showToast(msg, ms = 2400) {
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
+}
+
+function showChallengeNotification(result) {
+  const box = $('#chal-notify');
+  if (!box || !result) return;
+  const foeLabel = result.guest ? `${result.foeName || 'Khách'} (khách)` : (result.foeName || 'Đối thủ');
+  const outcome = result.draw ? 'hoà' : result.botWon ? 'bot thắng' : 'bot thua';
+  const ico = result.draw ? '🤝' : result.botWon ? '🏆' : '⚔️';
+  const tone = result.draw ? '' : result.botWon ? 'win' : 'loss';
+
+  $('#chal-notify-ico').textContent = ico;
+  $('#chal-notify-title').textContent = `${foeLabel} vừa đánh bot của bạn: ${outcome}!`;
+  const styleTxt = STYLES[result.foeStyle]?.name || result.foeStyle || '';
+  $('#chal-notify-sub').textContent = [
+    `${result.botRelics ?? 0}–${result.foeRelics ?? 0} cổ vật`,
+    `${result.seconds ?? 0} giây`,
+    styleTxt,
+  ].filter(Boolean).join(' · ');
+
+  const viewBtn = $('#chal-notify-view');
+  if (viewBtn) viewBtn.hidden = inMatch || challengeMode;
+
+  box.className = `chal-notify${tone ? ` ${tone}` : ''}`;
+  box.hidden = false;
+  clearTimeout(chalNotifyTimer);
+  chalNotifyTimer = setTimeout(() => { box.hidden = true; }, 7000);
 }
 
 function showCallout(title, sub = '', tone = '', ms = 1700) {
@@ -126,8 +163,15 @@ function showCallout(title, sub = '', tone = '', ms = 1700) {
 
 function setLobbyStatus(msg, isErr = false) {
   const el = $('#lobby-status');
-  el.textContent = msg || '';
-  el.className = isErr ? 'status-msg err' : 'status-msg';
+  if (el) {
+    el.textContent = msg || '';
+    el.className = isErr ? 'status-msg err' : 'status-msg';
+  }
+  const chalEl = $('#chal-status');
+  if (chalEl && challengeMode) {
+    chalEl.textContent = msg || '';
+    chalEl.className = isErr ? 'status-msg err' : 'status-msg';
+  }
 }
 
 function fmtClock(sec) {
@@ -179,7 +223,7 @@ function pickUnlockedSecond(styleId, preferred) {
 }
 
 async function refreshProfile() {
-  if (!user) return null;
+  if (!user || isGuestSession()) return null;
   try {
     const res = await fetch('/api/arena/me', { credentials: 'same-origin' });
     if (!res.ok) return profile;
@@ -373,8 +417,8 @@ function renderAchievementsTab() {
 
 // ---- Lobby Rendering ----
 
-function renderStyleCards() {
-  const grid = $('#style-grid');
+function renderStyleCardsInto(grid, onPicked) {
+  if (!grid) return;
   const styles = info?.styles || Object.values(STYLES).map(s => ({
     id: s.id, icon: s.icon, name: s.name, blurb: s.blurb, hp: s.hp, speed: s.speed, second: s.second,
     moves: { light: s.light.name, heavy: s.heavy.name, dodge: s.dodge.name, skill: s.skill.name, kick: s.kick?.name || null },
@@ -389,7 +433,7 @@ function renderStyleCards() {
     btn.setAttribute('aria-pressed', String(s.id === selectedStyle));
 
     const bInfo = brains[s.id];
-    const brainNote = bInfo?.inUse
+    const brainNote = !challengeMode && bInfo?.inUse
       ? `<span class="brain-tag">🧠 AI ${bInfo.trainedMatches || 0} trận</span>`
       : '';
 
@@ -415,11 +459,17 @@ function renderStyleCards() {
       selectedStyle = s.id;
       selectedWeapon2 = pickUnlockedSecond(selectedStyle, selectedWeapon2 === selectedStyle ? null : selectedWeapon2);
       savePrefs();
-      renderStyleCards();
-      renderWeapon2Cards();
+      onPicked?.();
     });
     return btn;
   }));
+}
+
+function renderStyleCards() {
+  renderStyleCardsInto($('#style-grid'), () => {
+    renderStyleCards();
+    renderWeapon2Cards();
+  });
 }
 
 function renderWeapon2Cards() {
@@ -494,8 +544,8 @@ function renderWeapon2Cards() {
   }
 }
 
-function renderMapCards() {
-  const grid = $('#map-grid');
+function renderMapCardsInto(grid, onPicked) {
+  if (!grid) return;
   const maps = info?.maps || Object.values(ARENA_MAPS);
   grid.replaceChildren(...maps.map(m => {
     const btn = document.createElement('button');
@@ -513,11 +563,160 @@ function renderMapCards() {
     btn.addEventListener('click', () => {
       selectedMap = m.id;
       savePrefs();
-      renderMapCards();
+      onPicked?.();
       if (!inMatch) world.setPreviewMap(m);
     });
     return btn;
   }));
+}
+
+function renderMapCards() {
+  renderMapCardsInto($('#map-grid'), () => renderMapCards());
+}
+
+// ---- Challenge Invite Screen (?thach=CODE) ----
+
+function renderChallengeInvite() {
+  if (!challengeBot) return;
+  const bot = challengeBot;
+  const rec = bot.record || { wins: 0, draws: 0, losses: 0 };
+  const sName = STYLES[bot.style]?.name || bot.style;
+  const w2Name = bot.weapon2 ? (WEAPONS[bot.weapon2]?.name || bot.weapon2) : null;
+  const labels = { ...DEFAULT_ACTION_LABELS, ...(info?.actionLabels || {}) };
+  const topActs = (bot.profile?.top || []).slice(0, 3).map(a => labels[a] || a).filter(Boolean);
+
+  const heroEl = $('#chal-invite-hero');
+  if (heroEl) {
+    heroEl.innerHTML = `
+      <h2 class="chal-invite-title">⚔️ ${esc(bot.ownerName)} thách bạn đánh với bot ${esc(bot.name)}</h2>
+      <div class="chal-bot-card">
+        <div class="bot-identity">
+          <div class="bot-avatar">${STYLE_ICONS[bot.style] || '🤖'}</div>
+          <div>
+            <div class="bot-name-line">${esc(bot.name)}</div>
+            <div class="bot-style-sub">Lối chính: ${esc(sName)}${w2Name ? ` · Binh khí phụ: ${WEAPON_ICONS[bot.weapon2] || ''} ${esc(w2Name)}` : ''}</div>
+          </div>
+        </div>
+        <div class="pbot-tags">
+          <span class="mini-pill gold">🎓 ${bot.lessonsUsed ?? 0} buổi luyện</span>
+          <span class="mini-pill teal">🏆 ${rec.wins} thắng · ${rec.draws} hoà · ${rec.losses} thua</span>
+          ${topActs.length ? `<span class="mini-pill">Hay dùng: ${esc(topActs.join(' · '))}</span>` : ''}
+        </div>
+      </div>
+      ${!bot.ready ? `<div style="font-size:12px;color:#ffd28e">⏳ Bot này đang khởi tạo bộ não, vui lòng chờ vài giây rồi thử lại.</div>` : ''}
+    `;
+  }
+
+  const whoEl = $('#chal-who-box');
+  if (whoEl) {
+    if (!challengeMe || challengeEditingName) {
+      const draftVal = challengeNameDraft || (challengeMe?.guest ? challengeMe.name : '');
+      whoEl.innerHTML = `
+        <div class="chal-who-head">
+          <span>Nhập tên của bạn để vào đánh ngay (không cần tài khoản):</span>
+          <a class="chal-login-link" href="/">Đăng nhập</a>
+        </div>
+        <div class="inline-row">
+          <input id="chal-name-input" class="text-input" type="text" maxlength="20" placeholder="VD: Lan, Minh… (bỏ trống sẽ đặt tên tự động)" value="${esc(draftVal)}">
+          ${challengeMe?.guest ? `<button id="chal-name-cancel" type="button" style="padding:7px 10px">Huỷ</button>` : ''}
+        </div>
+      `;
+      const nameIn = whoEl.querySelector('#chal-name-input');
+      nameIn?.addEventListener('input', () => { challengeNameDraft = nameIn.value; });
+      nameIn?.addEventListener('keydown', ev => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          startChallengeFlow();
+        }
+      });
+      whoEl.querySelector('#chal-name-cancel')?.addEventListener('click', () => {
+        challengeEditingName = false;
+        renderChallengeInvite();
+      });
+    } else if (challengeMe.guest) {
+      whoEl.innerHTML = `
+        <div class="chal-who-head">
+          <span>Đang đấu với tên khách: <b style="color:#fff6dc">${esc(challengeMe.name)}</b></span>
+          <div class="inline-row" style="gap:8px">
+            <button id="chal-name-edit" type="button" style="padding:4px 9px;font-size:11.5px">✏️ Đổi tên</button>
+            <a class="chal-login-link" href="/">Đăng nhập</a>
+          </div>
+        </div>
+      `;
+      whoEl.querySelector('#chal-name-edit')?.addEventListener('click', () => {
+        challengeEditingName = true;
+        challengeNameDraft = challengeMe.name || '';
+        renderChallengeInvite();
+        whoEl.querySelector('#chal-name-input')?.focus();
+      });
+    } else {
+      whoEl.innerHTML = `
+        <div class="chal-who-head">
+          <span>Đang đăng nhập: <b style="color:#fff6dc">${esc(challengeMe.name)}</b></span>
+          <a class="chal-login-link" href="/arena.html">Về Đấu Trường thường</a>
+        </div>
+      `;
+    }
+  }
+
+  const guestNote = $('#chal-guest-note');
+  if (guestNote) guestNote.hidden = Boolean(challengeMe && !challengeMe.guest);
+
+  renderStyleCardsInto($('#chal-style-grid'), () => renderChallengeInvite());
+  renderMapCardsInto($('#chal-map-grid'), () => renderChallengeInvite());
+
+  const startBtn = $('#chal-start-btn');
+  if (startBtn) {
+    startBtn.disabled = waiting || !bot.ready;
+    startBtn.textContent = (!challengeMe || challengeMe.guest) ? '⚔️ Vào đánh luôn' : '⚔️ Nhận lời thách đấu';
+  }
+}
+
+async function startChallengeFlow() {
+  if (!challengeCode || !challengeBot || waiting) return;
+  audio.unlock();
+  setLobbyStatus('');
+
+  const startBtn = $('#chal-start-btn');
+  if (!challengeMe || challengeEditingName) {
+    const inputEl = $('#chal-name-input');
+    const name = (inputEl ? inputEl.value : challengeNameDraft).trim();
+    if (startBtn) startBtn.disabled = true;
+    setLobbyStatus('Đang chuẩn bị vào trận…');
+    try {
+      const res = await fetch('/api/guest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.user) {
+        setLobbyStatus(data?.error || 'Không tạo được phiên khách, thử lại sau.', true);
+        if (startBtn) startBtn.disabled = !challengeBot.ready;
+        return;
+      }
+      challengeMe = data.user;
+      challengeEditingName = false;
+      challengeNameDraft = data.user.name || '';
+      renderChallengeInvite();
+    } catch {
+      setLobbyStatus('Không kết nối được máy chủ.', true);
+      if (startBtn) startBtn.disabled = !challengeBot.ready;
+      return;
+    }
+  }
+
+  const hello = {
+    t: 'hello',
+    challenge: challengeCode,
+    style: selectedStyle,
+    map: selectedMap,
+  };
+  if (challengeMe && !challengeMe.guest && user) {
+    hello.weapon2 = secondWeaponFor(selectedStyle, selectedWeapon2);
+  }
+  startConnection(hello);
 }
 
 function setTabUI(tab) {
@@ -528,6 +727,7 @@ function setTabUI(tab) {
   $('#tab-play-panel').hidden = activeTab !== 'play';
   $('#tab-achievements-panel').hidden = activeTab !== 'achievements';
   $('#tab-mybot-panel').hidden = activeTab !== 'mybot';
+  myBotUi.setTabOpen(activeTab === 'mybot');
   if (activeTab === 'mybot') {
     myBotUi.refreshBot();
   } else if (activeTab === 'achievements') {
@@ -561,10 +761,15 @@ function setBotStyleUI(style) {
 
 function setWaitingUI(isWait, code = null) {
   waiting = isWait;
-  $('#start-btn').disabled = isWait;
-  $('#cancel-wait').hidden = !isWait;
-  $('#copy-code').hidden = !code;
-  if (code) $('#room-code').value = code;
+  const startBtn = $('#start-btn');
+  if (startBtn) startBtn.disabled = isWait;
+  const chalBtn = $('#chal-start-btn');
+  if (chalBtn) chalBtn.disabled = isWait || (challengeMode && !challengeBot?.ready);
+  const cancelBtn = $('#cancel-wait');
+  if (cancelBtn) cancelBtn.hidden = !isWait;
+  const copyBtn = $('#copy-code');
+  if (copyBtn) copyBtn.hidden = !code;
+  if (code && $('#room-code')) $('#room-code').value = code;
 }
 
 // ---- HUD & Match State ----
@@ -1151,6 +1356,11 @@ function startConnection(customHello = null, { isLesson = false } = {}) {
       return;
     }
 
+    if (msg.t === 'challengeResult') {
+      myBotUi.pushChallengeResult(msg.result, msg.unseen);
+      return;
+    }
+
     if (msg.t === 'error') {
       setWaitingUI(false);
       const errMsg = msg.message || 'Có lỗi xảy ra.';
@@ -1244,7 +1454,7 @@ function renderEndLessonBox(lesson, isDoneNow = false) {
 function renderEndProgressBox(progress, snapshotProfile = profile) {
   const box = $('#end-progress-box');
   if (!box) return;
-  if (user?.isAdmin) {
+  if (user?.isAdmin || isGuestSession()) {
     box.hidden = true;
     return;
   }
@@ -1318,14 +1528,17 @@ function showEndOverlay(msg) {
       : (draw ? 'Hết giờ — hai bên ngang tài ngang sức!' : won ? 'Hết giờ — bạn dẫn trước đối thủ!' : 'Hết giờ — đối thủ dẫn trước.');
   $('#end-reason').textContent = reasonText;
 
-  // Progress & rank-up box (render immediately, then refresh profile to ensure names & lobby sync)
+  // Progress & rank-up box (hidden for guests & admin; never call /api/arena/me for guests)
+  const guestEnd = isGuestSession();
   const prevProfile = profile;
   renderEndProgressBox(progress || null, prevProfile);
-  refreshProfile().then(fresh => {
-    if (!$('#end-overlay').hidden && progress) {
-      renderEndProgressBox(progress, fresh || prevProfile);
-    }
-  });
+  if (!guestEnd) {
+    refreshProfile().then(fresh => {
+      if (!$('#end-overlay').hidden && progress) {
+        renderEndProgressBox(progress, fresh || prevProfile);
+      }
+    });
+  }
 
   // Lesson result card & bot snapshot sync
   pendingCopyFinish = Boolean(lesson?.learning);
@@ -1333,21 +1546,41 @@ function showEndOverlay(msg) {
   if (lesson?.bot) {
     myBotUi.applyBotSnapshot(lesson.bot);
   }
-  myBotUi.refreshBots();
+  if (!guestEnd) {
+    myBotUi.refreshBots();
+  }
 
   const rematchBtn = $('#rematch-now-btn');
   const backBtn = $('#back-lobby-btn');
-  if (lesson) {
+  const shareChalBtn = $('#end-share-chal-btn');
+  const registerBtn = $('#end-register-btn');
+  const homeLink = $('#end-home-link');
+
+  if (guestEnd) {
+    rematchBtn.textContent = '🔄 Đánh lại';
+    rematchBtn.hidden = false;
+    rematchBtn.disabled = false;
+    backBtn.textContent = '⚙️ Đổi lối đánh';
+    if (shareChalBtn) shareChalBtn.hidden = true;
+    if (registerBtn) registerBtn.hidden = false;
+    if (homeLink) homeLink.hidden = true;
+  } else if (lesson) {
     const left = lesson.lessonsLeft ?? 0;
     rematchBtn.textContent = '🔄 Tập thêm buổi nữa';
     rematchBtn.hidden = left <= 0;
     rematchBtn.disabled = Boolean(lesson.learning) || left <= 0;
     backBtn.textContent = '🧠 Về trang Bot của tôi';
+    if (shareChalBtn) shareChalBtn.hidden = !(!user?.isAdmin && myBotUi.getMyBot());
+    if (registerBtn) registerBtn.hidden = true;
+    if (homeLink) homeLink.hidden = false;
   } else {
-    rematchBtn.textContent = '🔄 Đấu lại ngay';
+    rematchBtn.textContent = challengeMode ? '🔄 Đánh lại' : '🔄 Đấu lại ngay';
     rematchBtn.hidden = false;
     rematchBtn.disabled = false;
     backBtn.textContent = '⚙️ Đổi lối đánh';
+    if (shareChalBtn) shareChalBtn.hidden = !(!user?.isAdmin && myBotUi.getMyBot());
+    if (registerBtn) registerBtn.hidden = true;
+    if (homeLink) homeLink.hidden = false;
   }
 
   const meS = stats[you] || {};
@@ -1385,12 +1618,29 @@ function returnToLobby(targetTab = null) {
   setMatchOverlaysVisible(false);
   $('#end-overlay').hidden = true;
   $('#lobby-overlay').hidden = false;
+
+  const mapObj = (info?.maps || Object.values(ARENA_MAPS)).find(m => m.id === selectedMap) || ARENA_MAPS['san-dinh'];
+  world.setPreviewMap(mapObj);
+
+  if (challengeMode) {
+    // Refresh public challenge info (updates bot's W/D/L record without calling auth-only endpoints)
+    fetch(`/api/arena/challenge/${encodeURIComponent(challengeCode)}`, { credentials: 'same-origin' })
+      .then(r => r.json().catch(() => null))
+      .then(data => {
+        if (data?.ok && data.bot) {
+          challengeBot = data.bot;
+          if (data.me) challengeMe = data.me;
+          renderChallengeInvite();
+        }
+      })
+      .catch(() => {});
+    return;
+  }
+
   setTabUI(targetTab || (wasLesson ? 'mybot' : 'play'));
   refreshProfile();
   myBotUi.refreshBot();
   myBotUi.refreshBots();
-  const mapObj = (info?.maps || Object.values(ARENA_MAPS)).find(m => m.id === selectedMap) || ARENA_MAPS['san-dinh'];
-  world.setPreviewMap(mapObj);
 }
 
 // ---- Input Reading & Sending ----
@@ -1614,10 +1864,24 @@ $('#cancel-wait').addEventListener('click', () => {
   setLobbyStatus('Đã huỷ chờ.');
 });
 
-// End overlay buttons
+// End overlay & challenge buttons
+$('#chal-start-btn')?.addEventListener('click', () => startChallengeFlow());
+$('#end-share-chal-btn')?.addEventListener('click', () => myBotUi.copyChallengeLink());
+$('#chal-notify-close')?.addEventListener('click', () => { $('#chal-notify').hidden = true; });
+$('#chal-notify-view')?.addEventListener('click', () => {
+  $('#chal-notify').hidden = true;
+  if (!inMatch && !challengeMode) {
+    $('#end-overlay').hidden = true;
+    $('#lobby-overlay').hidden = false;
+    setTabUI('mybot');
+  }
+});
+
 $('#rematch-now-btn').addEventListener('click', () => {
   $('#end-overlay').hidden = true;
-  if (lastMatchWasLesson && lastMatchHello) {
+  if (challengeMode && challengeCode) {
+    startChallengeFlow();
+  } else if (lastMatchWasLesson && lastMatchHello) {
     startConnection({ ...lastMatchHello }, { isLesson: true });
   } else {
     startConnection();
@@ -1642,7 +1906,68 @@ function loop(now) {
 requestAnimationFrame(loop);
 
 // ---- Bootstrap ----
+async function initChallengeMode() {
+  const [arenaRes, chalRes] = await Promise.all([
+    fetch('/api/arena/info', { credentials: 'same-origin' }).then(r => (r.ok ? r.json() : null)).catch(() => null),
+    fetch(`/api/arena/challenge/${encodeURIComponent(challengeParam)}`, { credentials: 'same-origin' })
+      .then(async r => ({ status: r.status, data: await r.json().catch(() => null) }))
+      .catch(() => ({ status: 0, data: null })),
+  ]);
+  info = arenaRes;
+
+  const initMap = (info?.maps || Object.values(ARENA_MAPS)).find(m => m.id === selectedMap) || ARENA_MAPS['san-dinh'];
+  world.setPreviewMap(initMap);
+
+  const titleEl = $('#lobby-card-title');
+  if (titleEl) titleEl.textContent = '⚔️ Thách Đấu Bot';
+  const homeEl = $('#lobby-home-link');
+  if (homeEl) homeEl.textContent = '← Trang chủ';
+
+  $('#need-login').hidden = true;
+  $('#lobby-body').hidden = true;
+  $('#challenge-view').hidden = false;
+
+  const chal = chalRes?.data;
+  challengeMe = chal?.me || null;
+
+  if (!chal || !chal.ok || !chal.bot) {
+    $('#lobby-user-line').textContent = 'Không thể mở lời mời thách đấu.';
+    $('#chal-error').hidden = false;
+    $('#chal-invite').hidden = true;
+    const descEl = $('#chal-error-desc');
+    if (descEl) descEl.textContent = chal?.error || 'Link thách đấu này không còn dùng được hoặc đã bị đổi mã.';
+    const arenaLink = $('#chal-error-arena-link');
+    if (arenaLink) arenaLink.hidden = !(challengeMe && !challengeMe.guest);
+    return;
+  }
+
+  challengeCode = chal.code || challengeCode;
+  challengeBot = chal.bot;
+  $('#lobby-user-line').textContent = `Lời mời từ ${challengeBot.ownerName} · Đấu Trường Cổ Vật`;
+  $('#chal-error').hidden = true;
+  $('#chal-invite').hidden = false;
+
+  // Nếu người mở link đã đăng nhập tài khoản Mindstead thật (không phải khách), tải hồ sơ & bot của họ (không gây 401)
+  if (challengeMe && !challengeMe.guest) {
+    user = await currentUser();
+    if (user) {
+      await refreshProfile();
+      await myBotUi.init({ user, info, profile });
+    }
+  }
+
+  renderChallengeInvite();
+  if (!challengeMe) {
+    $('#chal-name-input')?.focus();
+  }
+}
+
 async function init() {
+  if (challengeMode) {
+    await initChallengeMode();
+    return;
+  }
+
   setModeUI(selectedMode);
   setBotStyleUI(selectedBotStyle);
 
