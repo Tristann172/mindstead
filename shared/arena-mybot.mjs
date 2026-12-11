@@ -1,6 +1,6 @@
 // Bot riêng của từng người chơi ở Đấu Trường Cổ Vật.
 //
-// Mỗi người có MỘT con bot: một lối đánh (Đấm bốc / Vật / Kiếm / Cung) và một bộ não DQN riêng, lúc đầu chép từ não chung
+// Mỗi người có MỘT con bot đang dùng (và tủ cất tối đa SHELF_MAX bot cũ, xem server/arena-room.mjs): một lối đánh, một binh khí phụ (Đấm bốc / Vật / Kiếm / Cung) và một bộ não DQN riêng, lúc đầu chép từ não chung
 // của lối đánh đó (hoặc tự học luật đơn giản nếu chưa có não chung). Người chơi dạy bot qua các BUỔI TẬP; mỗi bot chỉ có
 // LESSON_LIMIT buổi tập, nên phải chọn dạy gì. Bot học NGAY TRONG TRẬN (học tăng cường từng đòn), kết quả chỉ được giữ khi
 // buổi tập xong (đánh trên bản sao rồi mới chép vào).
@@ -9,12 +9,13 @@
 //   copy  — Dạy theo tay: người chơi tự đánh với máy, bot nhìn và bắt chước từng bước (đi, né, đỡ, ra đòn). Bot giống người dạy.
 //   spar  — Đấu tập: người chơi đánh với chính bot của mình; bot học ngay trong trận từ thắng thua với người.
 //   drill — Tự luyện: bot tự đánh DRILL_MATCHES trận nhanh với máy của lối đánh người chơi chọn (người chơi không cần đánh).
+//           Gộp được nhiều buổi một lần (count, tối đa DRILL_BATCH_MAX và số buổi còn lại).
 // Mỗi buổi chọn một bài tập (FOCUSES): Cân bằng / Tấn công / Phòng thủ / Săn cổ vật. Bài tập đổi cách chấm thưởng, nên
 // bot dạy kiểu nào sẽ có tính cách kiểu đó.
 //
 // Thuần JS, không DOM, không ghi file: máy chủ (server/arena-room.mjs) lo lưu.
 import { imitateSoftmax, serializeBrain, deserializeBrain } from './dqn.mjs';
-import { STYLES, STYLE_IDS, ARENA_MAP_IDS, TICK_SECONDS, foeOf, dist, isBusy, createArena, stepArena } from './arena.mjs';
+import { STYLES, STYLE_IDS, WEAPONS, ARENA_MAP_IDS, TICK_SECONDS, foeOf, dist, isBusy, createArena, stepArena } from './arena.mjs';
 import {
   ARENA_ACTIONS, N_INPUTS, N_ACTIONS, DEFAULT_REWARD_WEIGHTS,
   featuresOf, maskOf, nearestRelic, newArenaBrain, createArenaController, playArenaMatch,
@@ -23,13 +24,15 @@ import {
 export const MYBOT_VERSION = 3; // 3: hệ võ hiệp (võ học, khí công, đổi binh khí, thế)
 export const LESSON_LIMIT = 30;
 export const DRILL_MATCHES = 6;
+export const DRILL_BATCH_MAX = 10; // tự luyện gộp tối đa chừng này buổi một lần
+export const DRILL_MATCH_SECONDS = 75; // trận tự luyện ngắn hơn trận thật cho nhanh
 export const MIN_LESSON_SECONDS = 20; // buổi tập ngắn hơn chừng này (thoát sớm) thì không tính, bot không đổi
 export const NAME_MAX = 20;
 
 export const LESSON_MODES = {
   copy: { id: 'copy', icon: '🪞', name: 'Dạy theo tay', blurb: 'Bạn tự đánh với máy, bot đứng xem và bắt chước từng bước đi, cú né, đòn đánh của bạn.' },
   spar: { id: 'spar', icon: '🥋', name: 'Đấu tập', blurb: 'Bạn đánh với chính bot của mình. Bot học ngay trong trận: đòn nào làm bạn đau thì nó dùng nhiều hơn.' },
-  drill: { id: 'drill', icon: '⚙️', name: 'Tự luyện', blurb: `Bot tự đánh ${DRILL_MATCHES} trận nhanh với máy theo lối đánh bạn chọn. Bạn không cần đánh.` },
+  drill: { id: 'drill', icon: '⚙️', name: 'Tự luyện', blurb: `Mỗi buổi bot tự đánh ${DRILL_MATCHES} trận nhanh với máy theo lối đánh bạn chọn. Bạn không cần đánh, và chọn học nhiều buổi một lần được (tối đa ${DRILL_BATCH_MAX}).` },
 };
 export const LESSON_MODE_IDS = Object.keys(LESSON_MODES);
 
@@ -257,9 +260,12 @@ function timeLeft(budgetMs) {
 
 /**
  * Tự luyện: bot (não `brain`, sửa trực tiếp; truyền bản sao từ lessonBrain) đánh `matches` trận với máy lối `foeStyle`,
- * đổi phía mỗi trận. result: { matches, wins, draws, dealt, taken } (trung bình dealt / taken mỗi trận).
+ * đổi phía mỗi trận. weapon2 / unlocks: binh khí phụ và chiêu đã mở của bot (theo bậc của chủ); máy đối thủ dùng cùng
+ * chiêu đã mở cho công bằng. result: { matches, wins, draws, dealt, taken } (trung bình dealt / taken mỗi trận).
  */
-export function createDrillJob(brain, style, { foeStyle, map = null, focus = 'balanced', matches = DRILL_MATCHES, seed = 1 } = {}) {
+export function createDrillJob(brain, style, {
+  foeStyle, map = null, focus = 'balanced', matches = DRILL_MATCHES, seed = 1, weapon2 = null, unlocks = undefined, matchSeconds = DRILL_MATCH_SECONDS,
+} = {}) {
   const fs = STYLES[foeStyle] ? foeStyle : null;
   const res = { matches, wins: 0, draws: 0, dealt: 0, taken: 0 };
   let i = 0, cur = null;
@@ -282,7 +288,7 @@ export function createDrillJob(brain, style, { foeStyle, map = null, focus = 'ba
           const s = (seed * 7919 + i) >>> 0;
           cur = {
             side,
-            state: createArena({ seed: s, map: mapId, players: styles.map(st => ({ style: st, bot: true })) }),
+            state: createArena({ seed: s, map: mapId, matchSeconds, players: styles.map((st, k) => ({ style: st, bot: true, unlocks, weapon2: k === side ? weapon2 : null })) }),
             ctl: createArenaController(brains, { learn, epsilon: 0.08, rand: lcg(s), rewardWeights: rewardWeightsOf(focus) }),
           };
         }
@@ -361,7 +367,7 @@ export function profileBot(brain, style, { matches = 2, seed = 4242, matchSecond
 // ---------- hồ sơ bot ----------
 
 /** Hồ sơ bot mới (chưa có não: máy chủ gắn não vào `brain`). */
-export function newBotRecord({ ownerId, ownerName, style, name }) {
+export function newBotRecord({ ownerId, ownerName, style, name, weapon2 = null }) {
   const st = STYLES[style] ? style : STYLE_IDS[0];
   return {
     version: MYBOT_VERSION,
@@ -369,6 +375,8 @@ export function newBotRecord({ ownerId, ownerName, style, name }) {
     ownerName: String(ownerName || '').slice(0, 24),
     name: cleanBotName(name, `Bot của ${ownerName || 'tôi'}`),
     style: st,
+    // Binh khí phụ (null = mặc định của lối). Máy chủ kiểm tra chủ bot đã mở khoá binh khí này chưa.
+    weapon2: WEAPONS[weapon2] && weapon2 !== st ? weapon2 : null,
     lessonsUsed: 0,
     lessonLimit: LESSON_LIMIT,
     lessons: [], // [{ mode, focus, foeStyle?, at, result }] mới nhất ở cuối
@@ -382,10 +390,11 @@ export function newBotRecord({ ownerId, ownerName, style, name }) {
 
 export const lessonsLeft = rec => Math.max(0, rec.lessonLimit - rec.lessonsUsed);
 
-/** Ghi một buổi tập đã xong vào hồ sơ (tốn 1 lượt). */
-export function recordLesson(rec, { mode, focus, foeStyle = null, result = null }) {
-  rec.lessonsUsed += 1;
-  rec.lessons.push({ mode, focus: pickFocus(focus), foeStyle, at: new Date().toISOString(), result });
+/** Ghi buổi tập đã xong vào hồ sơ (tốn `count` lượt; tự luyện gộp nhiều buổi ghi thành một dòng có `count`). */
+export function recordLesson(rec, { mode, focus, foeStyle = null, result = null, count = 1 }) {
+  const n = Math.max(1, Math.min(lessonsLeft(rec) || 1, Math.floor(count) || 1));
+  rec.lessonsUsed += n;
+  rec.lessons.push({ mode, focus: pickFocus(focus), foeStyle, at: new Date().toISOString(), result, ...(n > 1 ? { count: n } : {}) });
   if (rec.lessons.length > LESSON_LIMIT) rec.lessons.splice(0, rec.lessons.length - LESSON_LIMIT);
   rec.updatedAt = new Date().toISOString();
 }
@@ -396,11 +405,11 @@ export function botSummary(rec, { busy = null } = {}) {
   const focusCount = Object.fromEntries(FOCUS_IDS.map(id => [id, 0]));
   const modeCount = Object.fromEntries(LESSON_MODE_IDS.map(id => [id, 0]));
   for (const l of rec.lessons) {
-    if (focusCount[l.focus] !== undefined) focusCount[l.focus] += 1;
-    if (modeCount[l.mode] !== undefined) modeCount[l.mode] += 1;
+    if (focusCount[l.focus] !== undefined) focusCount[l.focus] += l.count || 1;
+    if (modeCount[l.mode] !== undefined) modeCount[l.mode] += l.count || 1;
   }
   return {
-    ownerId: rec.ownerId, ownerName: rec.ownerName, name: rec.name, style: rec.style,
+    ownerId: rec.ownerId, ownerName: rec.ownerName, name: rec.name, style: rec.style, weapon2: rec.weapon2 || null,
     lessonsUsed: rec.lessonsUsed, lessonLimit: rec.lessonLimit, lessonsLeft: lessonsLeft(rec),
     lessons: rec.lessons.slice(-10), focusCount, modeCount,
     record: { ...rec.record }, profile: rec.profile, createdAt: rec.createdAt, updatedAt: rec.updatedAt,
@@ -420,7 +429,7 @@ export function saveBotRecord(rec, brain) {
  */
 export function loadBotRecord(data) {
   if (!data || !STYLES[data.style] || data.ownerId === undefined) return null;
-  const base = newBotRecord({ ownerId: data.ownerId, ownerName: data.ownerName, style: data.style, name: data.name });
+  const base = newBotRecord({ ownerId: data.ownerId, ownerName: data.ownerName, style: data.style, name: data.name, weapon2: data.weapon2 });
   const brain = data.version === MYBOT_VERSION ? deserializeBrain(data.brain, N_INPUTS, N_ACTIONS) : null;
   if (brain) return { rec: { ...base, ...data, brain: null }, brain, upgraded: false };
   const rec = {

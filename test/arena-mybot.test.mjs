@@ -104,7 +104,7 @@ test('bot bị đánh đau trong đấu tập không chuyển sang chỉ lùi / 
   }
   const { mix } = profileBot(lb, 'boxer');
   const passive = mix.retreat + mix.wait + mix.block;
-  const strikes = mix.light + mix.heavy;
+  const strikes = mix.light + mix.heavy + mix.skill + mix.art; // võ học, khí công cũng là ra đòn
   assert.ok(passive < 0.6, `bot thụ động quá: ${JSON.stringify(mix)}`);
   assert.ok(strikes > 0.08, `bot phải còn ra đòn: ${JSON.stringify(mix)}`);
 });

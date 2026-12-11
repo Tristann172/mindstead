@@ -201,33 +201,44 @@ test('não đánh nhau: lưu / nạp, luyện nhanh và chấm không lỗi', ()
   assert.ok(ctl.decisions > 10);
 });
 
-test('võ hiệp: mang 2 binh khí, đổi binh khí giữa chuỗi đòn thì đòn sau mạnh hơn', () => {
+test('võ hiệp (bản đơn giản): mang 2 binh khí, chỉ đổi lúc rảnh, không còn tăng sức khi đổi', () => {
   let s = AR.createArena({ players: [{ style: 'archer', weapon2: 'spear' }, { style: 'sword', weapon2: 'sword' }] });
   assert.deepEqual(s.fighters[0].weapons, ['archer', 'spear']);
   assert.deepEqual(s.fighters[1].weapons, ['sword', 'spear'], 'binh khí phụ trùng binh khí chính thì lấy mặc định');
   s = faceOff(['boxer', 'boxer']);
-  const [a, b] = s.fighters;
+  const [a] = s.fighters;
   assert.equal(a.weapon, 'boxer');
   AR.applyArenaInput(s, 0, { act: 'light' });
   run(s, 0.15); // đang hồi đòn
   assert.equal(a.act?.phase, 'recover');
+  assert.equal(AR.canSwap(a), false, 'đang hồi đòn thì không đổi được');
+  run(s, 0.3);
   AR.applyArenaInput(s, 0, { act: 'swap' });
   run(s, 0.05);
-  assert.equal(a.weapon, 'dao', 'đổi sang Song đao');
-  assert.equal(a.act, null, 'đổi binh khí huỷ thời gian hồi đòn');
-  assert.ok(a.swapBonus > 0, 'đổi giữa chuỗi thì được tăng sức');
-  assert.ok(s.events.some(e => e.type === 'swap' && e.combo));
-  Object.assign(b, { act: null, x: 0, z: 0.75, hp: 100 });
-  Object.assign(a, { x: 0, z: -0.75, face: 0 });
-  a.cd.light = 0;
-  AR.applyArenaInput(s, 0, { act: 'light' });
-  run(s, 0.15);
-  const hit = s.events.filter(e => e.type === 'hit').pop();
-  assert.ok(hit.swap && hit.dmg > AR.SIDE_WEAPONS.dao.light.dmg, `đòn sau khi đổi: ${hit.dmg}`);
+  assert.equal(a.weapon, 'dao', 'rảnh thì đổi sang Song đao');
+  assert.equal(AR.arenaPublicState(s).fighters[0].swapBonus, false);
   AR.applyArenaInput(s, 0, { act: 'swap' });
   run(s, 0.1);
   assert.equal(a.weapon, 'dao', 'đổi binh khí có hồi chiêu');
 });
+
+
+test('chiêu mở theo bậc: chưa mở thì không dùng được (cả não máy)', () => {
+  const s = faceOff(['boxer', 'boxer']);
+  s.fighters[0].unlocks = { skill: false, swap: false, art: false };
+  const a = s.fighters[0];
+  for (const act of ['skill', 'art', 'swap']) assert.equal(AR.canDo(s, a, act), false, act);
+  assert.equal(AR.canDo(s, a, 'light'), true);
+  AR.applyArenaInput(s, 0, { act: 'skill' });
+  run(s, 0.3);
+  assert.equal(a.stats.skills, 0);
+  const mask = maskOf(s, a);
+  for (const act of ['skill', 'art', 'swap']) assert.equal(mask[ARENA_ACTIONS.indexOf(act)], false, act);
+  const pub = AR.arenaPublicState(s);
+  assert.deepEqual(pub.fighters[0].unlocks, { skill: false, swap: false, art: false });
+  assert.deepEqual(pub.fighters[1].unlocks, { skill: true, swap: true, art: true }, 'không truyền unlocks thì mở hết');
+});
+
 
 test('võ hiệp: võ học lao tới đánh nhiều nhát, hồi chiêu riêng từng binh khí', () => {
   const s = faceOff(['boxer', 'boxer'], 4.5);
@@ -246,39 +257,31 @@ test('võ hiệp: võ học lao tới đánh nhiều nhát, hồi chiêu riêng 
   assert.ok(t.fighters[1].hp < 100);
 });
 
-test('võ hiệp: gạt đòn (mọi binh khí), mất thế thì vỡ thế, đòn sau là Kết liễu', () => {
+test('gạt đòn (mọi binh khí): không mất máu, người đánh bị khựng; không còn vỡ thế / kết liễu', () => {
   let s = faceOff(['boxer', 'wrestler']);
   AR.applyArenaInput(s, 0, { act: 'heavy' }); // vung 0,3 giây
   run(s, 0.2);
   AR.applyArenaInput(s, 1, { block: true });
   run(s, 0.25);
-  assert.ok(s.events.some(e => e.type === 'parry' && e.gold), 'Vật cũng gạt được đòn vàng');
+  assert.ok(s.events.some(e => e.type === 'parry'), 'Vật cũng gạt được');
   assert.equal(s.fighters[1].hp, 130);
-  assert.ok(s.fighters[0].poise <= AR.POISE_MAX - AR.DEFLECT_POISE_GOLD);
+  assert.equal(s.fighters[0].act?.kind, 'stun', 'người bị gạt khựng lại');
 
   s = faceOff(['boxer', 'boxer']);
   const [a, b] = s.fighters;
-  b.poise = 5;
-  b.relics = 3;
-  AR.applyArenaInput(s, 0, { act: 'light' });
-  run(s, 0.15);
-  assert.ok(b.broken > 0, 'hết thế thì vỡ thế');
-  assert.ok(s.events.some(e => e.type === 'posturebreak'));
-  Object.assign(a, { x: 0, z: -0.75, face: 0 });
-  Object.assign(b, { x: 0, z: 0.75 });
-  a.cd.heavy = 0;
-  AR.applyArenaInput(s, 0, { act: 'heavy' });
-  run(s, 0.5);
-  const hit = s.events.filter(e => e.type === 'hit').pop();
-  assert.ok(hit.finisher, 'đòn trúng người vỡ thế là Kết liễu');
-  assert.ok(hit.dmg >= 15 * AR.FINISHER_MULT - 0.01);
-  assert.equal(b.relics, 1, 'Kết liễu rơi 2 cổ vật');
+  for (let i = 0; i < 6; i++) {
+    Object.assign(a, { x: 0, z: -0.75, face: 0 });
+    Object.assign(b, { x: 0, z: 0.75, hp: 100 });
+    a.cd.heavy = 0;
+    AR.applyArenaInput(s, 0, { act: 'heavy' });
+    run(s, 0.9);
+  }
+  assert.ok(!s.events.some(e => e.type === 'posturebreak' || e.type === 'finisher'), 'không còn vỡ thế / kết liễu');
   assert.equal(b.broken, 0);
-  run(s, 3);
-  assert.equal(b.poise, AR.POISE_MAX, 'thế hồi lại');
 });
 
-test('võ hiệp: khí công không đỡ được (đỏ), né thì tránh được', () => {
+
+test('khí công không đỡ được (đỏ), né thì tránh được', () => {
   let s = faceOff(['sword', 'boxer']);
   AR.applyArenaInput(s, 1, { block: true });
   run(s, 0.3);
@@ -288,11 +291,10 @@ test('võ hiệp: khí công không đỡ được (đỏ), né thì tránh đư
   assert.equal(s.fighters[0].act.glow, 'red');
   run(s, 0.5);
   assert.ok(s.fighters[1].hp < 100, 'khí công xuyên thế đỡ');
-  assert.ok(s.fighters[1].poise <= AR.POISE_MAX - AR.ART.poise);
   assert.ok(s.fighters[0].cd.art > 0);
   const pub = AR.arenaPublicState(s);
   const f = pub.fighters[0];
-  for (const k of ['weapon', 'weapons', 'poise', 'poiseMax', 'broken', 'swapBonus', 'combo']) assert.ok(k in f, k);
+  for (const k of ['weapon', 'weapons', 'poise', 'poiseMax', 'broken', 'swapBonus', 'combo', 'unlocks']) assert.ok(k in f, k);
   for (const k of ['skill', 'skillOther', 'art', 'swap']) assert.ok(k in f.cd, k);
   const info = AR.arenaInfo();
   assert.equal(info.weapons.length, AR.WEAPON_IDS.length);

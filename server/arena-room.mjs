@@ -20,23 +20,33 @@
 //   { t: 'finished', winner, reason, you, stats, lesson? }
 //   { t: 'lessonDone', lesson }   buổi tập "Dạy theo tay" học xong (sau tin finished vài giây)
 //     lesson: { mode, focus, counted (có tính lượt không), lessonsLeft, result, bot (botSummary) }
+//
+// Hồ sơ người chơi (bậc, thành tựu, nhiệm vụ ngày; shared/arena-progress.mjs): GET /api/arena/me → myProfile(user).
+// Tin 'finished' có thêm `progress` (kinh nghiệm vừa được, lên bậc, thành tựu / nhiệm vụ vừa xong, binh khí vừa mở).
+// Tủ bot: cất bot đang dùng để tạo bot mới (shelveBot), lấy lại (restoreBot), bỏ hẳn (discardShelf); tối đa SHELF_MAX.
 import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  TICK_SECONDS, STYLES, STYLE_IDS, ARENA_MAPS, DEFAULT_ARENA_MAP, RALLY_SPEED,
+  TICK_SECONDS, STYLES, STYLE_IDS, ARENA_MAPS, DEFAULT_ARENA_MAP, RALLY_SPEED, WEAPONS, secondWeaponFor,
   createArena, stepArena, applyArenaInput, sanitizeArenaInput, arenaPublicState, arenaInfo, forfeit,
 } from '../shared/arena.mjs';
 import { createArenaController, loadArenaBrain, arenaBrainGoodEnough, ACTION_LABELS } from '../shared/arena-brain.mjs';
 import {
-  LESSON_MODES, LESSON_LIMIT, FOCUSES, MIN_LESSON_SECONDS, DRILL_MATCHES,
+  LESSON_MODES, LESSON_LIMIT, FOCUSES, MIN_LESSON_SECONDS, DRILL_MATCHES, DRILL_BATCH_MAX,
   pickFocus, rewardWeightsOf, cleanBotName, lessonBrain, createTeachRecorder, createCopyJob, createDrillJob,
   createBootstrapJob, profileBot, newBotRecord, recordLesson, lessonsLeft, botSummary, saveBotRecord, loadBotRecord,
 } from '../shared/arena-mybot.mjs';
+import {
+  ARENA_RANKS, ACHIEVEMENTS, WEAPON_LOCKS, MIN_XP_SECONDS, rankOf, unlocksForRank, allowedSecond, weaponUnlocked,
+  newProfile, loadProfile, addProgress, syncVillage, matchStats, matchXp, profileSummary,
+} from '../shared/arena-progress.mjs';
 
+export const SHELF_MAX = 5;
 const TICK_MS = TICK_SECONDS * 1000;
 const STATE_MS = 100;
 const JOB_MS = 40; // chạy việc nặng (tự luyện, học) mỗi chừng này mili giây
 const JOB_BUDGET_MS = 12; // mỗi lần chạy tối đa chừng này để trận đang đấu không bị khựng
+const JOB_BUDGET_IDLE_MS = 30; // không có trận nào đang đánh thì cho chạy nhiều hơn (tự luyện nhanh hơn)
 const CLOSE_AFTER_FINISH_MS = 30_000;
 const RATE_WINDOW_MS = 10_000;
 const RATE_MAX = 600;
@@ -52,11 +62,18 @@ export class ArenaRooms {
   /**
    * opts.brainsDir: thư mục chứa <lối đánh>.json (do tools/arena-train.mjs tạo).
    * opts.brains: { style: brain } truyền thẳng (test), dùng luôn không cần chấm.
-   * opts.botsDir: thư mục lưu bot riêng của người chơi (<id người chơi>.json). Không có thì chỉ giữ trong bộ nhớ.
+   * opts.botsDir: thư mục lưu bot riêng của người chơi (<id người chơi>.json; tủ bot ở <botsDir>/shelf/<id>.json).
+   *   Không có thì chỉ giữ trong bộ nhớ.
+   * opts.playersDir: thư mục lưu hồ sơ Đấu Trường (<id>.json). Không có thì chỉ giữ trong bộ nhớ.
+   * opts.villageProfileFn(userId): tóm tắt Làng chính { hasProgress, masteryRank, rebirths } (cho thành tựu Làng).
    */
   constructor(opts = {}) {
     this.brainsDir = opts.brainsDir || null;
     this.botsDir = opts.botsDir || null;
+    this.playersDir = opts.playersDir || null;
+    this.villageProfileFn = opts.villageProfileFn || null;
+    this.profiles = new Map(); // id người chơi (chuỗi) → hồ sơ
+    this.shelves = new Map(); // id người chơi → [bản lưu JSON của bot đã cất]
     this.brains = {}; // style → { brain, inUse, meta }
     for (const [style, brain] of Object.entries(opts.brains || {})) this.brains[style] = { brain, inUse: true, meta: null };
     if (this.brainsDir) this.loadBrains();
@@ -100,11 +117,82 @@ export class ArenaRooms {
       ...arenaInfo(), brains, live: this.matches.size, actionLabels: ACTION_LABELS,
       rallySpeed: RALLY_SPEED,
       myBot: {
-        lessonLimit: LESSON_LIMIT, drillMatches: DRILL_MATCHES, minLessonSeconds: MIN_LESSON_SECONDS,
+        lessonLimit: LESSON_LIMIT, drillMatches: DRILL_MATCHES, drillBatchMax: DRILL_BATCH_MAX, minLessonSeconds: MIN_LESSON_SECONDS,
+        shelfMax: SHELF_MAX,
         modes: Object.values(LESSON_MODES), focuses: Object.values(FOCUSES).map(({ weights, ...f }) => f),
         count: this.bots.size,
       },
+      ranks: ARENA_RANKS.map(({ id, name, icon, at, unlocks, blurb }) => ({ id, name, icon, at, unlocks, blurb })),
+      weaponLocks: Object.fromEntries(Object.entries(WEAPON_LOCKS).map(([w, l]) => [w, l.hint])),
     };
+  }
+
+  // ---------- hồ sơ người chơi: bậc, thành tựu, nhiệm vụ ----------
+
+  profileOf(user) {
+    const id = String(user.id);
+    let p = this.profiles.get(id);
+    if (p) return p;
+    if (this.playersDir) {
+      const file = join(this.playersDir, `${fileKey(id)}.json`);
+      try { if (existsSync(file)) p = loadProfile(JSON.parse(readFileSync(file, 'utf8'))); } catch (err) { console.warn(`[arena] Không đọc được hồ sơ ${file}: ${err.message}`); }
+    }
+    p ||= newProfile(id, user.name);
+    if (user.name) p.name = String(user.name).slice(0, 24);
+    this.profiles.set(id, p);
+    return p;
+  }
+
+  saveProfile(p) {
+    if (!this.playersDir) return;
+    try {
+      mkdirSync(this.playersDir, { recursive: true });
+      writeFileSync(join(this.playersDir, `${fileKey(p.userId)}.json`), JSON.stringify(p));
+    } catch (err) {
+      console.warn(`[arena] Không lưu được hồ sơ #${p.userId}: ${err.message}`);
+    }
+  }
+
+  /** Xem lại Làng chính (thành tựu Làng) rồi lưu nếu có gì mới. */
+  refreshVillage(user, p = this.profileOf(user)) {
+    if (!this.villageProfileFn || user.isAdmin) return null;
+    let v = null;
+    try { v = this.villageProfileFn(user.id); } catch (err) { console.warn(`[arena] Không đọc được Làng của #${user.id}: ${err.message}`); }
+    const r = syncVillage(p, v);
+    if (r.achievements.length) this.saveProfile(p);
+    return r;
+  }
+
+  /** Bậc và chiêu đã mở của người chơi (tài khoản quản trị: mở hết). */
+  rankInfo(user) {
+    if (!user || user.isAdmin) return { rank: ARENA_RANKS.length - 1, unlocks: unlocksForRank(ARENA_RANKS.length - 1), profile: null };
+    const p = this.profileOf(user);
+    const rank = rankOf(p.xp);
+    return { rank, unlocks: unlocksForRank(rank), profile: p };
+  }
+
+  /** Hồ sơ của mình (GET /api/arena/me). */
+  myProfile(user) {
+    if (user.isAdmin) return { profile: null };
+    const p = this.profileOf(user);
+    this.refreshVillage(user, p);
+    return { profile: profileSummary(p) };
+  }
+
+  /** Cộng tiến độ cho người chơi (có lưu). */
+  grant(user, add, opts) {
+    if (!user || user.isAdmin) return null;
+    const p = this.profileOf(user);
+    const r = addProgress(p, add, opts);
+    this.saveProfile(p);
+    if (r.rankUp) console.log(`[arena] ${user.name} lên bậc ${ARENA_RANKS[r.rank].name}.`);
+    return r;
+  }
+
+  /** Binh khí phụ được dùng (đã mở khoá) cho người chơi `user` với lối `style`. */
+  secondFor(user, style, w) {
+    if (!user || user.isAdmin) return secondWeaponFor(style, w);
+    return allowedSecond(this.profileOf(user), style, w);
   }
 
   // ---------- bot riêng ----------
@@ -124,6 +212,59 @@ export class ArenaRooms {
       }
     }
     if (this.bots.size) console.log(`[arena] Đã nạp ${this.bots.size} bot riêng của người chơi.`);
+    const shelfDir = join(this.botsDir, 'shelf');
+    if (!existsSync(shelfDir)) return;
+    for (const name of readdirSync(shelfDir)) {
+      if (!name.endsWith('.json')) continue;
+      try {
+        const list = JSON.parse(readFileSync(join(shelfDir, name), 'utf8'));
+        if (Array.isArray(list) && list.length && list[0]?.ownerId !== undefined) this.shelves.set(String(list[0].ownerId), list.slice(0, SHELF_MAX));
+      } catch (err) {
+        console.warn(`[arena] Không đọc được tủ bot ${name}: ${err.message}`);
+      }
+    }
+  }
+
+  saveShelf(ownerId) {
+    if (!this.botsDir) return;
+    const dir = join(this.botsDir, 'shelf');
+    const file = join(dir, `${fileKey(ownerId)}.json`);
+    const list = this.shelves.get(String(ownerId)) || [];
+    try {
+      mkdirSync(dir, { recursive: true });
+      if (list.length) writeFileSync(file, JSON.stringify(list));
+      else if (existsSync(file)) unlinkSync(file);
+    } catch (err) {
+      console.warn(`[arena] Không lưu được tủ bot của #${ownerId}: ${err.message}`);
+    }
+  }
+
+  deleteBotFile(ownerId) {
+    if (!this.botsDir) return;
+    const file = join(this.botsDir, `${fileKey(ownerId)}.json`);
+    try { if (existsSync(file)) unlinkSync(file); } catch (err) { console.warn(`[arena] Không xoá được ${file}: ${err.message}`); }
+  }
+
+  /** Tóm tắt bot trong tủ (không có não). */
+  shelfOf(userId) {
+    return (this.shelves.get(String(userId)) || []).map((d, index) => ({
+      index, name: d.name, style: d.style, weapon2: d.weapon2 || null, lessonsUsed: d.lessonsUsed || 0, lessonLimit: d.lessonLimit || LESSON_LIMIT,
+      record: { wins: 0, losses: 0, draws: 0, ...(d.record || {}) }, profile: d.profile || null, createdAt: d.createdAt || null, shelvedAt: d.shelvedAt || null,
+    }));
+  }
+
+  /** Binh khí phụ thật sự của bot (chủ chưa mở khoá binh khí đã chọn thì dùng binh khí khác đã mở). */
+  botSecond(e) {
+    return this.secondFor({ id: e.rec.ownerId, name: e.rec.ownerName }, e.rec.style, e.rec.weapon2);
+  }
+
+  /** Chiêu đã mở của bot: theo bậc của chủ. */
+  botUnlocks(e) {
+    return this.rankInfo({ id: e.rec.ownerId, name: e.rec.ownerName }).unlocks;
+  }
+
+  summaryOf(e) {
+    return { ...botSummary(e.rec, { busy: this.busyInfo(e) }), weapon2Used: this.botSecond(e), unlocks: this.botUnlocks(e) };
   }
 
   saveBot(entry) {
@@ -140,10 +281,14 @@ export class ArenaRooms {
     return this.bots.get(String(userId)) || null;
   }
 
-  /** Bot của mình (GET /api/arena/bot). */
+  /**
+   * Bot của mình (GET /api/arena/bot): { bot, shelf, shelfMax }.
+   *   bot.weapon2: binh khí phụ đã chọn (null = mặc định), bot.weapon2Used: binh khí phụ thật sự dùng (đã mở khoá),
+   *   bot.unlocks: chiêu bot được dùng (theo bậc của chủ). shelf: các bot đã cất [{ index, name, style, weapon2, ... }].
+   */
   myBotInfo(user) {
     const e = this.botOf(user.id);
-    return { bot: e ? botSummary(e.rec, { busy: this.busyInfo(e) }) : null };
+    return { bot: e ? this.summaryOf(e) : null, shelf: this.shelfOf(user.id), shelfMax: SHELF_MAX };
   }
 
   busyInfo(e) {
@@ -157,20 +302,88 @@ export class ArenaRooms {
       .filter(e => e.brain)
       .map(e => {
         const s = botSummary(e.rec);
-        return { ownerId: s.ownerId, ownerName: s.ownerName, name: s.name, style: s.style, lessonsUsed: s.lessonsUsed, record: s.record, profile: s.profile, focusCount: s.focusCount };
+        return { ownerId: s.ownerId, ownerName: s.ownerName, name: s.name, style: s.style, weapon2: this.botSecond(e), lessonsUsed: s.lessonsUsed, record: s.record, profile: s.profile, focusCount: s.focusCount };
       })
       .sort((a, b) => b.lessonsUsed - a.lessonsUsed || b.record.wins - a.record.wins);
   }
 
-  /** Tạo bot (POST /api/arena/bot/create { style, name }). Não ban đầu làm dần ở nền. */
-  createBot(user, { style, name } = {}) {
+  /** Tạo bot (POST /api/arena/bot/create { style, name, weapon2? }). Não ban đầu làm dần ở nền. */
+  createBot(user, { style, name, weapon2 } = {}) {
     if (user.isAdmin) return { ok: false, error: 'Tài khoản quản trị không có bot.' };
-    if (this.botOf(user.id)) return { ok: false, error: 'Bạn đã có bot. Muốn đổi lối đánh thì làm lại bot từ đầu.' };
-    const rec = newBotRecord({ ownerId: user.id, ownerName: user.name, style: pickStyle(style), name });
+    if (this.botOf(user.id)) return { ok: false, error: 'Bạn đã có bot. Cất bot này vào tủ (hoặc làm lại) rồi mới tạo bot mới.' };
+    const st = pickStyle(style);
+    const w2 = WEAPONS[weapon2] && weapon2 !== st ? weapon2 : null;
+    if (w2 && !weaponUnlocked(this.profileOf(user), w2)) return { ok: false, error: `${WEAPONS[w2].name} chưa mở khoá. ${WEAPON_LOCKS[w2]?.hint || ''}`.trim() };
+    const rec = newBotRecord({ ownerId: user.id, ownerName: user.name, style: st, name, weapon2: w2 });
     const entry = { rec, brain: null, busy: { mode: 'create' }, job: null };
     this.bots.set(rec.ownerId, entry);
     this.rebuildBrain(entry, `${user.name} có bot mới "${rec.name}" (${STYLES[rec.style].name})`);
-    return { ok: true, bot: botSummary(rec, { busy: this.busyInfo(entry) }) };
+    return { ok: true, bot: this.summaryOf(entry) };
+  }
+
+  /** Chọn binh khí phụ cho bot (POST /api/arena/bot/weapon { weapon2 }; null = mặc định của lối). */
+  setBotWeapon(user, weapon2) {
+    const e = this.botOf(user.id);
+    if (!e) return { ok: false, error: 'Bạn chưa có bot.' };
+    if (weapon2 !== null && weapon2 !== undefined && weapon2 !== '') {
+      if (!WEAPONS[weapon2] || weapon2 === e.rec.style) return { ok: false, error: 'Binh khí phụ không hợp lệ (phải khác binh khí chính).' };
+      if (!weaponUnlocked(this.profileOf(user), weapon2)) return { ok: false, error: `${WEAPONS[weapon2].name} chưa mở khoá. ${WEAPON_LOCKS[weapon2]?.hint || ''}`.trim() };
+      e.rec.weapon2 = weapon2;
+    } else {
+      e.rec.weapon2 = null;
+    }
+    e.rec.updatedAt = new Date().toISOString();
+    this.saveBot(e);
+    return { ok: true, bot: this.summaryOf(e) };
+  }
+
+  /** Cất bot đang dùng vào tủ (POST /api/arena/bot/shelve) để tạo bot mới. Tủ đầy thì báo lỗi. */
+  shelveBot(user) {
+    const e = this.botOf(user.id);
+    if (!e) return { ok: false, error: 'Bạn chưa có bot.' };
+    if (e.busy || !e.brain) return { ok: false, error: 'Bot đang bận (đang tạo hoặc đang tập), chờ xong đã.' };
+    const list = this.shelves.get(e.rec.ownerId) || [];
+    if (list.length >= SHELF_MAX) return { ok: false, error: `Tủ bot đã đầy (${SHELF_MAX}). Bỏ bớt một bot trong tủ trước.` };
+    list.push({ ...saveBotRecord(e.rec, e.brain), shelvedAt: new Date().toISOString() });
+    this.shelves.set(e.rec.ownerId, list);
+    this.saveShelf(e.rec.ownerId);
+    this.bots.delete(e.rec.ownerId);
+    this.deleteBotFile(e.rec.ownerId);
+    return { ok: true, bot: null, shelf: this.shelfOf(user.id) };
+  }
+
+  /** Lấy bot số `index` trong tủ ra dùng (POST /api/arena/bot/restore { index }). Đang có bot thì bot đó vào tủ thế chỗ. */
+  restoreBot(user, index) {
+    const id = String(user.id);
+    const list = this.shelves.get(id) || [];
+    const i = Number(index);
+    if (!Number.isInteger(i) || i < 0 || i >= list.length) return { ok: false, error: 'Không có bot này trong tủ.' };
+    const cur = this.botOf(id);
+    if (cur && (cur.busy || !cur.brain)) return { ok: false, error: 'Bot đang dùng đang bận, chờ xong đã.' };
+    const got = loadBotRecord(list[i]);
+    if (!got) return { ok: false, error: 'Bot này bị hỏng, không lấy ra được.' };
+    list.splice(i, 1);
+    if (cur) list.push({ ...saveBotRecord(cur.rec, cur.brain), shelvedAt: new Date().toISOString() });
+    delete got.rec.shelvedAt;
+    this.shelves.set(id, list);
+    const entry = { rec: got.rec, brain: got.brain, busy: null, job: null };
+    this.bots.set(id, entry);
+    if (got.upgraded) this.rebuildBrain(entry, `nâng cấp não cho bot "${got.rec.name}" lấy từ tủ`);
+    else this.saveBot(entry);
+    this.saveShelf(id);
+    return { ok: true, bot: this.summaryOf(entry), shelf: this.shelfOf(id) };
+  }
+
+  /** Bỏ hẳn bot số `index` trong tủ (POST /api/arena/bot/discard { index }). */
+  discardShelf(user, index) {
+    const id = String(user.id);
+    const list = this.shelves.get(id) || [];
+    const i = Number(index);
+    if (!Number.isInteger(i) || i < 0 || i >= list.length) return { ok: false, error: 'Không có bot này trong tủ.' };
+    list.splice(i, 1);
+    this.shelves.set(id, list);
+    this.saveShelf(id);
+    return { ok: true, shelf: this.shelfOf(id) };
   }
 
   /** Làm não ban đầu cho bot (bot mới, hoặc bot cũ cần nâng cấp não) ở nền. */
@@ -194,7 +407,7 @@ export class ArenaRooms {
     e.rec.name = cleanBotName(name, e.rec.name);
     e.rec.updatedAt = new Date().toISOString();
     this.saveBot(e);
-    return { ok: true, bot: botSummary(e.rec, { busy: this.busyInfo(e) }) };
+    return { ok: true, bot: this.summaryOf(e) };
   }
 
   /** Xoá bot để làm lại từ đầu (lấy lại đủ lượt học). */
@@ -203,10 +416,7 @@ export class ArenaRooms {
     if (!e) return { ok: true };
     if (e.busy) return { ok: false, error: 'Bot đang tập, chờ xong đã.' };
     this.bots.delete(e.rec.ownerId);
-    if (this.botsDir) {
-      const file = join(this.botsDir, `${fileKey(e.rec.ownerId)}.json`);
-      try { if (existsSync(file)) unlinkSync(file); } catch (err) { console.warn(`[arena] Không xoá được ${file}: ${err.message}`); }
-    }
+    this.deleteBotFile(e.rec.ownerId);
     return { ok: true };
   }
 
@@ -215,29 +425,37 @@ export class ArenaRooms {
     const e = this.botOf(user.id);
     if (!e) return { error: 'Bạn chưa có bot. Tạo bot trước đã.' };
     if (e.busy || !e.brain) return { error: 'Bot đang bận (đang tạo hoặc đang tập).' };
-    if (lessonsLeft(e.rec) <= 0) return { error: `Bot đã học hết ${e.rec.lessonLimit} buổi. Muốn dạy lại thì làm lại bot từ đầu.` };
+    if (lessonsLeft(e.rec) <= 0) return { error: `Bot đã học hết ${e.rec.lessonLimit} buổi. Cất bot vào tủ rồi tạo bot mới để dạy tiếp.` };
     return { entry: e };
   }
 
-  /** Tự luyện (POST /api/arena/bot/drill { foeStyle, map, focus }): bot tự đánh DRILL_MATCHES trận ở nền. */
-  startDrill(user, { foeStyle, map, focus } = {}) {
+  /**
+   * Tự luyện (POST /api/arena/bot/drill { foeStyle, map, focus, count }): bot tự đánh count × DRILL_MATCHES trận ở nền,
+   * tốn `count` buổi (1 … DRILL_BATCH_MAX, không quá số buổi còn lại).
+   */
+  startDrill(user, { foeStyle, map, focus, count = 1 } = {}) {
     const r = this.lessonReady(user);
     if (r.error) return { ok: false, error: r.error };
     const e = r.entry;
+    const n = Math.max(1, Math.min(DRILL_BATCH_MAX, lessonsLeft(e.rec), Math.floor(Number(count)) || 1));
     const fc = pickFocus(focus);
     const fs = STYLES[foeStyle] ? foeStyle : null;
     const brain = lessonBrain(e.brain);
-    e.busy = { mode: 'drill', focus: fc, foeStyle: fs };
-    e.job = createDrillJob(brain, e.rec.style, { foeStyle: fs, map: ARENA_MAPS[map] ? map : null, focus: fc, seed: (Math.random() * 1e6) | 0 });
+    e.busy = { mode: 'drill', focus: fc, foeStyle: fs, count: n };
+    e.job = createDrillJob(brain, e.rec.style, {
+      foeStyle: fs, map: ARENA_MAPS[map] ? map : null, focus: fc, seed: (Math.random() * 1e6) | 0,
+      matches: DRILL_MATCHES * n, weapon2: this.botSecond(e), unlocks: this.botUnlocks(e),
+    });
     this.addJob(e.job, result => {
       e.brain = brain;
       e.job = null;
       e.busy = null;
-      recordLesson(e.rec, { mode: 'drill', focus: fc, foeStyle: fs, result });
+      recordLesson(e.rec, { mode: 'drill', focus: fc, foeStyle: fs, result, count: n });
       e.rec.profile = profileBot(brain, e.rec.style);
       this.saveBot(e);
+      this.grant({ id: e.rec.ownerId, name: e.rec.ownerName }, { lessons: n, drills: 1 });
     });
-    return { ok: true, bot: botSummary(e.rec, { busy: this.busyInfo(e) }) };
+    return { ok: true, count: n, bot: this.summaryOf(e) };
   }
 
   addJob(job, done) {
@@ -276,7 +494,7 @@ export class ArenaRooms {
     this.timers.push(
       setInterval(() => this.tick(), TICK_MS),
       setInterval(() => this.broadcastAll(), STATE_MS),
-      setInterval(() => this.runJobs(), JOB_MS),
+      setInterval(() => this.runJobs([...this.matches].some(m => !m.state.finished) ? JOB_BUDGET_MS : JOB_BUDGET_IDLE_MS), JOB_MS),
     );
   }
 
@@ -317,11 +535,12 @@ export class ArenaRooms {
       e.busy = { mode: hello.lesson, focus };
       if (hello.lesson === 'copy') {
         // Mình đánh bằng lối của bot; đối thủ là máy (não chung) lối botStyle.
+        // Cầm đúng binh khí phụ của bot để bot học được cả lúc đổi binh khí.
         const foeStyle = STYLES[hello.botStyle] ? hello.botStyle : randomStyle();
-        return this.createMatch([{ socket, user, style: e.rec.style, weapon2 }, { bot: true, style: foeStyle }], map, null,
+        return this.createMatch([{ socket, user, style: e.rec.style, weapon2: this.botSecond(e) }, { bot: true, style: foeStyle }], map, null,
           { mode: 'copy', focus, foeStyle, ownerId: e.rec.ownerId, brain });
       }
-      const bot = { bot: true, style: e.rec.style, brain, learn: true, rewardWeights: rewardWeightsOf(focus), name: e.rec.name };
+      const bot = { bot: true, style: e.rec.style, brain, learn: true, rewardWeights: rewardWeightsOf(focus), name: e.rec.name, entry: e };
       return this.createMatch([{ socket, user, style, weapon2 }, bot], map, null, { mode: 'spar', focus, foeStyle: style, ownerId: e.rec.ownerId, brain });
     }
 
@@ -331,7 +550,7 @@ export class ArenaRooms {
         const e = this.botOf(hello.botOwner);
         if (!e || !e.brain) return this.send(socket, { t: 'error', message: 'Không tìm thấy bot này (hoặc bot đang được tạo).' });
         const own = e.rec.ownerId === String(user.id);
-        return this.createMatch([me, { bot: true, style: e.rec.style, brain: e.brain, name: e.rec.name, ownerId: own ? null : e.rec.ownerId }], map);
+        return this.createMatch([me, { bot: true, style: e.rec.style, brain: e.brain, name: e.rec.name, ownerId: own ? null : e.rec.ownerId, entry: e }], map);
       }
       const botStyle = STYLES[hello.botStyle] ? hello.botStyle : randomStyle();
       return this.createMatch([me, { bot: true, style: botStyle }], map);
@@ -356,8 +575,10 @@ export class ArenaRooms {
   }
 
   /**
-   * sides[i]: người { socket, user, style } hoặc máy { bot: true, style, brain?, learn?, rewardWeights?, name?, ownerId? }
-   * (brain: bot riêng của người chơi; không có thì dùng não chung của lối đánh; ownerId: ghi thắng thua cho bot đó).
+   * sides[i]: người { socket, user, style, weapon2? } hoặc máy { bot: true, style, brain?, learn?, rewardWeights?, name?, ownerId?, entry? }
+   * (brain: bot riêng của người chơi; không có thì dùng não chung của lối đánh; ownerId: ghi thắng thua cho bot đó;
+   * entry: bot riêng, để lấy binh khí phụ và chiêu đã mở theo bậc của chủ bot).
+   * Chiêu đã mở / binh khí phụ: người theo bậc của mình; bot riêng theo bậc của chủ; máy chung theo bậc của người đối diện.
    * lesson: buổi tập { mode, focus, foeStyle, ownerId, brain } (người chơi là phía có socket).
    */
   createMatch(sides, map, code = null, lesson = null) {
@@ -366,10 +587,25 @@ export class ArenaRooms {
       lesson.side = sides.findIndex(s => s.socket);
       if (lesson.mode === 'copy') lesson.recorder = createTeachRecorder(lesson.side);
     }
+    const setup = sides.map(s => {
+      if (!s.bot) {
+        const r = this.rankInfo(s.user);
+        return { rank: r.rank, unlocks: r.unlocks, weapon2: this.secondFor(s.user, s.style, s.weapon2) };
+      }
+      if (s.entry) return { rank: null, unlocks: this.botUnlocks(s.entry), weapon2: this.botSecond(s.entry) };
+      return null;
+    });
+    setup.forEach((x, k) => {
+      if (x) return;
+      const other = setup[1 - k];
+      setup[k] = { rank: null, unlocks: other ? other.unlocks : undefined, weapon2: null };
+    });
     const state = createArena({
       map,
       seed: (Math.random() * 2 ** 32) >>> 0,
-      players: sides.map(s => ({ name: s.bot ? s.name || `Máy (${STYLES[s.style].name})` : s.user.name, style: s.style, weapon2: s.weapon2 || null, bot: Boolean(s.bot) })),
+      players: sides.map((s, k) => ({
+        name: s.bot ? s.name || `Máy (${STYLES[s.style].name})` : s.user.name, style: s.style, bot: Boolean(s.bot), ...setup[k],
+      })),
     });
     const match = { id: this.nextId++, code: code || this.genCode(), state, sides, ctls: [null, null], finishedAt: 0, sentEventId: 0, lastTick: performance.now(), lesson };
     sides.forEach((s, side) => { if (s.bot) this.setAuto(match, side, true); });
@@ -505,9 +741,10 @@ export class ArenaRooms {
     this.broadcast(match);
     const lesson = match.lesson ? this.finishLesson(match) : null;
     this.recordBotResult(match);
+    const progress = this.grantMatch(match, lesson);
     match.sides.forEach((side, k) => {
       if (!side.socket) return;
-      this.send(side.socket, { t: 'finished', winner: s.winner, reason: s.reason, you: k, stats: s.fighters.map(f => ({ name: f.name, style: f.style, relics: f.relics, ...f.stats })), lesson });
+      this.send(side.socket, { t: 'finished', winner: s.winner, reason: s.reason, you: k, stats: s.fighters.map(f => ({ name: f.name, style: f.style, relics: f.relics, ...f.stats })), lesson, progress: progress[k] });
     });
     const label = s.winner === 'draw' ? 'hoà' : `${s.fighters[s.winner].name} thắng`;
     console.log(`[arena] Trận #${match.id} xong: ${label} (${s.reason}).`);
@@ -524,6 +761,22 @@ export class ArenaRooms {
       else if (s.winner === 'draw') e.rec.record.draws += 1;
       else e.rec.record.losses += 1;
       this.saveBot(e);
+      if (s.winner === k) this.grant({ id: e.rec.ownerId, name: e.rec.ownerName }, { botWins: 1 });
+    });
+  }
+
+  /**
+   * Cộng kinh nghiệm / số liệu / nhiệm vụ / thành tựu cho người chơi sau trận (trận phải dài ít nhất MIN_XP_SECONDS).
+   * Buổi tập Dạy theo tay / Đấu tập được tính như một trận, cộng thêm 1 buổi dạy bot nếu buổi tập được tính.
+   * Trả về [progress phía 0, progress phía 1] (null: không tính).
+   */
+  grantMatch(match, lesson) {
+    const s = match.state;
+    return match.sides.map((side, k) => {
+      if (side.bot || !side.user || s.time < MIN_XP_SECONDS) return null;
+      const add = matchStats(s, k);
+      if (lesson?.counted) add.lessons = 1;
+      return this.grant(side.user, add, { xp: matchXp(s, k) });
     });
   }
 

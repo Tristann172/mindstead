@@ -11,6 +11,14 @@ Chế độ đánh nhau nhịp nhanh, 1–3 phút một trận. Người dùng c
 - Mỗi người có thể lực 100: ra đòn, né, đỡ đòn đều tốn. Hết thể lực khi đang đỡ thì bị phá thế, choáng 0,7 giây.
 - **Gượng dậy**: khi đối thủ đang giữ đủ 7 cổ vật, mình chạy nhanh hơn 15% (trường `rally` của mỗi đấu sĩ trong state).
 
+## Bản đơn giản, bậc, thành tựu, nhiệm vụ, tủ bot (11/12/2026, người dùng yêu cầu ở #202)
+Đè lên mục "Hệ võ hiệp" bên dưới:
+- **Đã bỏ** Thế / vỡ thế / Kết liễu và "chuyển binh liên chiêu". Đổi binh khí chỉ lúc rảnh hoặc đang đỡ. Gạt đòn: người đánh khựng 0,45 giây (Kiếm 0,7). Thái Cực Chưởng: 12 sát thương, choáng 0,9 giây. Trường `poise` / `broken` / `swapBonus` vẫn gửi cho client nhưng luôn đầy / 0 / false.
+- **Bậc Đấu Trường** (`shared/arena-progress.mjs`, kinh nghiệm: thắng 25, hoà 12, thua 8, trận phải ≥ 20 giây): Tân binh 0 (đòn cơ bản) → Võ sinh 60 (mở Võ học) → Hiệp khách 200 (mang binh khí phụ, đổi binh khí) → Cao thủ 450 (mở Khí công) → Tông sư 900 (danh hiệu). Chiêu chưa mở: `canDo` = false, não máy cũng không chọn. Bot riêng theo bậc của chủ; máy chung theo bậc của người đối diện.
+- **Binh khí khoá**: Song đao (Lành nghề ở Làng chính, hoặc thắng 10 trận), Thương (chuyển sinh / Thợ cả ở Làng chính, hoặc lên Cao thủ). Chưa mở thì máy chủ tự đổi sang binh khí đã mở.
+- **Thành tựu** (12 cái, có thưởng kinh nghiệm) và **nhiệm vụ ngày** (3 nhiệm vụ / ngày lấy từ 9 mẫu, cố định theo người + ngày UTC). API `GET /api/arena/me`; tin `finished` có `progress`.
+- **Bot**: chọn binh khí phụ (`POST /api/arena/bot/weapon`), tự luyện gộp 1–10 buổi (`count` trong `/drill`, trận tự luyện 75 giây), tủ cất tối đa 5 bot (`/shelve`, `/restore { index }`, `/discard { index }`). Hồ sơ lưu ở `data/arena-players/`, tủ ở `data/arena-bots/shelf/`.
+
 ## Hệ võ hiệp (12/2026, người dùng yêu cầu ở #181: đánh kiểu game võ hiệp, có hệ võ học và binh khí)
 - **Hai binh khí**: binh khí chính = lối đánh (quyết định máu, giáp, não máy); binh khí phụ chọn tự do (`weapon2` trong tin hello, mặc định: Đấm bốc → Song đao, Vật → Thương, Kiếm → Thương, Cung → Song đao). Phím đổi binh khí (`act: 'swap'`, hồi 1 giây). Đổi lúc đang hồi đòn thì huỷ thời gian hồi; đổi giữa chuỗi đòn nhẹ thì đòn kế tiếp ×1,3 sát thương, ×1,5 phá thế ("chuyển binh liên chiêu").
 - **Chuỗi đòn nhẹ**: mỗi binh khí một nhịp (`chain`), cú cuối mạnh nhất (Song đao 4 cú, cú cuối ×1,8).

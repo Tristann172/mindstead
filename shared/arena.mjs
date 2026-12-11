@@ -10,18 +10,17 @@
 // - Hết giờ: ai giữ nhiều cổ vật hơn thắng; bằng nhau thì ai hạ đối thủ nhiều lần hơn; vẫn bằng thì ai còn nhiều máu (%) hơn;
 //   vẫn bằng thì hoà.
 //
-// Hệ võ hiệp (12/2026):
-// - Mỗi người mang HAI binh khí (`weapons`): binh khí chính là lối đánh (`style`: quyết định máu, giáp, não máy) và một
-//   binh khí phụ. Bấm "đổi binh khí" (act 'swap') để đổi; đổi ngay khi đang hồi đòn thì huỷ thời gian hồi, và nếu đang trong
-//   chuỗi liên chiêu thì đòn kế tiếp mạnh hơn (SWAP_BONUS: "chuyển binh liên chiêu").
-// - Đòn nhẹ đánh liền thành chuỗi (`chain`): mỗi binh khí một nhịp, cú cuối chuỗi mạnh nhất.
-// - Mỗi binh khí có một chiêu VÕ HỌC (act 'skill', hồi chiêu riêng cho từng binh khí) và mọi người có chung một chiêu
-//   KHÍ CÔNG (act 'art': Thái Cực Chưởng, không đỡ được, phá thế rất mạnh).
-// - THẾ (`poise`, tối đa 100): bị đánh trúng hay đỡ đòn đều mất thế; bị gạt đòn mất nhiều thế. Hết thế thì VỠ THẾ:
-//   đứng choáng BREAK_STUN giây, đòn đầu tiên trúng lúc đó là KẾT LIỄU (×FINISHER_MULT sát thương, rơi 2 cổ vật).
-//   Một lúc không bị đánh thì thế hồi lại.
+// Hệ võ hiệp, bản ĐƠN GIẢN (11/12/2026, theo yêu cầu người chơi):
+// - Cơ bản ai cũng có: đòn nhẹ (đánh liền thành chuỗi `chain`, cú cuối mạnh nhất), đòn mạnh, né, đỡ / gạt đòn.
+// - Chiêu mở dần theo BẬC Đấu Trường (shared/arena-progress.mjs), lưu ở `unlocks` của từng đấu sĩ:
+//     skill — VÕ HỌC của binh khí (act 'skill', hồi chiêu riêng cho từng binh khí);
+//     swap  — mang binh khí phụ và đổi binh khí (act 'swap'; chỉ đổi lúc rảnh hoặc đang đỡ);
+//     art   — KHÍ CÔNG chung (act 'art': Thái Cực Chưởng, không đỡ được).
+//   Chưa mở thì nút đó không làm gì (canDo = false), não máy cũng không chọn được.
+// - Đã BỎ: thanh Thế / vỡ thế / kết liễu, và "chuyển binh liên chiêu". Các trường poise / broken / swapBonus vẫn gửi cho
+//   client (poise luôn đầy, broken luôn 0, swapBonus luôn false) để giao diện cũ không lỗi.
 // - GẠT ĐÒN (mọi binh khí): giơ đỡ ngay trước khi đòn cận chiến tới (DEFLECT_WINDOW giây đầu của thế đỡ) thì không mất máu,
-//   người đánh bị khựng và mất thế (đòn sáng vàng bị gạt mất nhiều thế hơn). Kiếm gạt rộng hơn và làm choáng lâu hơn.
+//   người đánh bị khựng. Kiếm gạt rộng hơn và làm choáng lâu hơn.
 // - Đòn sáng ĐỎ (`glow: 'red'`): không đỡ, không gạt được, phải né. Đòn sáng VÀNG (`glow: 'gold'`): đòn nặng, gạt được.
 //
 // Lối đánh / binh khí (WEAPONS): Đấm bốc, Vật, Kiếm, Cung (chọn làm binh khí chính, STYLES) + Song đao, Thương (chỉ làm
@@ -46,26 +45,22 @@ export const BACKPEDAL = 0.7; // đi lùi chỉ nhanh bằng chừng này lần 
 export const PRESS_BUFFER = 0.25; // bấm đòn khi đang bận thì đòn được giữ chờ trong chừng này giây
 export const BLOCK_ARC = 75; // độ: đỡ được đòn tới trong góc ±75° trước mặt
 export const RALLY_SPEED = 0.15; // đối thủ đang giữ đủ 7 cổ vật thì mình chạy nhanh hơn chừng này (để còn đuổi kịp)
-export const POISE_MAX = 100;
-export const POISE_REGEN = 22; // mỗi giây, sau POISE_DELAY giây không mất thế
-export const POISE_DELAY = 1.5;
-export const BREAK_STUN = 1.6; // vỡ thế: choáng chừng này giây
-export const FINISHER_MULT = 1.8; // Kết liễu: sát thương ×
+export const POISE_MAX = 100; // không còn dùng (đã bỏ hệ Thế), giữ để client cũ vẽ thanh đầy
 export const DEFLECT_WINDOW = 0.18; // gạt đòn: giây đầu của thế đỡ
-export const DEFLECT_STUN = 0.35; // người bị gạt khựng chừng này giây (Kiếm gạt: lâu hơn)
-export const DEFLECT_POISE = 30; // người bị gạt mất chừng này thế (đòn vàng: DEFLECT_POISE_GOLD)
-export const DEFLECT_POISE_GOLD = 50;
+export const DEFLECT_STUN = 0.45; // người bị gạt khựng chừng này giây (Kiếm gạt: lâu hơn)
 export const SWAP_CD = 1.0;
-export const SWAP_BONUS_T = 1.2; // đổi binh khí giữa chuỗi liên chiêu: đòn kế tiếp trong chừng này giây được tăng sức
-export const SWAP_BONUS = 1.3; // sát thương × (thế × 1,5)
 export const COMBO_WINDOW = 1.2;
+/** Chiêu mở theo bậc. Không truyền `unlocks` khi tạo trận (công cụ luyện, test cũ) thì mở hết. */
+export const UNLOCK_KEYS = ['skill', 'swap', 'art'];
+export const ALL_UNLOCKED = Object.freeze({ skill: true, swap: true, art: true });
+export const cleanUnlocks = u => (u && typeof u === 'object' ? Object.fromEntries(UNLOCK_KEYS.map(k => [k, Boolean(u[k])])) : { ...ALL_UNLOCKED });
 export const ACTS = ['light', 'heavy', 'dodge', 'skill', 'art', 'swap'];
 const MAX_EVENTS = 60;
 
 // Mỗi binh khí: máu / tốc độ / giáp / tỉ lệ đỡ chặn, đòn nhẹ (chuỗi `chain`), đòn mạnh, né, chiêu võ học `skill`.
 // Trường của đòn: range, arc (độ), windup, recover, cd, dmg, stamina, hitstun, knock; tuỳ chọn: ranged/speed (bắn),
 // shots/spread (bắn nhiều mũi), dash (lao tới khi vung), hits/interval (đánh nhiều nhát), unblockable (đỏ), armored
-// (đang vung không bị đòn nhẹ cắt), drops (rơi cổ vật), poise (mất thế; mặc định dmg × 1,5).
+// (đang vung không bị đòn nhẹ cắt), drops (rơi cổ vật), poise (không còn dùng).
 export const STYLES = {
   boxer: {
     id: 'boxer', icon: '🥊', name: 'Đấm bốc',
@@ -142,8 +137,8 @@ export const SIDE_WEAPONS = {
 export const WEAPONS = { ...STYLES, ...SIDE_WEAPONS };
 export const WEAPON_IDS = Object.keys(WEAPONS);
 
-/** Khí công: chiêu chung của mọi người. Không đỡ / gạt được (đỏ), phá thế rất mạnh. */
-export const ART = { name: 'Thái Cực Chưởng', icon: '☯️', range: 2.6, arc: 100, windup: 0.4, recover: 0.4, cd: 14, dmg: 8, stamina: 20, hitstun: 0.5, knock: 3.0, poise: 55, unblockable: true };
+/** Khí công: chiêu chung của mọi người. Không đỡ / gạt được (đỏ), choáng lâu và hất văng. */
+export const ART = { name: 'Thái Cực Chưởng', icon: '☯️', range: 2.6, arc: 100, windup: 0.4, recover: 0.4, cd: 14, dmg: 12, stamina: 20, hitstun: 0.9, knock: 3.5, unblockable: true };
 
 /** Binh khí phụ hợp lệ cho lối `style` (khác binh khí chính), không hợp lệ thì lấy mặc định của lối. */
 export const secondWeaponFor = (style, w) => (WEAPONS[w] && w !== style ? w : STYLES[style].second);
@@ -211,10 +206,11 @@ function newFighter(side, p, map) {
   const weapons = [style, secondWeaponFor(style, p.weapon2)];
   return {
     id: side, side, name: String(p.name || `Đấu sĩ ${side + 1}`).slice(0, 24), style, bot: Boolean(p.bot),
+    unlocks: cleanUnlocks(p.unlocks), rank: Number.isInteger(p.rank) ? p.rank : null,
     weapons, weapon: style, skillCd: { [weapons[0]]: 0, [weapons[1]]: 0 },
     x: sp.x, z: sp.z, face: angleTo(sp, { x: 0, z: 0 }),
     hp: S.hp, maxHp: S.hp, stamina: STAMINA_MAX, relics: 0, holdT: 0,
-    poise: POISE_MAX, poiseT: 0, broken: 0, swapBonus: 0,
+    poise: POISE_MAX, broken: 0, swapBonus: 0,
     act: null, cd: freshCd(), invuln: SPAWN_SHIELD,
     ko: false, respawn: 0, combo: 0, comboT: 0,
     input: { mx: 0, mz: 0, block: false }, want: null, auto: false,
@@ -223,7 +219,7 @@ function newFighter(side, p, map) {
 }
 
 /**
- * Tạo trận. opts.players: [{ name, style, weapon2?, bot }] × 2; opts.map: id bản đồ; opts.seed;
+ * Tạo trận. opts.players: [{ name, style, weapon2?, bot, unlocks?: { skill, swap, art }, rank? }] × 2; opts.map: id bản đồ; opts.seed;
  * opts.matchSeconds / holdSeconds: đè thời lượng (dùng cho test / luyện nhanh).
  */
 export function createArena(opts = {}) {
@@ -279,11 +275,11 @@ export function moveFor(state, f, kind) {
   return { ...W[kind], kind };
 }
 
-/** Đổi binh khí được không: hết hồi, không gục, đang rảnh / đỡ / hồi đòn (đổi lúc hồi đòn thì huỷ thời gian hồi). */
+/** Đổi binh khí được không: đã mở, hết hồi, không gục, đang rảnh hoặc đang đỡ. */
 export function canSwap(f) {
-  if (f.ko || f.cd.swap > 0) return false;
+  if (f.ko || !f.unlocks.swap || f.cd.swap > 0) return false;
   const a = f.act;
-  return !a || a.kind === 'block' || (ATTACKS.has(a.kind) && a.phase === 'recover');
+  return !a || a.kind === 'block';
 }
 
 /** Ra được đòn / né / đổi binh khí lúc này không (đủ hồi chiêu và thể lực). */
@@ -291,6 +287,7 @@ export function canDo(state, f, act) {
   if (f.ko) return false;
   if (act === 'swap') return canSwap(f);
   if (act === 'dodge') return f.cd.dodge <= 0 && f.stamina >= weaponOf(f).dodge.stamina;
+  if ((act === 'skill' || act === 'art') && !f.unlocks[act]) return false;
   const m = moveFor(state, f, act);
   const cd = act === 'skill' ? f.skillCd[f.weapon] || 0 : f.cd[act];
   return cd <= 0 && f.stamina >= m.stamina;
@@ -328,14 +325,12 @@ export function applyArenaInput(state, side, input) {
 function doSwap(state, f) {
   if (!canSwap(f)) return false;
   const next = f.weapons[f.weapons[0] === f.weapon ? 1 : 0];
-  const cancel = Boolean(f.act && f.act.kind !== 'block');
-  const combo = f.comboT > 0;
   f.weapon = next;
   f.cd.swap = SWAP_CD;
-  if (cancel) f.act = null;
-  if (combo) { f.swapBonus = SWAP_BONUS_T; f.comboT = COMBO_WINDOW; }
+  f.combo = 0;
+  f.comboT = 0;
   f.stats.swaps += 1;
-  emit(state, 'swap', { who: f.id, weapon: next, combo, x: r2(f.x), z: r2(f.z) });
+  emit(state, 'swap', { who: f.id, weapon: next, combo: false, x: r2(f.x), z: r2(f.z) });
   return true;
 }
 
@@ -371,8 +366,6 @@ function startAct(state, f, kind) {
 function resolveAttack(state, f, a) {
   const foe = foeOf(state, f);
   const { move } = a;
-  const bonus = f.swapBonus > 0;
-  if (bonus) f.swapBonus = 0;
   if (move.ranged) {
     const n = move.shots || 1;
     for (let i = 0; i < n; i++) {
@@ -380,7 +373,7 @@ function resolveAttack(state, f, a) {
       const sx = Math.sin(ang), sz = Math.cos(ang);
       state.projectiles.push({
         id: state.nextProjId++, owner: f.id, x: f.x + sx * 0.8, z: f.z + sz * 0.8,
-        vx: sx * move.speed, vz: sz * move.speed, life: move.range / move.speed, move, kind: a.kind, bonus, weapon: a.weapon,
+        vx: sx * move.speed, vz: sz * move.speed, life: move.range / move.speed, move, kind: a.kind, weapon: a.weapon,
       });
     }
     emit(state, 'shot', { who: f.id, heavy: a.kind === 'heavy', skill: a.kind === 'skill', weapon: a.weapon, n, x: r2(f.x), z: r2(f.z) });
@@ -388,7 +381,7 @@ function resolveAttack(state, f, a) {
   }
   const inReach = !foe.ko && dist(f, foe) <= move.range + FIGHTER_R && angleDiff(angleTo(f, foe), f.face) <= (move.arc / 2) * DEG;
   if (!inReach) { emit(state, 'whiff', { who: f.id, move: move.kind, x: r2(f.x), z: r2(f.z) }); return; }
-  applyHit(state, f, foe, move, a.kind, f, bonus);
+  applyHit(state, f, foe, move, a.kind, f);
 }
 
 function stun(f, t) {
@@ -404,29 +397,13 @@ function pushAway(state, f, fromX, fromZ, amount) {
   keepInside(state, f);
 }
 
-/** f mất `amount` thế; hết thế thì vỡ thế (trả về true). */
-function losePoise(state, f, amount, by, cause) {
-  if (f.ko || f.broken > 0 || amount <= 0) return false;
-  f.poise -= amount;
-  f.poiseT = 0;
-  if (f.poise > 0) return false;
-  f.poise = 0;
-  f.broken = BREAK_STUN;
-  f.want = null;
-  stun(f, BREAK_STUN);
-  f.stats.breaks += 1;
-  emit(state, cause === 'block' ? 'guardbreak' : 'posturebreak', { who: f.id, by: by.id, x: r2(f.x), z: r2(f.z) });
-  return true;
-}
-
-function applyHit(state, att, def, move, kind, from, bonus = false) {
+function applyHit(state, att, def, move, kind, from) {
   if (def.ko || state.finished) return;
   if (isInvuln(def)) { emit(state, 'evade', { who: def.id, by: att.id, x: r2(def.x), z: r2(def.z) }); return; }
   const WD = weaponOf(def);
   const SD = STYLES[def.style];
   const WA = WEAPONS[kind === 'art' ? att.weapon : move.weapon || att.weapon] || weaponOf(att);
   let dmg = move.dmg;
-  let poise = move.poise ?? move.dmg * 1.5;
   let combo = false;
   if (kind === 'light' && WA.chain) {
     att.combo = att.comboT > 0 ? att.combo + 1 : 1;
@@ -435,16 +412,15 @@ function applyHit(state, att, def, move, kind, from, bonus = false) {
     dmg *= mult;
     combo = mult >= 1.4;
   }
-  if (bonus) { dmg *= SWAP_BONUS; poise *= 1.5; }
   const glow = glowOf(move, kind);
   const facing = angleDiff(def.face, angleTo(def, from)) <= BLOCK_ARC * DEG;
   if (def.act?.kind === 'block' && facing && !move.unblockable) {
     const window = WD.parry?.window ?? DEFLECT_WINDOW;
     if (!move.ranged && def.act.age <= window) {
-      // Gạt đòn: không mất máu, người đánh khựng lại và mất thế.
+      // Gạt đòn: không mất máu, người đánh khựng lại.
       def.stats.parries += 1;
       emit(state, 'parry', { who: def.id, by: att.id, gold: glow === 'gold', x: r2(def.x), z: r2(def.z) });
-      if (!losePoise(state, att, glow === 'gold' ? DEFLECT_POISE_GOLD : DEFLECT_POISE, def, 'parry')) stun(att, WD.parry?.stun ?? DEFLECT_STUN);
+      stun(att, WD.parry?.stun ?? DEFLECT_STUN);
       return;
     }
     const chip = dmg * (1 - WD.block) * (1 - SD.armor);
@@ -452,13 +428,11 @@ function applyHit(state, att, def, move, kind, from, bonus = false) {
     def.stats.taken += chip;
     att.stats.dealt += chip;
     def.stats.blocks += 1;
-    if (!losePoise(state, def, poise, att, 'block')) emit(state, 'block', { who: def.id, by: att.id, x: r2(def.x), z: r2(def.z) });
+    emit(state, 'block', { who: def.id, by: att.id, x: r2(def.x), z: r2(def.z) });
     pushAway(state, def, from.x, from.z, move.knock * 0.3);
     if (def.hp <= 0) knockOut(state, def, att);
     return;
   }
-  const finisher = def.broken > 0;
-  if (finisher) { dmg *= FINISHER_MULT; def.broken = 0; def.poise = POISE_MAX; att.stats.finishers += 1; }
   dmg *= 1 - SD.armor;
   def.hp -= dmg;
   def.stats.taken += dmg;
@@ -467,17 +441,15 @@ function applyHit(state, att, def, move, kind, from, bonus = false) {
   // Đòn có "giáp" (Ôm quật, Thiết Sơn Kháo): đang lao vào thì bị đòn nhẹ vẫn không bị ngắt.
   const armored = def.act?.phase === 'windup' && def.act.move?.armored && kind === 'light';
   if (!armored) {
-    stun(def, finisher ? Math.max(0.8, move.hitstun) : move.hitstun);
-    pushAway(state, def, from.x, from.z, finisher ? Math.max(3, move.knock) : move.knock);
+    stun(def, move.hitstun);
+    pushAway(state, def, from.x, from.z, move.knock);
   }
   emit(state, move.unblockable && kind === 'heavy' ? 'throw' : 'hit', {
-    who: def.id, by: att.id, move: move.kind, name: move.name, dmg: Math.round(dmg * 10) / 10, combo, finisher, swap: bonus,
+    who: def.id, by: att.id, move: move.kind, name: move.name, dmg: Math.round(dmg * 10) / 10, combo, finisher: false, swap: false,
     heavy: kind === 'heavy', skill: kind === 'skill', art: kind === 'art', x: r2(def.x), z: r2(def.z),
   });
-  if (finisher) emit(state, 'finisher', { who: def.id, by: att.id, x: r2(def.x), z: r2(def.z) });
   if (def.hp <= 0) { knockOut(state, def, att); return; }
-  if (!finisher) losePoise(state, def, poise, att, 'hit');
-  const drops = finisher ? Math.max(2, move.drops || 0) : move.drops || (dmg >= DROP_DMG ? 1 : 0);
+  const drops = move.drops || (dmg >= DROP_DMG ? 1 : 0);
   if (drops) dropRelics(state, def, drops);
 }
 
@@ -488,7 +460,6 @@ function knockOut(state, f, by) {
   f.act = null;
   f.want = null;
   f.holdT = 0;
-  f.broken = 0;
   f.stats.deaths += 1;
   by.stats.kos += 1;
   emit(state, 'ko', { who: f.id, by: by.id, x: r2(f.x), z: r2(f.z) });
@@ -548,7 +519,6 @@ function respawn(state, f) {
   Object.assign(f, {
     x: sp.x, z: sp.z, face: angleTo(sp, { x: 0, z: 0 }), hp: S.hp, stamina: STAMINA_MAX, ko: false, respawn: 0,
     act: null, want: null, invuln: SPAWN_SHIELD, combo: 0, comboT: 0, cd: freshCd(),
-    poise: POISE_MAX, poiseT: 0, broken: 0, swapBonus: 0,
   });
   for (const w of f.weapons) f.skillCd[w] = 0;
   emit(state, 'respawn', { who: f.id, x: r2(f.x), z: r2(f.z) });
@@ -559,7 +529,6 @@ function tickFighter(state, f, dt) {
   for (const k of Object.keys(f.skillCd)) f.skillCd[k] = Math.max(0, f.skillCd[k] - dt);
   f.invuln = Math.max(0, f.invuln - dt);
   f.comboT = Math.max(0, f.comboT - dt);
-  f.swapBonus = Math.max(0, f.swapBonus - dt);
   if (f.want && (f.want.t -= dt) <= 0) f.want = null;
   if (f.ko) {
     f.respawn -= dt;
@@ -569,13 +538,6 @@ function tickFighter(state, f, dt) {
   const map = mapOf(state);
   const regenMult = f.act?.kind === 'block' ? 0.3 : f.act ? 0.5 : 1;
   f.stamina = Math.min(STAMINA_MAX, f.stamina + STAMINA_REGEN * map.staminaMult * regenMult * dt);
-  if (f.broken > 0) {
-    f.broken = Math.max(0, f.broken - dt);
-    if (f.broken === 0) { f.poise = POISE_MAX; f.poiseT = 0; }
-  } else {
-    f.poiseT += dt;
-    if (f.poiseT >= POISE_DELAY) f.poise = Math.min(POISE_MAX, f.poise + POISE_REGEN * dt);
-  }
 
   const a = f.act;
   if (a) {
@@ -596,7 +558,7 @@ function tickFighter(state, f, dt) {
     }
   }
   const cur = f.act;
-  if (!cur || cur.kind === 'block' || (f.want?.act === 'swap' && canSwap(f))) {
+  if (!cur || cur.kind === 'block') {
     if (f.want && startAct(state, f, f.want.act)) f.want = null;
     else if (!f.act && f.input.block) f.act = { kind: 'block', t: 0, age: 0 };
   }
@@ -666,7 +628,7 @@ function stepProjectiles(state, dt) {
       const target = state.fighters[1 - p.owner];
       if (!target.ko && Math.hypot(p.x - target.x, p.z - target.z) < FIGHTER_R + 0.3) {
         const len = Math.hypot(p.vx, p.vz) || 1;
-        applyHit(state, state.fighters[p.owner], target, { ...p.move, weapon: p.weapon }, p.kind, { x: target.x - (p.vx / len) * 5, z: target.z - (p.vz / len) * 5 }, p.bonus);
+        applyHit(state, state.fighters[p.owner], target, { ...p.move, weapon: p.weapon }, p.kind, { x: target.x - (p.vx / len) * 5, z: target.z - (p.vz / len) * 5 });
         gone = true;
       }
     }
@@ -742,15 +704,16 @@ const r2 = v => Math.round(v * 100) / 100;
 /**
  * Trạng thái gửi cho client (mỗi 0,1 giây). Đồ hoạ chỉ đọc.
  *   fighters[i]: { id, side, name, style (binh khí chính), weapon (binh khí đang cầm), weapons: [chính, phụ],
- *                  x, z, face, hp, maxHp, stamina, poise, poiseMax, broken (giây vỡ thế còn lại, 0 = không),
- *                  swapBonus (đòn kế tiếp được tăng sức vì vừa đổi binh khí giữa chuỗi), combo (số cú trong chuỗi đòn nhẹ),
+ *                  unlocks: { skill, swap, art } (chiêu đã mở theo bậc; chưa mở thì ẩn / làm mờ nút), rank (bậc, null = máy),
+ *                  x, z, face, hp, maxHp, stamina, poise / poiseMax / broken / swapBonus (KHÔNG CÒN DÙNG: luôn đầy / 0 / false),
+ *                  combo (số cú trong chuỗi đòn nhẹ),
  *                  relics, holdT, ko, respawn, invuln, auto, rally (đang được tăng tốc vì đối thủ giữ đủ 7 cổ vật),
  *                  act: null | { kind: 'light'|'heavy'|'skill'|'art'|'dodge'|'block'|'stun', move?: 'light'|'heavy'|'kick'|'skill'|'art',
  *                                phase?: 'windup'|'active'|'recover'|'dash', glow?: 'red'|'gold'|null, weapon?, t },
  *                  cd: { light, heavy, dodge, skill (của binh khí đang cầm), skillOther (của binh khí kia), art, swap }, stats }
  *   relics: [{ id, x, z }] cổ vật đang nằm trên sân
  *   projectiles: [{ id, owner, x, z, vx, vz, heavy, skill, weapon }] (Kiếm Khí: weapon 'sword', skill true)
- *   events: 60 sự kiện gần nhất (hit, block, parry, guardbreak, posturebreak, finisher, throw, ko, respawn, pickup, drop,
+ *   events: 60 sự kiện gần nhất (hit, block, parry, throw, ko, respawn, pickup, drop,
  *           shot, thud, whiff, dodge, evade, windup, skill, art, swap, end), mỗi cái có id tăng dần: client nhớ id đã vẽ.
  */
 export function arenaPublicState(state) {
@@ -763,9 +726,10 @@ export function arenaPublicState(state) {
       const other = f.weapons[f.weapons[0] === f.weapon ? 1 : 0];
       return {
         id: f.id, side: f.side, name: f.name, style: f.style, weapon: f.weapon, weapons: f.weapons.slice(), bot: f.bot, auto: f.auto,
+        unlocks: { ...f.unlocks }, rank: f.rank,
         x: r2(f.x), z: r2(f.z), face: r2(f.face),
         hp: Math.max(0, Math.round(f.hp)), maxHp: f.maxHp, stamina: Math.round(f.stamina),
-        poise: Math.round(f.poise), poiseMax: POISE_MAX, broken: r2(f.broken), swapBonus: f.swapBonus > 0, combo: f.comboT > 0 ? f.combo : 0,
+        poise: POISE_MAX, poiseMax: POISE_MAX, broken: 0, swapBonus: false, combo: f.comboT > 0 ? f.combo : 0,
         relics: f.relics, holdT: r2(f.holdT), ko: f.ko, respawn: r2(Math.max(0, f.respawn)), invuln: isInvuln(f),
         rally: isRallying(state, f),
         act: f.act ? { kind: f.act.kind, move: f.act.move?.kind, phase: f.act.phase, glow: f.act.glow ?? null, weapon: f.act.weapon, t: r2(Math.max(0, f.act.t)) } : null,

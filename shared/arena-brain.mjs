@@ -221,13 +221,6 @@ export function heuristicAction(state, f, rand = Math.random) {
   const other = otherWeapon(f);
   const otherBow = other === 'archer';
 
-  // 0. Đối thủ vỡ thế: lao vào Kết liễu.
-  if (foe.broken > 0 && !isInvuln(foe)) {
-    if (bow && d < 8) return pick('heavy', 'light');
-    if (d <= reachOf(moveFor(state, f, 'heavy')) + 0.3) return pick('heavy', 'light');
-    return pick('dodgeIn', 'approach');
-  }
-
   // 1. Đối thủ đang vung đòn và mình trong tầm: né / đỡ / gạt.
   // Không phải lúc nào cũng kịp phản ứng (như người thật): 70%.
   if (fa && (fa.phase === 'windup' || fa.phase === 'active') && fa.move && !fa.move.ranged && d <= reachOf(fa.move) + 1.2 && rand() < 0.7) {
@@ -256,8 +249,6 @@ export function heuristicAction(state, f, rand = Math.random) {
   if (mask[A.swap]) {
     if (bow && d < 3 && rand() < 0.6) return A.swap;
     if (otherBow && d > 8 && rand() < 0.5) return A.swap;
-    // Chuyển binh liên chiêu: vừa xong chuỗi đòn nhẹ thì đổi binh khí để đòn sau mạnh hơn.
-    if (!bow && !otherBow && f.comboT > 0 && f.combo >= 2 && rand() < 0.35) return A.swap;
     // Đối thủ đứng ngoài tầm binh khí đang cầm mà vừa tầm binh khí kia (vd cầm đao, đối thủ ở tầm thương): đổi.
     if (!bow && !otherBow) {
       const myReach = reachOf(W.light), otherReach = reachOf(WEAPONS[other].light);
@@ -266,8 +257,8 @@ export function heuristicAction(state, f, rand = Math.random) {
     }
   }
 
-  // 6. Khí công: phá người đang đứng đỡ hoặc sắp vỡ thế.
-  if (mask[A.art] && d <= reachOf(ART) && (fa?.kind === 'block' || foe.poise < 50) && rand() < 0.6) return A.art;
+  // 6. Khí công: phá người đang đứng đỡ, thỉnh thoảng dùng khi ở sát.
+  if (mask[A.art] && d <= reachOf(ART) && (fa?.kind === 'block' ? rand() < 0.6 : rand() < 0.08)) return A.art;
 
   if (bow) {
     if (d < 2.4) return rand() < 0.55 ? pick('light', 'dodgeOut', 'retreat') : pick('dodgeOut', 'retreat');
