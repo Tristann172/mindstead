@@ -96,8 +96,7 @@ export function createArenaAudio() {
       tone(587.33, 0.42, { type: 'triangle', gain: 0.07, delay: 0.14 });
     },
 
-    hit({ heavy = false, combo = false, finisher = false, swap = false, skill = false, art = false } = {}) {
-      if (finisher) return; // finisher() handles heavy impact audio
+    hit({ heavy = false, combo = false, skill = false, art = false } = {}) {
       if (!canPlay(heavy || skill || art ? 'hit_h' : 'hit_l', 40)) return;
       if (art) {
         tone(120, 0.26, { type: 'sine', gain: 0.15, slideTo: 38 });
@@ -107,8 +106,7 @@ export function createArenaAudio() {
         tone(155, 0.17, { type: 'sawtooth', gain: 0.11, slideTo: 48 });
         tone(95, 0.21, { type: 'sine', gain: 0.13, slideTo: 38 });
         noise(0.12, { gain: 0.11, filterFreq: 720 });
-        if (swap) tone(784, 0.16, { type: 'sine', gain: 0.08, delay: 0.015, slideTo: 1046 });
-      } else if (combo || swap) {
+      } else if (combo) {
         tone(220, 0.14, { type: 'triangle', gain: 0.11, slideTo: 95 });
         tone(660, 0.16, { type: 'sine', gain: 0.08, delay: 0.02, slideTo: 920 });
         noise(0.09, { gain: 0.09, filterFreq: 1350 });
@@ -140,34 +138,11 @@ export function createArenaAudio() {
       noise(0.08, { gain: gold ? 0.1 : 0.08, filterFreq: 3400, filterType: 'highpass' });
     },
 
-    guardBreak() {
-      if (!canPlay('guardbreak', 150)) return;
-      // Vỡ thế: tiếng vỡ thanh thế + chấn động trầm
-      tone(310, 0.28, { type: 'sawtooth', gain: 0.105, slideTo: 82 });
-      tone(140, 0.32, { type: 'sine', gain: 0.12, slideTo: 48 });
-      noise(0.22, { gain: 0.12, filterFreq: 2100 });
-      tone(780, 0.16, { type: 'square', gain: 0.065, delay: 0.03, slideTo: 240 });
-    },
-
-    finisher() {
-      if (!canPlay('finisher', 220)) return;
-      // Kết liễu võ hiệp: tiếng chiêng trầm vang + cú đánh xé gió cực nặng
-      tone(98, 0.55, { type: 'sine', gain: 0.18, slideTo: 34 });
-      tone(196, 0.42, { type: 'sawtooth', gain: 0.11, slideTo: 58 });
-      tone(587.33, 0.52, { type: 'triangle', gain: 0.1, delay: 0.03, slideTo: 440 });
-      tone(1174.66, 0.38, { type: 'sine', gain: 0.075, delay: 0.05, slideTo: 880 });
-      noise(0.28, { gain: 0.14, filterFreq: 900 });
-    },
-
-    swap(combo = false) {
+    swap() {
       if (!canPlay('swap', 80)) return;
-      // Tiếng rút / đổi binh khí sắc gọn; nếu đang liên chiêu thêm nốt kim vang
+      // Tiếng rút / đổi binh khí sắc gọn
       noise(0.11, { gain: 0.07, filterFreq: 2600, filterType: 'highpass' });
       tone(520, 0.11, { type: 'triangle', gain: 0.065, slideTo: 820 });
-      if (combo) {
-        tone(880, 0.2, { type: 'sine', gain: 0.09, delay: 0.03, slideTo: 1320 });
-        tone(1320, 0.24, { type: 'triangle', gain: 0.07, delay: 0.07, slideTo: 1180 });
-      }
     },
 
     skill(weapon = 'sword') {
@@ -219,7 +194,7 @@ export function createArenaAudio() {
         tone(175, 0.24, { type: 'sawtooth', gain: 0.075, slideTo: 310 });
         tone(370, 0.16, { type: 'triangle', gain: 0.055, delay: 0.04, slideTo: 540 });
       } else if (gold) {
-        // Cảnh báo vàng: đòn nặng cận chiến, gạt được để phá thế
+        // Cảnh báo vàng: đòn nặng cận chiến, gạt được để đối thủ khựng
         tone(360, 0.18, { type: 'triangle', gain: 0.065, slideTo: 720 });
         tone(720, 0.15, { type: 'sine', gain: 0.05, delay: 0.04, slideTo: 940 });
       } else if (ranged) {
@@ -310,6 +285,13 @@ export function createArenaAudio() {
       if (!canPlay('end', 800)) return;
       [392, 349.23, 311.13, 261.63].forEach((f, idx) => {
         tone(f, idx === 3 ? 0.48 : 0.18, { type: 'sine', gain: 0.085, delay: idx * 0.13 });
+      });
+    },
+
+    rankUp() {
+      if (!canPlay('rankup', 800)) return;
+      [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, idx) => {
+        tone(f, idx === 4 ? 0.55 : 0.15, { type: 'triangle', gain: 0.09, delay: idx * 0.09 });
       });
     },
   };

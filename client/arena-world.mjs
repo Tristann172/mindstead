@@ -402,14 +402,12 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
   const relicMeshes = new Map(); // id → { group, crystal, ring, halo, x, z, popT, fromX, fromZ }
   const projMeshes = new Map(); // id → { group, x, z, vx, vz, heavy, trailTimer }
 
-  // Camera & Hit-Stop
+  // Camera
   let camYawOffset = 0;
   let camDistOffset = 0;
   let camLookX = 0, camLookZ = 0;
   let camPos = new T.Vector3(0, 18, -24);
   let shakeAmp = 0;
-  let slowMoT = 0; // remaining real seconds of dramatic finisher slow-mo
-  let camPunch = 0; // brief camera zoom-in pulse on finisher
   let lastHoldRingBucket = [-1, -1];
   let lastDropOrigin = [null, null]; // { x, z, t } for relic drop arc
 
@@ -1483,58 +1481,6 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     armorAura.visible = false;
     root.add(armorAura);
 
-    // Broken Posture (Vỡ thế!) Vulnerable Finisher Warning Ring
-    const brokenAura = new T.Group();
-    const brokenRingMat = new T.MeshBasicMaterial({
-      color: 0xff2a1e,
-      transparent: true,
-      opacity: 0.9,
-      side: T.DoubleSide,
-      depthWrite: false,
-    });
-    const brokenRing = new T.Mesh(new T.RingGeometry(0.88, 1.24, 24), brokenRingMat);
-    brokenRing.rotation.x = -Math.PI / 2;
-    brokenRing.position.y = 0.1;
-    const brokenCrossMat = new T.MeshBasicMaterial({
-      color: 0xffd24c,
-      transparent: true,
-      opacity: 0.95,
-      side: T.DoubleSide,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-    });
-    const brkDiamond = new T.Mesh(flareDiamondGeo, brokenCrossMat);
-    brkDiamond.scale.set(1.5, 1.2, 1);
-    brkDiamond.position.y = 1.28;
-    const brkDiamond2 = new T.Mesh(flareDiamondGeo, brokenCrossMat);
-    brkDiamond2.scale.set(1.5, 1.2, 1);
-    brkDiamond2.rotation.z = Math.PI / 2;
-    brkDiamond2.position.y = 1.28;
-    brokenAura.add(brokenRing, brkDiamond, brkDiamond2);
-    brokenAura.visible = false;
-    root.add(brokenAura);
-
-    // Swap Bonus ("Chuyển binh liên chiêu") Golden-Cyan Swirl Ring
-    const swapBonusAura = new T.Group();
-    const swapBonusMat = new T.MeshBasicMaterial({
-      color: 0xffe46b,
-      transparent: true,
-      opacity: 0.82,
-      side: T.DoubleSide,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-    });
-    const sbArcGeo = new T.TorusGeometry(0.82, 0.045, 5, 18, Math.PI * 0.85);
-    for (let k = 0; k < 2; k++) {
-      const sba = new T.Mesh(sbArcGeo, swapBonusMat);
-      sba.rotation.x = Math.PI / 2 + (k === 0 ? 0.25 : -0.25);
-      sba.rotation.z = k * Math.PI;
-      sba.position.y = 0.72 + k * 0.42;
-      swapBonusAura.add(sba);
-    }
-    swapBonusAura.visible = false;
-    root.add(swapBonusAura);
-
     // Invulnerability / Spawn Shield Sphere
     const invulnDome = new T.Mesh(
       new T.SphereGeometry(1.08, 14, 10),
@@ -1659,11 +1605,13 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
 
     actorsGroup.add(root);
 
+    const initCanSwap = f.unlocks ? Boolean(f.unlocks.swap) : true;
     const rig = {
       side: f.side,
       style: f.style,
       weapon: initWeapon,
       weapons: weaponIds,
+      canSwap: initCanSwap,
       isMe,
       accentHex,
       accentCss,
@@ -1708,11 +1656,6 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       armorColMat,
       armorRingMat,
       armorRings,
-      brokenAura,
-      brokenRingMat,
-      brokenCrossMat,
-      swapBonusAura,
-      swapBonusMat,
       invulnDome,
       stunGroup,
       orbitGroup,
@@ -1747,16 +1690,17 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       aiText: '',
     };
 
-    syncRigWeaponVisibility(rig, initWeapon);
+    syncRigWeaponVisibility(rig, initWeapon, initCanSwap);
     return rig;
   }
 
-  function syncRigWeaponVisibility(rig, activeWeapon) {
+  function syncRigWeaponVisibility(rig, activeWeapon, canSwap = rig?.canSwap ?? true) {
     if (!rig || !activeWeapon) return;
     rig.ensureWeaponVisual(activeWeapon);
     rig.ensureTelegraphsFor(activeWeapon);
     const prev = rig.weapon;
     rig.weapon = activeWeapon;
+    rig.canSwap = Boolean(canSwap);
     const allIds = new Set([...(rig.weapons || []), activeWeapon, ...Object.keys(rig.heldWeapons)]);
     const otherId = (rig.weapons || []).find(w => w !== activeWeapon) || null;
     for (const id of allIds) {
@@ -1764,7 +1708,7 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       const showHeld = id === activeWeapon;
       for (const obj of held) obj.visible = showHeld;
       const stowed = rig.stowedWeapons[id];
-      if (stowed) stowed.visible = id === otherId && id !== activeWeapon;
+      if (stowed) stowed.visible = rig.canSwap && id === otherId && id !== activeWeapon;
     }
     if (prev && prev !== activeWeapon) {
       rig.swapSpinT = 0.2;
@@ -2172,70 +2116,11 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     addShake(0.42);
   }
 
-  function spawnFinisherBurst(x, z) {
-    // Massive crimson-gold wuxia finisher cross-slash & shockwave!
-    const group = new T.Group();
-    group.position.set(x, 1.2, z);
-    const redMat = new T.MeshBasicMaterial({
-      color: 0xff2c1a,
-      transparent: true,
-      opacity: 0.98,
-      side: T.DoubleSide,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
+  function spawnSwapRing(x, z) {
+    spawnShockRing(x, z, 0x56f5d8, {
+      startScale: 0.35, endScale: 2.1, life: 0.24, opacity: 0.92,
     });
-    const goldFlareMat = new T.MeshBasicMaterial({
-      color: 0xffe46b,
-      transparent: true,
-      opacity: 1,
-      side: T.DoubleSide,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-    });
-    for (const ang of [Math.PI / 5, -Math.PI / 5]) {
-      const b1 = new T.Mesh(flareDiamondGeo, redMat);
-      b1.scale.set(6.2, 2.2, 1);
-      b1.rotation.z = ang;
-      const b2 = new T.Mesh(flareDiamondGeo, goldFlareMat);
-      b2.scale.set(5.4, 1.05, 1);
-      b2.rotation.z = ang;
-      const b3 = new T.Mesh(flareDiamondGeo, redMat);
-      b3.scale.set(6.2, 2.2, 1);
-      b3.rotation.y = Math.PI / 2;
-      b3.rotation.z = ang;
-      group.add(b1, b2, b3);
-    }
-    const core = new T.Mesh(sphereUnitGeo, goldFlareMat);
-    core.scale.setScalar(1.35);
-    group.add(core);
-
-    pushFx(group, 0.55, u => {
-      const sc = u < 0.18 ? 0.45 + (u / 0.18) * 1.05 : 1.5 - ((u - 0.18) / 0.82) * 0.4;
-      group.scale.setScalar(sc);
-      group.rotation.y += 0.04;
-      redMat.opacity = 0.98 * (1 - u);
-      goldFlareMat.opacity = Math.max(0, 1 - u * 1.25);
-    });
-
-    spawnVerticalPillar(x, z, 0xff3b22, { radius: 1.85, height: 7.4, life: 0.54, opacity: 0.82 });
-    spawnVerticalPillar(x, z, 0xffe46b, { radius: 0.95, height: 8.2, life: 0.46, opacity: 0.72 });
-    spawnShockRing(x, z, 0xff341c, { startScale: 0.4, endScale: 6.4, life: 0.52, opacity: 0.98 });
-    spawnShockRing(x, z, 0xffe67a, { startScale: 0.3, endScale: 4.4, life: 0.4, opacity: 0.96, y: 0.22 });
-    spawnParticles(x, 1.15, z, 24, 0xffd84c, { speed: 10.5, up: 6.0, gravity: 10, life: 0.62, scale: 1.35 });
-    spawnParticles(x, 1.15, z, 16, 0xff3822, { speed: 9.2, up: 5.2, gravity: 9, life: 0.58, scale: 1.25, geo: shardGeo });
-  }
-
-  function spawnSwapRing(x, z, combo = false) {
-    spawnShockRing(x, z, combo ? 0xffe466 : 0x56f5d8, {
-      startScale: 0.35, endScale: combo ? 3.2 : 2.1, life: combo ? 0.36 : 0.24, opacity: 0.92,
-    });
-    if (combo) {
-      spawnShockRing(x, z, 0x56f5d8, { startScale: 0.5, endScale: 2.5, life: 0.28, opacity: 0.85, y: 0.95 });
-      spawnImpactBurst(x, 1.1, z, 0xffe466, { scale: 1.35, life: 0.22 });
-      spawnParticles(x, 1.0, z, 16, 0xffe878, { speed: 6.4, up: 4.2, gravity: 7, life: 0.42, scale: 1.1 });
-    } else {
-      spawnParticles(x, 0.95, z, 8, 0x8efcf0, { speed: 4.2, up: 2.8, gravity: 6, life: 0.28, scale: 0.85 });
-    }
+    spawnParticles(x, 0.95, z, 8, 0x8efcf0, { speed: 4.2, up: 2.8, gravity: 6, life: 0.28, scale: 0.85 });
   }
 
   function spawnWrestlerPushWave(x, z, face) {
@@ -2872,30 +2757,26 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
         break;
       }
       case 'swap': {
-        if (whoRig && ev.weapon) syncRigWeaponVisibility(whoRig, ev.weapon);
-        spawnSwapRing(ex, ez, Boolean(ev.combo));
+        if (whoRig && ev.weapon) syncRigWeaponVisibility(whoRig, ev.weapon, whoRig.canSwap);
+        spawnSwapRing(ex, ez);
         const wObj = WEAPONS[ev.weapon];
-        if (ev.combo) {
-          spawnFloatingText(ex, 2.48, ez, `⚡ CHUYỂN BINH LIÊN CHIÊU!`, '#ffe878', true, 1.05);
-        } else if (wObj) {
+        if (wObj) {
           spawnFloatingText(ex, 2.15, ez, `⇄ ${wObj.icon} ${wObj.name}`, '#8efcf0', false, 0.72);
         }
         break;
       }
       case 'hit': {
-        if (whoRig) whoRig.hitFlashT = ev.finisher ? 0.34 : (ev.heavy || ev.combo || ev.skill || ev.art) ? 0.22 : 0.15;
+        if (whoRig) whoRig.hitFlashT = (ev.heavy || ev.combo || ev.skill || ev.art) ? 0.22 : 0.15;
         const moveK = ev.art ? 'art' : ev.skill ? 'skill' : ev.move;
         triggerMeleeSwingIfRelevant(byRig, moveK, { combo: Boolean(ev.combo) });
 
-        const isBig = Boolean(ev.heavy || ev.combo || ev.finisher || ev.skill || ev.art || ev.swap);
-        const burstColor = ev.finisher ? 0xff321c : ev.art ? 0xff4c2e : ev.swap ? 0x62f8dc : ev.combo ? 0xffe052 : (ev.heavy || ev.skill) ? 0xff6e32 : 0xfff2ba;
-        spawnImpactBurst(ex, 1.12, ez, burstColor, { scale: ev.finisher ? 1.9 : isBig ? 1.45 : 0.92, life: isBig ? 0.22 : 0.14 });
+        const isBig = Boolean(ev.heavy || ev.combo || ev.skill || ev.art);
+        const burstColor = ev.art ? 0xff4c2e : ev.combo ? 0xffe052 : (ev.heavy || ev.skill) ? 0xff6e32 : 0xfff2ba;
+        spawnImpactBurst(ex, 1.12, ez, burstColor, { scale: isBig ? 1.45 : 0.92, life: isBig ? 0.22 : 0.14 });
 
         let dmgTxt = `-${Math.round(ev.dmg)}`;
         let dmgCol = '#ffffff';
-        if (ev.finisher) { dmgTxt = `🔥 KẾT LIỄU -${Math.round(ev.dmg)}!`; dmgCol = '#ff5a38'; }
-        else if (ev.art) { dmgTxt = `☯️ -${Math.round(ev.dmg)}!`; dmgCol = '#ff9866'; }
-        else if (ev.swap) { dmgTxt = `⚡ LIÊN CHIÊU -${Math.round(ev.dmg)}!`; dmgCol = '#ffe878'; }
+        if (ev.art) { dmgTxt = `☯️ -${Math.round(ev.dmg)}!`; dmgCol = '#ff9866'; }
         else if (ev.combo) { dmgTxt = `⚡ COMBO -${Math.round(ev.dmg)}!`; dmgCol = '#ffe45c'; }
         else if (ev.skill) { dmgTxt = `✨ -${Math.round(ev.dmg)}!`; dmgCol = '#ffd254'; }
         else if (ev.heavy) { dmgCol = '#ff7d52'; }
@@ -2907,20 +2788,11 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
         });
         if (isBig) {
           spawnShockRing(ex, ez, burstColor, { startScale: 0.3, endScale: 2.7, life: 0.28, opacity: 0.9 });
-          addShake(ev.finisher ? 0.92 : ev.combo || ev.art ? 0.46 : 0.38);
+          addShake(ev.combo || ev.art ? 0.46 : 0.38);
         } else {
           spawnShockRing(ex, ez, 0xfff0b2, { startScale: 0.25, endScale: 1.35, life: 0.18, opacity: 0.62 });
           addShake(0.15);
         }
-        break;
-      }
-      case 'finisher': {
-        // Dramatic wuxia finisher: slow-motion hit-stop, camera punch-in, maximum shake & massive crimson-gold burst!
-        slowMoT = 0.28;
-        camPunch = 3.4;
-        addShake(0.95);
-        spawnFinisherBurst(ex, ez);
-        spawnFloatingText(ex, 2.8, ez, '🔥 KẾT LIỄU! ×1,8', '#ffe46b', true, 1.45);
         break;
       }
       case 'throw': {
@@ -2954,25 +2826,11 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
         triggerMeleeSwingIfRelevant(byRig);
         const isGoldParry = Boolean(ev.gold);
         spawnParryCrossFlash(ex, ez, isGoldParry);
-        spawnFloatingText(ex, 2.48, ez, isGoldParry ? '✨ GẠT ĐÒN VÀNG! -50 THẾ' : '✨ GẠT ĐÒN!', isGoldParry ? '#ffd438' : '#fff07a', true);
+        spawnFloatingText(ex, 2.48, ez, isGoldParry ? '✨ GẠT ĐÒN VÀNG!' : '✨ GẠT ĐÒN!', isGoldParry ? '#ffd438' : '#fff07a', true);
         spawnShockRing(ex, ez, isGoldParry ? 0xffcc24 : 0xfff288, { startScale: 0.3, endScale: isGoldParry ? 4.8 : 4.0, life: 0.38, opacity: 0.98 });
         spawnShockRing(ex, ez, 0xffffff, { startScale: 0.2, endScale: isGoldParry ? 2.8 : 2.3, life: 0.26, opacity: 0.92, y: 0.2 });
         spawnParticles(ex, 1.2, ez, isGoldParry ? 32 : 24, isGoldParry ? 0xffd842 : 0xfff49a, { speed: isGoldParry ? 10.5 : 9.0, up: 5.0, life: 0.52, scale: isGoldParry ? 1.35 : 1.22 });
         addShake(isGoldParry ? 0.62 : 0.5);
-        break;
-      }
-      case 'guardbreak':
-      case 'posturebreak': {
-        if (whoRig) whoRig.hitFlashT = 0.3;
-        triggerMeleeSwingIfRelevant(byRig);
-        spawnImpactBurst(ex, 1.18, ez, 0xff4a38, { scale: 1.85, life: 0.28 });
-        spawnVerticalPillar(ex, ez, 0xff4632, { radius: 1.25, height: 5.2, life: 0.42, opacity: 0.72 });
-        spawnFloatingText(ex, 2.45, ez, '💥 VỠ THẾ!', '#ff6a58', true, 1.25);
-        spawnShockRing(ex, ez, 0xff4e3a, { startScale: 0.4, endScale: 4.2, life: 0.4, opacity: 0.95 });
-        spawnShockRing(ex, ez, 0xffd24c, { startScale: 0.3, endScale: 3.1, life: 0.32, opacity: 0.88, y: 0.2 });
-        spawnParticles(ex, 1.15, ez, 24, 0xffd24c, { speed: 9.0, up: 5.2, life: 0.56, scale: 1.35, geo: shardGeo });
-        spawnParticles(ex, 1.1, ez, 12, 0xff4e3a, { speed: 7.5, up: 4.5, life: 0.48, scale: 1.2, geo: shardGeo });
-        addShake(0.64);
         break;
       }
       case 'evade': {
@@ -3083,8 +2941,6 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     camYawOffset = 0;
     camDistOffset = 0;
     shakeAmp = 0;
-    slowMoT = 0;
-    camPunch = 0;
     lastHoldRingBucket = [-1, -1];
     lastDropOrigin = [null, null];
 
@@ -3140,8 +2996,9 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
 
       // Sync currently equipped weapon (held in hands vs stowed on back)
       const curWeapon = f.weapon || f.style;
-      if (curWeapon !== rig.weapon) {
-        syncRigWeaponVisibility(rig, curWeapon);
+      const canSwap = f.unlocks ? Boolean(f.unlocks.swap) : true;
+      if (curWeapon !== rig.weapon || canSwap !== rig.canSwap) {
+        syncRigWeaponVisibility(rig, curWeapon, canSwap);
       }
 
       // Track block start time for deflect glint & windup move kind
@@ -3387,7 +3244,6 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
 
     // Action overrides & per-frame VFX state reset!
     const act = f.act;
-    const isBroken = !f.ko && (f.broken || 0) > 0;
     rig.shieldGroup.visible = false;
     if (rig.parryGlint) rig.parryGlint.group.visible = false;
     if (rig.redGlint) rig.redGlint.group.visible = false;
@@ -3395,24 +3251,6 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
     if (rig.taijiDisc) rig.taijiDisc.visible = false;
     rig.armorAura.visible = false;
     rig.stunGroup.visible = false;
-    if (rig.brokenAura) {
-      rig.brokenAura.visible = isBroken;
-      if (isBroken) {
-        rig.brokenAura.rotation.y += dt * 5.5;
-        const bp = 0.92 + Math.sin(elapsed * 22) * 0.12;
-        rig.brokenAura.scale.set(bp, 1, bp);
-        rig.brokenRingMat.opacity = 0.65 + Math.sin(elapsed * 20) * 0.3;
-        rig.brokenCrossMat.opacity = 0.65 + Math.sin(elapsed * 26) * 0.35;
-      }
-    }
-    if (rig.swapBonusAura) {
-      const sbOn = Boolean(f.swapBonus) && !f.ko;
-      rig.swapBonusAura.visible = sbOn;
-      if (sbOn) {
-        rig.swapBonusAura.rotation.y += dt * 8.5;
-        rig.swapBonusMat.opacity = 0.65 + Math.sin(elapsed * 18) * 0.22;
-      }
-    }
     for (const tel of Object.values(rig.telegraphs)) tel.group.visible = false;
     if (rig.aimRig) {
       rig.aimRig.group.visible = false;
@@ -3496,10 +3334,9 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
       } else if (act.kind === 'stun') {
         rig.windupKey = '';
         rig.stunGroup.visible = true;
-        rig.stunGroup.rotation.y += dt * (isBroken ? 8.5 : 5.8);
-        bodyPitch = isBroken ? 0.36 : -0.24;
-        bodyY = isBroken ? -0.12 : 0;
-        bodyRoll = Math.sin(elapsed * (isBroken ? 28 : 22)) * (isBroken ? 0.22 : 0.16);
+        rig.stunGroup.rotation.y += dt * 5.8;
+        bodyPitch = -0.24;
+        bodyRoll = Math.sin(elapsed * 22) * 0.16;
         armLX = -0.3; armLZ = 0.55;
         armRX = -0.3; armRZ = -0.55;
       } else if (act.kind === 'light' || act.kind === 'heavy' || act.kind === 'skill' || act.kind === 'art') {
@@ -3902,13 +3739,7 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
   }
 
   function render(dtRaw) {
-    const realDt = Math.min(0.05, Math.max(0.001, dtRaw));
-    let timeScale = 1;
-    if (slowMoT > 0) {
-      slowMoT = Math.max(0, slowMoT - realDt);
-      timeScale = slowMoT > 0.1 ? 0.16 : 0.16 + ((0.1 - slowMoT) / 0.1) * 0.84;
-    }
-    const dt = realDt * timeScale;
+    const dt = Math.min(0.05, Math.max(0.001, dtRaw));
     elapsed += dt;
 
     // Animate flames (Sân Đình)
@@ -4056,24 +3887,23 @@ export function createArenaWorld(canvas, { fxLayer = null } = {}) {
 
         const sep = Math.hypot(me.x - foe.x, me.z - foe.z);
         const R = currentMapDef?.radius || 20;
-        if (camPunch > 0.01) camPunch *= Math.exp(-6.5 * realDt); else camPunch = 0;
-        const baseDist = Math.max(11.0, Math.min(R * 1.35 + 6, 13.5 + sep * 0.55) + camDistOffset - camPunch);
+        const baseDist = Math.max(11.0, Math.min(R * 1.35 + 6, 13.5 + sep * 0.55) + camDistOffset);
         const baseHeight = Math.max(9.0, baseDist * 0.72);
         // Side 0 spawns at -Z looking toward +Z → camera at angle PI (-Z). Side 1 spawns at +Z → camera at angle 0 (+Z).
         const camAngle = (mySide === 0 ? Math.PI : 0) + camYawOffset;
 
         const wantX = camLookX + Math.sin(camAngle) * baseDist;
         const wantZ = camLookZ + Math.cos(camAngle) * baseDist;
-        camPos.x = ease(camPos.x, wantX, 7.5, realDt);
-        camPos.y = ease(camPos.y, baseHeight, 7.5, realDt);
-        camPos.z = ease(camPos.z, wantZ, 7.5, realDt);
+        camPos.x = ease(camPos.x, wantX, 7.5, dt);
+        camPos.y = ease(camPos.y, baseHeight, 7.5, dt);
+        camPos.z = ease(camPos.z, wantZ, 7.5, dt);
 
         let sx = 0, sy = 0, sz = 0;
         if (shakeAmp > 0.005) {
           sx = (Math.random() - 0.5) * shakeAmp;
           sy = (Math.random() - 0.5) * shakeAmp * 0.7;
           sz = (Math.random() - 0.5) * shakeAmp;
-          shakeAmp *= Math.exp(-11 * realDt);
+          shakeAmp *= Math.exp(-11 * dt);
         } else {
           shakeAmp = 0;
         }

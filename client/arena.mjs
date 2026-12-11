@@ -4,7 +4,7 @@ import { currentUser } from './auth.mjs';
 import { createArenaWorld } from './arena-world.mjs';
 import { createArenaAudio } from './arena-audio.mjs';
 import { createMyBotUI } from './arena-mybot-ui.mjs';
-import { STYLES, WEAPONS, ART, ARENA_MAPS, RELIC_COUNT, POISE_MAX, SWAP_CD, secondWeaponFor } from '../shared/arena.mjs';
+import { STYLES, WEAPONS, ART, ARENA_MAPS, RELIC_COUNT, SWAP_CD, secondWeaponFor } from '../shared/arena.mjs';
 
 const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
@@ -18,6 +18,22 @@ const DEFAULT_ACTION_LABELS = {
   skill: 'Võ học', art: 'Khí công', swap: 'Đổi binh khí',
 };
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const FALLBACK_RANKS = [
+  { id: 0, name: 'Tân binh', icon: '🌱', at: 0, unlocks: [], blurb: 'Đòn nhẹ, đòn mạnh, né, đỡ và gạt đòn.' },
+  { id: 1, name: 'Võ sinh', icon: '🥋', at: 60, unlocks: ['skill'], blurb: 'Mở Võ học: chiêu riêng của binh khí (phím R).' },
+  { id: 2, name: 'Hiệp khách', icon: '⚔️', at: 200, unlocks: ['swap'], blurb: 'Mang thêm binh khí phụ và đổi binh khí giữa trận (phím Q).' },
+  { id: 3, name: 'Cao thủ', icon: '🐉', at: 450, unlocks: ['art'], blurb: 'Mở Khí công Thái Cực Chưởng (phím F).' },
+  { id: 4, name: 'Tông sư', icon: '👑', at: 900, unlocks: [], blurb: 'Danh hiệu cao nhất của Đấu Trường.' },
+];
+
+function esc(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
 
 const canvas = $('#view');
 const fxLayer = $('#fx-layer');
@@ -27,6 +43,7 @@ const audio = createArenaAudio();
 // ---- App State ----
 let user = null;
 let info = null; // GET /api/arena/info
+let profile = null; // GET /api/arena/me → profile (null for admin)
 let ws = null;
 let inMatch = false;
 let waiting = false;
@@ -42,20 +59,20 @@ let lastMatchWasLesson = false;
 let prevRally = [false, false];
 
 // Lobby selections
-let activeTab = 'play'; // 'play' | 'mybot'
+let activeTab = 'play'; // 'play' | 'achievements' | 'mybot'
 let selectedStyle = 'boxer';
 let selectedWeapon2 = secondWeaponFor('boxer', null);
 let selectedMap = 'san-dinh';
 let selectedMode = 'bot'; // 'bot' | 'playerbot' | 'queue' | 'code'
 let selectedBotStyle = 'random';
 let selectedBotOwner = null;
-let finisherFlashTimer = null;
 
 const myBotUi = createMyBotUI({
   onStartLesson: cfg => startLessonMatch(cfg),
   onSelectPlayerBot: ownerId => { selectedBotOwner = ownerId; },
   onSwitchTab: tab => setTabUI(tab),
   onToast: msg => showToast(msg, 3200),
+  onProgressChanged: () => refreshProfile(),
 });
 
 try {
@@ -126,6 +143,234 @@ function makeCode() {
   return out;
 }
 
+// ---- Ranks, Profile, Quests & Achievements ----
+
+function getRanks() {
+  return info?.ranks?.length ? info.ranks : FALLBACK_RANKS;
+}
+
+function rankById(id) {
+  const ranks = getRanks();
+  return ranks.find(r => r.id === id) || ranks[id] || ranks[0];
+}
+
+function rankForUnlock(key) {
+  const ranks = getRanks();
+  return ranks.find(r => Array.isArray(r.unlocks) && r.unlocks.includes(key))
+    || FALLBACK_RANKS.find(r => r.unlocks.includes(key))
+    || ranks[1];
+}
+
+function weaponLockOf(weaponId) {
+  if (!profile) return { unlocked: true, hint: null };
+  const entry = (profile.weapons || []).find(w => w.id === weaponId);
+  if (!entry) return { unlocked: true, hint: null };
+  return { unlocked: Boolean(entry.unlocked), hint: entry.hint || info?.weaponLocks?.[weaponId] || null };
+}
+
+function pickUnlockedSecond(styleId, preferred) {
+  if (preferred && WEAPONS[preferred] && preferred !== styleId && weaponLockOf(preferred).unlocked) {
+    return preferred;
+  }
+  const def = (info?.styles || []).find(s => s.id === styleId)?.second || STYLES[styleId]?.second;
+  if (def && def !== styleId && weaponLockOf(def).unlocked) return def;
+  const fallback = Object.keys(WEAPONS).find(w => w !== styleId && weaponLockOf(w).unlocked);
+  return fallback || secondWeaponFor(styleId, null);
+}
+
+async function refreshProfile() {
+  if (!user) return null;
+  try {
+    const res = await fetch('/api/arena/me', { credentials: 'same-origin' });
+    if (!res.ok) return profile;
+    const data = await res.json();
+    profile = data?.profile || null;
+  } catch { /* ignore */ }
+  renderProfileBanner();
+  renderDailyQuests();
+  renderAchievementsTab();
+  renderWeapon2Cards();
+  myBotUi.setProfile?.(profile);
+  return profile;
+}
+
+function renderProfileBanner() {
+  const el = $('#profile-banner');
+  if (!el) return;
+  if (!user) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  if (!profile) {
+    el.innerHTML = `
+      <div class="rank-id-box">
+        <div class="rank-emblem">👑</div>
+        <div>
+          <div class="rank-name-line">Quản trị viên</div>
+          <div class="rank-xp-line">Mở toàn bộ chiêu thức &amp; binh khí</div>
+        </div>
+      </div>
+      <div class="unlock-pills">
+        <span class="unlock-pill">✓ Võ học [R]</span>
+        <span class="unlock-pill">✓ Binh khí phụ [Q]</span>
+        <span class="unlock-pill">✓ Khí công [F]</span>
+      </div>
+    `;
+    return;
+  }
+
+  const ranks = getRanks();
+  const curRank = rankById(profile.rank);
+  const next = profile.nextRank;
+  const prevAt = curRank?.at || 0;
+  const pct = next
+    ? Math.max(0, Math.min(100, Math.round(((profile.xp - prevAt) / Math.max(1, next.at - prevAt)) * 100)))
+    : 100;
+  const u = profile.unlocks || {};
+  const unlockItems = [
+    { key: 'skill', label: 'Võ học [R]' },
+    { key: 'swap', label: 'Binh khí phụ [Q]' },
+    { key: 'art', label: 'Khí công [F]' },
+  ];
+
+  el.innerHTML = `
+    <div class="rank-id-box">
+      <div class="rank-emblem">${esc(profile.rankIcon || curRank?.icon || '🌱')}</div>
+      <div>
+        <div class="rank-name-line">Bậc ${esc(profile.rankName || curRank?.name || 'Tân binh')}</div>
+        <div class="rank-xp-line">${profile.xp} kinh nghiệm${ranks.length ? ` · Bậc ${profile.rank + 1}/${ranks.length}` : ''}</div>
+      </div>
+    </div>
+    <div class="rank-prog-col">
+      <div class="rank-prog-head">
+        ${next
+          ? `<span>Bậc kế: <b>${esc(next.icon)} ${esc(next.name)}</b> — ${esc(next.blurb)}</span><span><b>${profile.xp} / ${next.at}</b> KN</span>`
+          : `<span><b>👑 Đã đạt bậc cao nhất!</b></span><span><b>${profile.xp}</b> KN</span>`}
+      </div>
+      <div class="xp-track"><div class="xp-fill" style="width:${pct}%"></div></div>
+      <div class="unlock-pills">
+        ${unlockItems.map(item => {
+          const on = Boolean(u[item.key]);
+          const r = rankForUnlock(item.key);
+          return `<span class="unlock-pill${on ? '' : ' locked'}" title="${on ? 'Đã mở khoá' : `Mở ở bậc ${esc(r.name)} (${r.at} KN)`}">${on ? '✓' : '🔒'} ${item.label}${on ? '' : ` · ${esc(r.name)}`}</span>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderDailyQuests() {
+  const box = $('#daily-quests-box');
+  if (!box) return;
+  const list = profile?.quests?.list || [];
+  if (!list.length) {
+    box.hidden = true;
+    return;
+  }
+  const doneCount = list.filter(q => q.done).length;
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="quests-head">
+      <span class="quests-title">📋 Nhiệm vụ hôm nay</span>
+      <span class="mini-pill${doneCount === list.length ? ' teal' : ' gold'}">${doneCount}/${list.length} hoàn thành</span>
+    </div>
+    <div class="quests-list">
+      ${list.map(q => {
+        const pct = Math.min(100, Math.round((q.progress / Math.max(1, q.need)) * 100));
+        return `
+          <div class="quest-row${q.done ? ' done' : ''}">
+            <div class="quest-name">
+              <span>${esc(q.icon)} ${esc(q.name)}</span>
+              <span class="quest-xp">+${q.xp} KN</span>
+            </div>
+            <div class="quest-bar-wrap">
+              <div class="quest-track"><div class="quest-fill" style="width:${pct}%"></div></div>
+              <span class="quest-stat">${q.done ? '✓ Xong' : `${q.progress}/${q.need}`}</span>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+}
+
+function renderAchievementsTab() {
+  const root = $('#achievements-root');
+  const badge = $('#tab-ach-badge');
+  if (!root) return;
+
+  if (!profile) {
+    if (badge) {
+      badge.textContent = 'Mở hết';
+      badge.className = 'tab-badge';
+    }
+    root.innerHTML = `<div class="bot-intro">Tài khoản quản trị được mở sẵn toàn bộ bậc, chiêu thức và binh khí. Đăng nhập bằng tài khoản người chơi để theo dõi kinh nghiệm, nhiệm vụ ngày và thành tựu.</div>`;
+    return;
+  }
+
+  const achs = profile.achievements || [];
+  const doneCount = achs.filter(a => a.done).length;
+  if (badge) {
+    badge.textContent = `${doneCount}/${achs.length}`;
+    badge.className = doneCount > 0 ? 'tab-badge' : 'tab-badge empty';
+  }
+
+  const ranks = getRanks();
+  const t = profile.totals || {};
+  const arenaAchs = achs.filter(a => a.where === 'arena');
+  const villageAchs = achs.filter(a => a.where === 'village');
+
+  const renderAchCard = a => {
+    const pct = Math.min(100, Math.round((a.progress / Math.max(1, a.need)) * 100));
+    return `
+      <div class="ach-card${a.done ? ' done' : ''}">
+        <div class="ach-top">
+          <span class="ach-name">${esc(a.icon)} ${esc(a.name)}</span>
+          <span class="mini-pill${a.done ? ' teal' : ' gold'}">${a.done ? '✓ Đã đạt' : (a.xp > 0 ? `+${a.xp} KN` : 'Danh hiệu')}</span>
+        </div>
+        <div class="ach-desc">${esc(a.desc)}</div>
+        <div class="ach-prog-row">
+          <div class="quest-track"><div class="quest-fill" style="width:${pct}%"></div></div>
+          <span class="quest-stat">${a.done ? `${a.need}/${a.need}` : `${a.progress}/${a.need}`}</span>
+        </div>
+      </div>
+    `;
+  };
+
+  root.innerHTML = `
+    <div class="section-label" style="margin-top:2px">Lộ trình bậc Đấu Trường</div>
+    <div class="rank-roadmap">
+      ${ranks.map(r => {
+        const cls = r.id === profile.rank ? ' current' : r.id < profile.rank ? ' reached' : '';
+        return `
+          <div class="rank-step${cls}">
+            <div class="rank-step-ico">${esc(r.icon)}</div>
+            <div class="rank-step-name">${esc(r.name)}</div>
+            <div class="rank-step-xp">${r.at} KN</div>
+            <div class="rank-step-blurb">${esc(r.blurb)}</div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+
+    <div class="inline-row" style="margin-bottom:10px">
+      <span class="mini-pill gold">🏅 ${doneCount}/${achs.length} thành tựu</span>
+      <span class="mini-pill">⚔️ ${t.matches || 0} trận (${t.wins || 0}T · ${t.draws || 0}H · ${t.losses || 0}B)</span>
+      <span class="mini-pill">💥 ${t.kos || 0} hạ gục</span>
+      <span class="mini-pill">🛡️ ${t.parries || 0} gạt đòn</span>
+      <span class="mini-pill">📜 ${t.lessons || 0} buổi dạy bot</span>
+    </div>
+
+    <div class="section-label">⚔️ Thành tựu Đấu Trường (${arenaAchs.filter(a => a.done).length}/${arenaAchs.length})</div>
+    <div class="ach-grid">${arenaAchs.map(renderAchCard).join('')}</div>
+
+    <div class="section-label">🏡 Thành tựu Làng chính (${villageAchs.filter(a => a.done).length}/${villageAchs.length})</div>
+    <div style="font-size:12px;color:#b4cab9;margin:-3px 0 8px">Tiến độ ở Làng chính giúp mở sớm binh khí phụ ⚔️ Song đao và 🔱 Thương ngay khi vào Đấu Trường!</div>
+    <div class="ach-grid">${villageAchs.map(renderAchCard).join('')}</div>
+  `;
+}
+
 // ---- Lobby Rendering ----
 
 function renderStyleCards() {
@@ -168,9 +413,7 @@ function renderStyleCards() {
     `;
     btn.addEventListener('click', () => {
       selectedStyle = s.id;
-      if (selectedWeapon2 === selectedStyle || !WEAPONS[selectedWeapon2]) {
-        selectedWeapon2 = s.second || secondWeaponFor(selectedStyle, null);
-      }
+      selectedWeapon2 = pickUnlockedSecond(selectedStyle, selectedWeapon2 === selectedStyle ? null : selectedWeapon2);
       savePrefs();
       renderStyleCards();
       renderWeapon2Cards();
@@ -188,36 +431,50 @@ function renderWeapon2Cards() {
     skillCd: w.skill.cd, chain: w.chain?.length || 1,
   }));
   const defaultSecond = (info?.styles || []).find(s => s.id === selectedStyle)?.second || STYLES[selectedStyle]?.second;
-  if (!WEAPONS[selectedWeapon2] || selectedWeapon2 === selectedStyle) {
-    selectedWeapon2 = defaultSecond || secondWeaponFor(selectedStyle, null);
+  selectedWeapon2 = pickUnlockedSecond(selectedStyle, selectedWeapon2);
+
+  const secNote = $('#weapon2-section-note');
+  if (secNote) {
+    if (profile && !profile.unlocks?.swap) {
+      const swapRank = rankForUnlock('swap');
+      secNote.textContent = `(🔒 Đổi binh khí [Q] mở ở bậc ${swapRank.icon} ${swapRank.name})`;
+    } else {
+      secNote.textContent = '(đổi linh hoạt trong trận bằng phím Q)';
+    }
   }
 
   grid.replaceChildren(...weapons.map(w => {
     const isPrimary = w.id === selectedStyle;
+    const lock = weaponLockOf(w.id);
+    const isLocked = !lock.unlocked;
     const isDefault = w.id === defaultSecond;
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'weapon2-card';
+    btn.className = `weapon2-card${isLocked ? ' locked' : ''}`;
     btn.dataset.weapon2Id = w.id;
-    btn.disabled = isPrimary;
-    btn.setAttribute('aria-pressed', String(!isPrimary && w.id === selectedWeapon2));
+    btn.disabled = isPrimary || isLocked;
+    btn.setAttribute('aria-pressed', String(!isPrimary && !isLocked && w.id === selectedWeapon2));
+    if (isLocked && lock.hint) btn.title = lock.hint;
 
     const badge = isPrimary
       ? '<span class="w2-tag primary-used">Đang là chính</span>'
-      : isDefault
-        ? '<span class="w2-tag">Gợi ý</span>'
-        : `<span class="w2-tag">Chuỗi ${w.chain || 1}</span>`;
+      : isLocked
+        ? '<span class="w2-tag locked-tag">🔒 Chưa mở</span>'
+        : isDefault
+          ? '<span class="w2-tag">Gợi ý</span>'
+          : `<span class="w2-tag">Chuỗi ${w.chain || 1}</span>`;
 
     btn.innerHTML = `
       <div class="w2-head">
-        <span class="w2-name">${w.icon} ${w.name}</span>
+        <span class="w2-name">${w.icon} ${esc(w.name)}</span>
         ${badge}
       </div>
-      <p class="w2-blurb">${w.blurb}</p>
-      <div class="w2-skill">✨ ${w.moves.skill} (${w.skillCd}s)</div>
+      <p class="w2-blurb">${esc(w.blurb)}</p>
+      <div class="w2-skill">✨ ${esc(w.moves.skill)} (${w.skillCd}s)</div>
+      ${isLocked && lock.hint ? `<div class="w2-lock-hint">🔒 ${esc(lock.hint)}</div>` : ''}
     `;
     btn.addEventListener('click', () => {
-      if (isPrimary) return;
+      if (isPrimary || isLocked) return;
       selectedWeapon2 = w.id;
       savePrefs();
       renderWeapon2Cards();
@@ -228,8 +485,10 @@ function renderWeapon2Cards() {
   const artNote = $('#art-note');
   if (artNote) {
     const a = info?.art || ART;
+    const artLocked = profile && !profile.unlocks?.art;
+    const artRank = rankForUnlock('art');
     artNote.innerHTML = `
-      <span>${a.icon || '☯️'} Khí công chung: <b>${a.name}</b> (phím <b>F</b>) — Đòn <b>Đỏ</b> không đỡ/gạt được, phá 55 Thế.</span>
+      <span>${a.icon || '☯️'} Khí công chung: <b>${esc(a.name)}</b> (phím <b>F</b>) — Đòn <b>Đỏ</b> không đỡ/gạt được, gây choáng 0,9s.${artLocked ? ` <b style="color:#ffca84">🔒 Mở ở bậc ${esc(artRank.name)}</b>` : ''}</span>
       <span>⏱ Hồi ${a.cd}s</span>
     `;
   }
@@ -262,14 +521,17 @@ function renderMapCards() {
 }
 
 function setTabUI(tab) {
-  activeTab = tab === 'mybot' ? 'mybot' : 'play';
+  activeTab = tab === 'mybot' ? 'mybot' : tab === 'achievements' ? 'achievements' : 'play';
   for (const b of $$('[data-tab]')) {
     b.setAttribute('aria-selected', String(b.dataset.tab === activeTab));
   }
   $('#tab-play-panel').hidden = activeTab !== 'play';
+  $('#tab-achievements-panel').hidden = activeTab !== 'achievements';
   $('#tab-mybot-panel').hidden = activeTab !== 'mybot';
   if (activeTab === 'mybot') {
     myBotUi.refreshBot();
+  } else if (activeTab === 'achievements') {
+    refreshProfile();
   } else if (selectedMode === 'playerbot') {
     myBotUi.refreshBots();
   }
@@ -327,12 +589,24 @@ function buildRelicPips(containerEl, count) {
   children[total].textContent = `${count}/${total}`;
 }
 
-function updateSkillButton(prefix, name, cd, maxCd, enoughStam, { readyText = 'Sẵn sàng' } = {}) {
+function updateSkillButton(prefix, name, cd, maxCd, enoughStam, { readyText = 'Sẵn sàng', locked = false, lockText = '' } = {}) {
   const btn = $(`#btn-${prefix}`);
   const nameEl = $(`#sk-${prefix}-name`);
   const subEl = $(`#sk-${prefix}-sub`);
   const maskEl = $(`#sk-${prefix}-cd`);
   if (!btn || !nameEl || !subEl || !maskEl) return;
+
+  btn.classList.toggle('locked', Boolean(locked));
+  btn.setAttribute('aria-disabled', String(Boolean(locked)));
+  btn.dataset.locked = locked ? 'true' : 'false';
+
+  if (locked) {
+    btn.classList.remove('cooling', 'no-stam');
+    maskEl.style.height = '0%';
+    nameEl.textContent = `🔒 ${name}`;
+    subEl.textContent = lockText || 'Chưa mở';
+    return;
+  }
 
   nameEl.textContent = name;
   const cooling = cd > 0.02;
@@ -349,14 +623,6 @@ function updateSkillButton(prefix, name, cd, maxCd, enoughStam, { readyText = 'S
   }
 }
 
-function triggerFinisherFlash() {
-  const el = $('#finisher-flash');
-  if (!el) return;
-  el.classList.add('active');
-  clearTimeout(finisherFlashTimer);
-  finisherFlashTimer = setTimeout(() => el.classList.remove('active'), 360);
-}
-
 function updateMatchHUD(state) {
   if (!state) return;
   const me = state.fighters[mySide];
@@ -371,23 +637,28 @@ function updateMatchHUD(state) {
   for (const { f, idx } of pairs) {
     const curWeapon = f.weapon || f.style;
     const otherWeapon = (f.weapons || []).find(w => w !== curWeapon) || secondWeaponFor(f.style, null);
+    const canSwap = f.unlocks ? Boolean(f.unlocks.swap) : true;
     $(`#f${idx}-icon`).textContent = WEAPON_ICONS[curWeapon] || '🥊';
     const w2El = $(`#f${idx}-w2`);
     if (w2El) {
-      w2El.textContent = WEAPON_ICONS[otherWeapon] || '';
-      w2El.title = `Binh khí phụ: ${WEAPONS[otherWeapon]?.name || otherWeapon}`;
+      w2El.hidden = !canSwap;
+      if (canSwap) {
+        w2El.textContent = WEAPON_ICONS[otherWeapon] || '';
+        w2El.title = `Binh khí phụ: ${WEAPONS[otherWeapon]?.name || otherWeapon}`;
+      }
+    }
+    const rankEl = $(`#f${idx}-rank`);
+    if (rankEl) {
+      if (Number.isInteger(f.rank)) {
+        const r = rankById(f.rank);
+        rankEl.hidden = false;
+        rankEl.textContent = r.icon;
+        rankEl.title = `Bậc ${r.name}`;
+      } else {
+        rankEl.hidden = true;
+      }
     }
     $(`#f${idx}-name`).textContent = f.ko ? `${f.name} (Gục ${Math.ceil(f.respawn)}s)` : f.name;
-
-    const brokenSec = Number(f.broken) || 0;
-    const isBroken = brokenSec > 0 && !f.ko;
-    const brokenEl = $(`#f${idx}-broken`);
-    if (brokenEl) {
-      brokenEl.hidden = !isBroken;
-      if (isBroken) brokenEl.textContent = `💥 VỠ THẾ ${brokenSec.toFixed(1)}s`;
-    }
-    const swapEl = $(`#f${idx}-swap`);
-    if (swapEl) swapEl.hidden = !f.swapBonus || f.ko;
 
     const rallyOn = Boolean(f.rally) && !f.ko;
     const rallyEl = $(`#f${idx}-rally`);
@@ -405,31 +676,6 @@ function updateMatchHUD(state) {
     const hpBar = $(`#f${idx}-hp-bar`);
     hpBar.style.width = `${hpPct.toFixed(1)}%`;
     hpBar.classList.toggle('hp-low', hpPct <= 28);
-
-    // Poise (Thế) bar
-    const poiseMax = f.poiseMax || info?.poiseMax || POISE_MAX;
-    const poiseVal = Math.max(0, Math.min(poiseMax, f.poise ?? poiseMax));
-    const poisePct = (poiseVal / Math.max(1, poiseMax)) * 100;
-    const poiseBar = $(`#f${idx}-poise-bar`);
-    const poiseTrack = $(`#f${idx}-poise-track`);
-    const poiseMeta = $(`#f${idx}-poise-meta`);
-    const poiseTxt = $(`#f${idx}-poise-txt`);
-    const poiseState = $(`#f${idx}-poise-state`);
-    if (poiseBar) {
-      poiseBar.style.width = isBroken ? `${Math.max(8, (brokenSec / 1.6) * 100).toFixed(1)}%` : `${poisePct.toFixed(1)}%`;
-      poiseBar.classList.toggle('low', !isBroken && poisePct <= 32);
-      poiseBar.classList.toggle('broken', isBroken);
-    }
-    if (poiseTrack) poiseTrack.classList.toggle('is-broken', isBroken);
-    if (poiseMeta) poiseMeta.classList.toggle('broken', isBroken);
-    if (poiseTxt) poiseTxt.textContent = isBroken ? '0' : String(Math.round(poiseVal));
-    if (poiseState) {
-      poiseState.textContent = isBroken
-        ? `⚡ VỠ THẾ (${brokenSec.toFixed(1)}s)`
-        : f.combo >= 2
-          ? `🔥 Chuỗi ×${f.combo}`
-          : '';
-    }
 
     $(`#f${idx}-stam-bar`).style.width = `${Math.max(0, Math.min(100, f.stamina)).toFixed(1)}%`;
     buildRelicPips($(`#f${idx}-relics`), f.relics || 0);
@@ -492,7 +738,12 @@ function updateMatchHUD(state) {
     syncAutoButton();
   }
 
-  // Skill buttons with dynamic weapon, cooldowns, chain & swap hints
+  // Skill buttons with dynamic weapon, cooldowns, chain & rank locks
+  const unlocks = me.unlocks || { skill: true, swap: true, art: true };
+  const skillRank = rankForUnlock('skill');
+  const swapRank = rankForUnlock('swap');
+  const artRank = rankForUnlock('art');
+
   const curWId = me.weapon || me.style;
   const otherWId = (me.weapons || []).find(w => w !== curWId) || secondWeaponFor(me.style, null);
   const W = WEAPONS[curWId] || STYLES[me.style] || STYLES.boxer;
@@ -513,27 +764,39 @@ function updateMatchHUD(state) {
   });
   updateSkillButton('skill', W.skill.name, me.cd.skill || 0, W.skill.cd * cdMult, me.stamina >= W.skill.stamina, {
     readyText: W.skill.ranged ? 'Sẵn sàng' : '🟡 Võ học',
+    locked: !unlocks.skill,
+    lockText: `Mở ở bậc ${skillRank.name}`,
   });
   const skOtherEl = $('#sk-skill-other');
   if (skOtherEl) {
-    const ocd = me.cd.skillOther || 0;
-    skOtherEl.textContent = ocd > 0.05 ? `${WOther.icon}${ocd.toFixed(0)}s` : `${WOther.icon}✓`;
+    if (unlocks.skill && unlocks.swap) {
+      const ocd = me.cd.skillOther || 0;
+      skOtherEl.textContent = ocd > 0.05 ? `${WOther.icon}${ocd.toFixed(0)}s` : `${WOther.icon}✓`;
+    } else {
+      skOtherEl.textContent = '';
+    }
   }
 
   updateSkillButton('art', `${ART.icon} ${ART.name}`, me.cd.art || 0, ART.cd * cdMult, me.stamina >= ART.stamina, {
-    readyText: '🔴 Phá thế',
+    readyText: '🔴 Không đỡ',
+    locked: !unlocks.art,
+    lockText: `Mở ở bậc ${artRank.name}`,
   });
 
   const swapCd = me.cd.swap || 0;
-  updateSkillButton('swap', `⇄ ${WOther.icon} ${WOther.name}`, swapCd, SWAP_CD, true, {
-    readyText: me.combo > 0 ? '⚡ Liên chiêu!' : 'Sẵn sàng',
+  updateSkillButton('swap', unlocks.swap ? `⇄ ${WOther.icon} ${WOther.name}` : 'Binh khí phụ', swapCd, SWAP_CD, true, {
+    readyText: 'Sẵn sàng',
+    locked: !unlocks.swap,
+    lockText: `Mở ở bậc ${swapRank.name}`,
   });
-  const swapBtn = $('#btn-swap');
-  if (swapBtn) swapBtn.classList.toggle('swap-ready-combo', (me.combo > 0 && swapCd <= 0.02) || Boolean(me.swapBonus));
   const swapExtra = $('#sk-swap-extra');
   if (swapExtra) {
-    const ocd = me.cd.skillOther || 0;
-    swapExtra.textContent = ocd > 0.05 ? `Võ ${ocd.toFixed(0)}s` : 'Võ ✓';
+    if (unlocks.swap && unlocks.skill) {
+      const ocd = me.cd.skillOther || 0;
+      swapExtra.textContent = ocd > 0.05 ? `Võ ${ocd.toFixed(0)}s` : 'Võ ✓';
+    } else {
+      swapExtra.textContent = '';
+    }
   }
 
   updateSkillButton('dodge', W.dodge.name, me.cd.dodge, W.dodge.cd * cdMult, me.stamina >= W.dodge.stamina);
@@ -543,19 +806,13 @@ function updateMatchHUD(state) {
   blockBtn.classList.toggle('active-hold', blockingNow);
   $('#sk-block-sub').textContent = W.parry ? 'Gạt 0,25s' : 'Gạt 0,18s';
 
-  // Combo & swapBonus floating banner above skill dock
+  // Combo floating banner above skill dock (simplified: chain only)
   const comboBanner = $('#combo-banner');
   if (comboBanner) {
-    if (!me.ko && (me.swapBonus || me.combo >= 2)) {
+    if (!me.ko && me.combo >= 2) {
       comboBanner.hidden = false;
-      comboBanner.classList.toggle('swap-active', Boolean(me.swapBonus));
-      if (me.swapBonus) {
-        $('#combo-text').textContent = '⚡ CHUYỂN BINH LIÊN CHIÊU!';
-        $('#combo-hint').textContent = 'Đòn kế ×1,3 sát thương · ×1,5 phá thế';
-      } else {
-        $('#combo-text').textContent = `🔥 CHUỖI ×${me.combo}`;
-        $('#combo-hint').textContent = swapCd <= 0.02 ? 'Bấm Q đổi binh khí để tăng sát thương!' : 'Đánh liền để giữ chuỗi';
-      }
+      $('#combo-text').textContent = `🔥 CHUỖI ×${me.combo}`;
+      $('#combo-hint').textContent = 'Đánh liền để giữ chuỗi';
     } else {
       comboBanner.hidden = true;
     }
@@ -607,34 +864,23 @@ function handleEventsAudioAndCallout(state) {
         const isMe = ev.who === mySide;
         showCallout(
           `☯️ ${(ev.name || 'THÁI CỰC CHƯỞNG').toUpperCase()}!`,
-          isMe ? 'Khí công đỏ — không thể đỡ, phá 55 Thế!' : 'Đòn Đỏ không thể đỡ — né ngay!',
+          isMe ? 'Khí công đỏ — không thể đỡ, choáng 0,9s!' : 'Đòn Đỏ không thể đỡ — né ngay!',
           isMe ? 'good' : 'danger',
           1450
         );
         break;
       }
       case 'swap': {
-        audio.swap(Boolean(ev.combo));
-        if (ev.who === mySide && ev.combo) {
-          showCallout('⚡ CHUYỂN BINH LIÊN CHIÊU!', `Đổi sang ${WEAPONS[ev.weapon]?.name || ev.weapon} — đòn kế ×1,3 sát thương!`, 'good', 1200);
-        }
+        audio.swap();
         break;
       }
       case 'hit':
         audio.hit({
           heavy: Boolean(ev.heavy),
           combo: Boolean(ev.combo),
-          finisher: Boolean(ev.finisher),
-          swap: Boolean(ev.swap),
           skill: Boolean(ev.skill),
           art: Boolean(ev.art),
         });
-        break;
-      case 'finisher':
-        audio.finisher();
-        triggerFinisherFlash();
-        if (ev.by === mySide) showCallout('🔥 KẾT LIỄU!', '×1,8 sát thương · Đánh rơi 2 cổ vật!', 'good', 1800);
-        else showCallout('💥 BỊ KẾT LIỄU!', 'Hứng trọn đòn kết liễu ×1,8 · Rơi 2 cổ vật!', 'danger', 1800);
         break;
       case 'throw':
         audio.throwSlam();
@@ -647,19 +893,13 @@ function handleEventsAudioAndCallout(state) {
         if (ev.who === mySide) {
           showCallout(
             ev.gold ? '✨ GẠT ĐÒN VÀNG CHUẨN!' : '✨ GẠT ĐÒN CHUẨN!',
-            ev.gold ? 'Trừ 50 Thế đối thủ — phản công ngay!' : 'Đối thủ bị khựng & mất 30 Thế — phản công ngay!',
+            'Đối thủ bị khựng — phản công ngay!',
             'good',
             1450
           );
         } else {
-          showCallout('⚡ Bị đối thủ gạt đòn!', ev.gold ? 'Mất 50 Thế & bị khựng!' : 'Bạn bị khựng & mất 30 Thế', 'danger', 1350);
+          showCallout('⚡ Bị đối thủ gạt đòn!', 'Bạn bị khựng trong giây lát!', 'danger', 1350);
         }
-        break;
-      case 'guardbreak':
-      case 'posturebreak':
-        audio.guardBreak();
-        if (ev.who === mySide) showCallout('💔 VỠ THẾ!', 'Bạn bị choáng — dễ ăn đòn Kết liễu!', 'danger', 1650);
-        else showCallout('💥 ĐỐI THỦ VỠ THẾ!', 'Đánh ngay để tung đòn KẾT LIỄU (×1,8)!', 'good', 1650);
         break;
       case 'dodge':
         audio.dodge();
@@ -1001,8 +1241,70 @@ function renderEndLessonBox(lesson, isDoneNow = false) {
   `;
 }
 
+function renderEndProgressBox(progress, snapshotProfile = profile) {
+  const box = $('#end-progress-box');
+  if (!box) return;
+  if (user?.isAdmin) {
+    box.hidden = true;
+    return;
+  }
+  if (!progress) {
+    box.hidden = false;
+    box.className = 'end-progress-box short';
+    box.innerHTML = '⏱ Trận đấu ngắn hơn 20 giây — chưa tính kinh nghiệm và nhiệm vụ.';
+    return;
+  }
+
+  const ranks = getRanks();
+  const rObj = rankById(progress.rank);
+  const nextObj = ranks.find(r => r.id === progress.rank + 1) || null;
+  const prevAt = rObj?.at || 0;
+  const pct = nextObj
+    ? Math.max(0, Math.min(100, Math.round(((progress.xp - prevAt) / Math.max(1, nextObj.at - prevAt)) * 100)))
+    : 100;
+
+  const questLookup = id => (snapshotProfile?.quests?.list || []).find(q => q.id === id);
+  const achLookup = id => (snapshotProfile?.achievements || []).find(a => a.id === id);
+  const weaponLookup = id => (info?.weapons || []).find(w => w.id === id) || WEAPONS[id];
+
+  const unlockedNames = (rObj?.unlocks || []).map(k => (
+    k === 'skill' ? 'Võ học (R)' : k === 'swap' ? 'Binh khí phụ & Đổi binh khí (Q)' : k === 'art' ? 'Khí công Thái Cực Chưởng (F)' : k
+  ));
+
+  const rewards = [];
+  for (const id of progress.newWeapons || []) {
+    const w = weaponLookup(id);
+    rewards.push(`<div class="end-reward-item weapon"><span>🔓 Mở khoá binh khí mới: ${esc(w?.icon || '⚔️')} ${esc(w?.name || id)}</span><span>Dùng ngay!</span></div>`);
+  }
+  for (const id of progress.achievements || []) {
+    const a = achLookup(id);
+    rewards.push(`<div class="end-reward-item"><span>🏅 Thành tựu mới: <b>${esc(a?.icon || '🏅')} ${esc(a?.name || id)}</b></span><span style="color:#ffe28a">${a?.xp ? `+${a.xp} KN` : '✓'}</span></div>`);
+  }
+  for (const id of progress.quests || []) {
+    const q = questLookup(id);
+    rewards.push(`<div class="end-reward-item"><span>📋 Xong nhiệm vụ: <b>${esc(q?.icon || '✓')} ${esc(q?.name || id)}</b></span><span style="color:#7ef7dc">${q?.xp ? `+${q.xp} KN` : '✓'}</span></div>`);
+  }
+
+  box.hidden = false;
+  box.className = 'end-progress-box';
+  box.innerHTML = `
+    <div class="end-xp-row">
+      <span class="end-xp-gain">+${progress.xpGained} kinh nghiệm</span>
+      <span>${esc(rObj.icon)} <b>Bậc ${esc(rObj.name)}</b> · ${nextObj ? `${progress.xp}/${nextObj.at} KN` : `${progress.xp} KN (Tối đa)`}</span>
+    </div>
+    <div class="xp-track"><div class="xp-fill" style="width:${pct}%"></div></div>
+    ${progress.rankUp ? `
+      <div class="end-rankup-banner">
+        <div class="end-rankup-title">🎉 LÊN BẬC ${esc(rObj.icon)} ${esc(rObj.name.toUpperCase())}!</div>
+        <div>${unlockedNames.length ? `Đã mở: <b>${esc(unlockedNames.join(', '))}</b> — ` : ''}${esc(rObj.blurb)}</div>
+      </div>
+    ` : ''}
+    ${rewards.length ? `<div class="end-rewards-list">${rewards.join('')}</div>` : ''}
+  `;
+}
+
 function showEndOverlay(msg) {
-  const { winner, reason, you, stats, lesson } = msg;
+  const { winner, reason, you, stats, lesson, progress } = msg;
   const won = winner === you;
   const draw = winner === 'draw';
 
@@ -1015,6 +1317,15 @@ function showEndOverlay(msg) {
       ? (won ? 'Đối thủ đã bỏ cuộc giữa trận.' : 'Bạn đã bỏ cuộc.')
       : (draw ? 'Hết giờ — hai bên ngang tài ngang sức!' : won ? 'Hết giờ — bạn dẫn trước đối thủ!' : 'Hết giờ — đối thủ dẫn trước.');
   $('#end-reason').textContent = reasonText;
+
+  // Progress & rank-up box (render immediately, then refresh profile to ensure names & lobby sync)
+  const prevProfile = profile;
+  renderEndProgressBox(progress || null, prevProfile);
+  refreshProfile().then(fresh => {
+    if (!$('#end-overlay').hidden && progress) {
+      renderEndProgressBox(progress, fresh || prevProfile);
+    }
+  });
 
   // Lesson result card & bot snapshot sync
   pendingCopyFinish = Boolean(lesson?.learning);
@@ -1049,7 +1360,6 @@ function showEndOverlay(msg) {
     ['☠ Hạ gục đối thủ', meS.kos ?? 0, foeS.kos ?? 0, true],
     ['💥 Sát thương gây ra', meS.dealt ?? 0, foeS.dealt ?? 0, false],
     ['🎯 Đòn đánh trúng', meS.hits ?? 0, foeS.hits ?? 0, false],
-    ['🔥 Kết liễu / Vỡ thế', `${meS.finishers ?? 0} / ${meS.breaks ?? 0}`, `${foeS.finishers ?? 0} / ${foeS.breaks ?? 0}`, false],
     ['🌀 Võ học / Khí công', `${meS.skills ?? 0} / ${meS.arts ?? 0}`, `${foeS.skills ?? 0} / ${foeS.arts ?? 0}`, false],
     ['✨ Gạt đòn / Đỡ', `${meS.parries ?? 0} / ${meS.blocks ?? 0}`, `${foeS.parries ?? 0} / ${foeS.blocks ?? 0}`, false],
     ['📥 Số lần nhặt cổ vật', meS.picks ?? 0, foeS.picks ?? 0, false],
@@ -1059,7 +1369,8 @@ function showEndOverlay(msg) {
   ).join('');
 
   $('#end-overlay').hidden = false;
-  if (won) audio.victory();
+  if (progress?.rankUp) audio.rankUp();
+  else if (won) audio.victory();
   else if (!draw) audio.defeat();
 }
 
@@ -1075,6 +1386,7 @@ function returnToLobby(targetTab = null) {
   $('#end-overlay').hidden = true;
   $('#lobby-overlay').hidden = false;
   setTabUI(targetTab || (wasLesson ? 'mybot' : 'play'));
+  refreshProfile();
   myBotUi.refreshBot();
   myBotUi.refreshBots();
   const mapObj = (info?.maps || Object.values(ARENA_MAPS)).find(m => m.id === selectedMap) || ARENA_MAPS['san-dinh'];
@@ -1119,6 +1431,13 @@ function sendInput(immediate = false) {
 function triggerAct(act) {
   if (!inMatch) return;
   audio.unlock();
+  const u = currentState?.fighters?.[mySide]?.unlocks;
+  if (u && (act === 'skill' || act === 'swap' || act === 'art') && !u[act]) {
+    const r = rankForUnlock(act);
+    const label = act === 'skill' ? 'Võ học [R]' : act === 'swap' ? 'Đổi binh khí [Q]' : 'Khí công [F]';
+    showToast(`🔒 ${label} mở ở bậc ${r.icon} ${r.name}!`, 1900);
+    return;
+  }
   pendingAct = act;
   sendInput(true);
 }
@@ -1348,11 +1667,12 @@ async function init() {
   $('#lobby-user-line').textContent = `Đấu sĩ: ${user.name}${liveTxt}`;
   $('#need-login').hidden = true;
   $('#lobby-body').hidden = false;
+  await refreshProfile();
   renderStyleCards();
   renderWeapon2Cards();
   renderMapCards();
   setTabUI('play');
-  await myBotUi.init({ user, info });
+  await myBotUi.init({ user, info, profile });
 }
 
 init();
