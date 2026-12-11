@@ -10,8 +10,13 @@ const $ = sel => document.querySelector(sel);
 const $$ = sel => [...document.querySelectorAll(sel)];
 
 const PREF_KEY = 'mindstead_arena_prefs';
-const WEAPON_ICONS = { boxer: '🥊', wrestler: '🤼', sword: '🗡️', archer: '🏹', dao: '⚔️', spear: '🔱' };
+const WEAPON_ICONS = {
+  boxer: '🥊', wrestler: '🤼', sword: '🗡️', archer: '🏹', dao: '⚔️', spear: '🔱',
+  con: '🥢', quat: '🪭', tieu: '🎯', roi: '➰', chuy: '🔨', trao: '🦅',
+};
 const STYLE_ICONS = WEAPON_ICONS;
+const FP_LOCK_SENS = 0.0026;
+const FP_DRAG_SENS = 0.0046;
 const DEFAULT_ACTION_LABELS = {
   approach: 'Áp sát', retreat: 'Lùi', strafeL: 'Vòng trái', strafeR: 'Vòng phải', relic: 'Nhặt cổ vật',
   light: 'Đòn nhẹ', heavy: 'Đòn mạnh', block: 'Đỡ', dodgeOut: 'Né ra', dodgeIn: 'Né vào', wait: 'Đứng thở',
@@ -75,6 +80,10 @@ let selectedMap = 'san-dinh';
 let selectedMode = 'bot'; // 'bot' | 'playerbot' | 'queue' | 'code'
 let selectedBotStyle = 'random';
 let selectedBotOwner = null;
+let cameraMode = 'third'; // 'third' | 'first'
+let fpFov = 78;
+let fpHintUntil = 0;
+let fpDrag = null; // { id, x, y, moved, pointerType }
 
 const myBotUi = createMyBotUI({
   onStartLesson: cfg => startLessonMatch(cfg),
@@ -91,7 +100,11 @@ try {
   selectedWeapon2 = secondWeaponFor(selectedStyle, saved.weapon2);
   if (saved.map && ARENA_MAPS[saved.map]) selectedMap = saved.map;
   if (saved.botStyle) selectedBotStyle = saved.botStyle;
+  if (saved.cameraMode === 'first' || saved.cameraMode === 'third') cameraMode = saved.cameraMode;
+  if (Number.isFinite(Number(saved.fpFov))) fpFov = Math.max(70, Math.min(90, Math.round(Number(saved.fpFov))));
 } catch { /* ignore */ }
+world.setCameraMode(cameraMode);
+world.setFpFov(fpFov);
 
 function savePrefs() {
   try {
@@ -100,6 +113,8 @@ function savePrefs() {
       weapon2: selectedWeapon2,
       map: selectedMap,
       botStyle: selectedBotStyle,
+      cameraMode,
+      fpFov,
     }));
   } catch { /* ignore */ }
 }
@@ -512,7 +527,9 @@ function renderWeapon2Cards() {
         ? '<span class="w2-tag locked-tag">🔒 Chưa mở</span>'
         : isDefault
           ? '<span class="w2-tag">Gợi ý</span>'
-          : `<span class="w2-tag">Chuỗi ${w.chain || 1}</span>`;
+          : w.ranged
+            ? '<span class="w2-tag">Đánh xa</span>'
+            : `<span class="w2-tag">Chuỗi ${w.chain || 1}</span>`;
 
     btn.innerHTML = `
       <div class="w2-head">
@@ -843,12 +860,12 @@ function updateMatchHUD(state) {
     const curWeapon = f.weapon || f.style;
     const otherWeapon = (f.weapons || []).find(w => w !== curWeapon) || secondWeaponFor(f.style, null);
     const canSwap = f.unlocks ? Boolean(f.unlocks.swap) : true;
-    $(`#f${idx}-icon`).textContent = WEAPON_ICONS[curWeapon] || '🥊';
+    $(`#f${idx}-icon`).textContent = WEAPON_ICONS[curWeapon] || WEAPONS[curWeapon]?.icon || '🥊';
     const w2El = $(`#f${idx}-w2`);
     if (w2El) {
       w2El.hidden = !canSwap;
       if (canSwap) {
-        w2El.textContent = WEAPON_ICONS[otherWeapon] || '';
+        w2El.textContent = WEAPON_ICONS[otherWeapon] || WEAPONS[otherWeapon]?.icon || '';
         w2El.title = `Binh khí phụ: ${WEAPONS[otherWeapon]?.name || otherWeapon}`;
       }
     }
@@ -1009,7 +1026,7 @@ function updateMatchHUD(state) {
   const blockBtn = $('#btn-block');
   const blockingNow = blockKeyHeld || blockBtnHeld || me.act?.kind === 'block';
   blockBtn.classList.toggle('active-hold', blockingNow);
-  $('#sk-block-sub').textContent = W.parry ? 'Gạt 0,25s' : 'Gạt 0,18s';
+  $('#sk-block-sub').textContent = W.parry ? `Gạt ${String(W.parry.window).replace('.', ',')}s` : 'Gạt 0,18s';
 
   // Combo floating banner above skill dock (simplified: chain only)
   const comboBanner = $('#combo-banner');
@@ -1029,10 +1046,10 @@ function syncAutoButton() {
   btn.disabled = Boolean(currentLesson);
   btn.setAttribute('aria-pressed', String(autoEnabled));
   if (currentLesson) {
-    btn.textContent = '🎓 Đang tập (tự đánh)';
+    btn.textContent = '🎓 Đang tập';
     btn.title = 'Không thể bật máy đánh thay trong buổi tập cho bot.';
   } else {
-    btn.textContent = autoEnabled ? '🤖 Đánh thay: BẬT [T]' : '🤖 Đánh thay [T]';
+    btn.textContent = autoEnabled ? '🤖 Tự đánh: BẬT' : '🤖 Tự đánh [T]';
     btn.title = 'Bật/tắt máy đánh thay bạn (phím T). Bấm di chuyển hoặc ra đòn sẽ tự tắt.';
   }
 }
@@ -1048,7 +1065,7 @@ function handleEventsAudioAndCallout(state) {
         } else if (ev.glow === 'gold') {
           audio.charge({ gold: true });
         } else if (ev.move === 'heavy' || ev.move === 'skill') {
-          audio.charge({ ranged: w === 'archer' || (w === 'sword' && ev.move === 'skill') });
+          audio.charge({ ranged: w === 'archer' || w === 'tieu' || ((w === 'sword' || w === 'quat') && ev.move === 'skill') });
         }
         break;
       }
@@ -1163,6 +1180,129 @@ function setMatchOverlaysVisible(active) {
   if (!active) {
     $('#hold-banner').hidden = true;
     $('#lesson-pill').hidden = true;
+    const fpHud = $('#fp-hud');
+    if (fpHud) fpHud.hidden = true;
+    releasePointerLock();
+  }
+}
+
+function releasePointerLock() {
+  fpDrag = null;
+  if (document.pointerLockElement === canvas) {
+    try { document.exitPointerLock?.(); } catch { /* ignore */ }
+  }
+}
+
+function syncCamButton() {
+  const btn = $('#cam-btn');
+  if (!btn) return;
+  const isFp = cameraMode === 'first';
+  btn.textContent = isFp ? '👁️ G1 [V]' : '🎥 G3 [V]';
+  btn.setAttribute('aria-pressed', String(isFp));
+  btn.title = isFp
+    ? 'Đang ở Góc nhìn thứ nhất (nhấn V để về góc 3 · chuột xoay ngắm · con lăn chỉnh FOV)'
+    : 'Đang ở Góc nhìn thứ ba (nhấn V để vào Góc nhìn thứ nhất)';
+}
+
+function toggleCameraMode() {
+  cameraMode = cameraMode === 'first' ? 'third' : 'first';
+  world.setCameraMode(cameraMode);
+  savePrefs();
+  syncCamButton();
+  if (cameraMode === 'first') {
+    fpHintUntil = performance.now() + 5500;
+    const hintEl = $('#fp-hint');
+    if (hintEl) {
+      const isNarrow = window.innerWidth <= 820;
+      hintEl.textContent = isNarrow
+        ? '👁️ Góc nhìn 1 · Kéo màn hình để ngắm · Bấm G1 để đổi lại'
+        : '👁️ Góc nhìn 1 · Di chuyển / kéo chuột để ngắm · Con lăn chỉnh FOV · V đổi góc · Esc hiện chuột';
+    }
+  } else {
+    releasePointerLock();
+    showToast('🎥 Góc nhìn thứ ba', 1400);
+  }
+  if (inMatch) sendInput(true);
+}
+
+function updateFirstPersonHud() {
+  const fpHud = $('#fp-hud');
+  if (!fpHud) return;
+  if (!inMatch) {
+    fpHud.hidden = true;
+    return;
+  }
+  const hud = world.getFirstPersonHudInfo(info?.aimAssist ?? 30);
+  if (!hud.active) {
+    fpHud.hidden = true;
+    return;
+  }
+  fpHud.hidden = false;
+
+  const ch = $('#fp-crosshair');
+  if (ch) {
+    ch.classList.toggle('locked-on', hud.foeInSight && !hud.foeGlow);
+    ch.classList.toggle('warn-red', hud.foeGlow === 'red');
+    ch.classList.toggle('warn-gold', hud.foeGlow === 'gold');
+  }
+
+  const distTag = $('#fp-dist-tag');
+  if (distTag) {
+    distTag.textContent = hud.foeInSight && hud.foeDist > 0 ? `${hud.foeDist.toFixed(1)}m` : '';
+  }
+
+  const danger = $('#fp-danger-banner');
+  if (danger) {
+    if (hud.foeGlow === 'red') {
+      danger.hidden = false;
+      danger.className = 'fp-danger-banner red';
+      danger.textContent = '🔴 ĐỐI THỦ TUNG ĐÒN ĐỎ — NÉ NGAY!';
+    } else if (hud.foeGlow === 'gold') {
+      danger.hidden = false;
+      danger.className = 'fp-danger-banner gold';
+      danger.textContent = '🟡 ĐÒN NẶNG — GẠT [SHIFT] HOẶC NÉ!';
+    } else {
+      danger.hidden = true;
+    }
+  }
+
+  const foeEdgeEl = $('#fp-foe-edge');
+  if (foeEdgeEl) {
+    if (hud.foeEdge) {
+      foeEdgeEl.hidden = false;
+      foeEdgeEl.style.left = `${hud.foeEdge.xPct.toFixed(1)}%`;
+      foeEdgeEl.style.top = `${hud.foeEdge.yPct.toFixed(1)}%`;
+      foeEdgeEl.className = `fp-edge-ind${hud.foeEdge.glow === 'red' ? ' red' : hud.foeEdge.glow === 'gold' ? ' gold' : ''}`;
+      $('#fp-foe-arrow').style.transform = `rotate(${hud.foeEdge.angleDeg.toFixed(1)}deg)`;
+      const tag = hud.foeEdge.glow === 'red' ? '🔴 ĐÒN ĐỎ' : hud.foeEdge.glow === 'gold' ? '🟡 ĐÒN NẶNG' : '⚔️ Đối thủ';
+      $('#fp-foe-txt').textContent = `${tag} ${Math.round(hud.foeEdge.dist)}m`;
+    } else {
+      foeEdgeEl.hidden = true;
+    }
+  }
+
+  const relEdgeEl = $('#fp-relic-edge');
+  if (relEdgeEl) {
+    if (hud.relicEdge) {
+      let relY = hud.relicEdge.yPct;
+      if (hud.foeEdge && Math.abs(hud.foeEdge.xPct - hud.relicEdge.xPct) < 14 && Math.abs(hud.foeEdge.yPct - relY) < 8) {
+        relY = relY < 68 ? relY + 8.5 : relY - 8.5;
+      }
+      relEdgeEl.hidden = false;
+      relEdgeEl.style.left = `${hud.relicEdge.xPct.toFixed(1)}%`;
+      relEdgeEl.style.top = `${relY.toFixed(1)}%`;
+      $('#fp-relic-arrow').style.transform = `rotate(${hud.relicEdge.angleDeg.toFixed(1)}deg)`;
+      $('#fp-relic-txt').textContent = `✨ ${Math.round(hud.relicEdge.dist)}m`;
+    } else {
+      relEdgeEl.hidden = true;
+    }
+  }
+
+  const hintEl = $('#fp-hint');
+  if (hintEl) {
+    const locked = document.pointerLockElement === canvas;
+    const calloutShowing = $('#callout')?.classList.contains('show');
+    hintEl.hidden = locked || Boolean(calloutShowing) || performance.now() > fpHintUntil;
   }
 }
 
@@ -1266,6 +1406,8 @@ function startConnection(customHello = null, { isLesson = false } = {}) {
       $('#lobby-overlay').hidden = true;
       $('#end-overlay').hidden = true;
       setMatchOverlaysVisible(true);
+      syncCamButton();
+      if (cameraMode === 'first') fpHintUntil = performance.now() + 6500;
 
       world.loadMatch({
         mapDef: currentMapDef,
@@ -1334,6 +1476,9 @@ function startConnection(customHello = null, { isLesson = false } = {}) {
     if (msg.t === 'finished') {
       inMatch = false;
       myBotUi.setInMatch(false);
+      releasePointerLock();
+      const fpHud = $('#fp-hud');
+      if (fpHud) fpHud.hidden = true;
       if (inputTimer) { clearInterval(inputTimer); inputTimer = null; }
       showEndOverlay(msg);
       return;
@@ -1675,6 +1820,8 @@ function sendInput(immediate = false) {
   lastSentBlock = block;
   const payload = { t: 'input', mx: Math.round(mx * 100) / 100, mz: Math.round(mz * 100) / 100, block };
   if (act) payload.act = act;
+  const fpAim = world.getFirstPersonAim();
+  if (fpAim !== null) payload.aim = Math.round(fpAim * 1000) / 1000;
   ws.send(JSON.stringify(payload));
 }
 
@@ -1688,6 +1835,7 @@ function triggerAct(act) {
     showToast(`🔒 ${label} mở ở bậc ${r.icon} ${r.name}!`, 1900);
     return;
   }
+  world.triggerLocalAction(act);
   pendingAct = act;
   sendInput(true);
 }
@@ -1732,6 +1880,10 @@ window.addEventListener('keydown', ev => {
     triggerAct('swap');
     return;
   }
+  if (ev.code === 'KeyV' && !ev.repeat) {
+    toggleCameraMode();
+    return;
+  }
   if (ev.code === 'KeyT' && !ev.repeat) {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ t: 'auto', enabled: !autoEnabled }));
@@ -1764,19 +1916,86 @@ window.addEventListener('blur', () => {
   touchDirs.clear();
   blockKeyHeld = false;
   blockBtnHeld = false;
+  fpDrag = null;
 });
 
-// Mouse combat on canvas: Left = light, Right = heavy, Wheel = zoom
+// Mouse combat & first-person look (supports both Pointer Lock and drag-to-look!)
 canvas.addEventListener('contextmenu', ev => ev.preventDefault());
+document.addEventListener('mousemove', ev => {
+  if (!inMatch || !world.isFirstPersonActive()) return;
+  if (document.pointerLockElement === canvas) {
+    world.rotateFirstPerson(-ev.movementX * FP_LOCK_SENS, -ev.movementY * FP_LOCK_SENS);
+  }
+});
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement !== canvas && inMatch && world.isFirstPersonActive()) {
+    fpHintUntil = performance.now() + 4500;
+  }
+});
+
 canvas.addEventListener('pointerdown', ev => {
   if (!inMatch) return;
   audio.unlock();
+  if (world.isFirstPersonActive()) {
+    if (document.pointerLockElement === canvas) {
+      if (ev.button === 0) triggerAct('light');
+      else if (ev.button === 2) triggerAct('heavy');
+      return;
+    }
+    if (ev.button === 2) {
+      triggerAct('heavy');
+      return;
+    }
+    if (ev.button === 0 || ev.pointerType !== 'mouse') {
+      fpDrag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, moved: 0, pointerType: ev.pointerType };
+      try { canvas.setPointerCapture?.(ev.pointerId); } catch { /* ignore */ }
+    }
+    return;
+  }
   if (ev.button === 0) triggerAct('light');
   else if (ev.button === 2) triggerAct('heavy');
 });
+
+canvas.addEventListener('pointermove', ev => {
+  if (!fpDrag || ev.pointerId !== fpDrag.id) return;
+  if (!inMatch || !world.isFirstPersonActive()) { fpDrag = null; return; }
+  const dx = ev.clientX - fpDrag.x;
+  const dy = ev.clientY - fpDrag.y;
+  fpDrag.x = ev.clientX;
+  fpDrag.y = ev.clientY;
+  fpDrag.moved += Math.hypot(dx, dy);
+  world.rotateFirstPerson(-dx * FP_DRAG_SENS, -dy * FP_DRAG_SENS);
+});
+
+const finishFpDrag = ev => {
+  if (!fpDrag || ev.pointerId !== fpDrag.id) return;
+  const drag = fpDrag;
+  fpDrag = null;
+  try { canvas.releasePointerCapture?.(ev.pointerId); } catch { /* ignore */ }
+  if (!inMatch || !world.isFirstPersonActive()) return;
+  if (drag.moved < 8) {
+    triggerAct('light');
+    if (drag.pointerType === 'mouse' && typeof canvas.requestPointerLock === 'function') {
+      try {
+        const res = canvas.requestPointerLock();
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch { /* ignore */ }
+    }
+  }
+};
+canvas.addEventListener('pointerup', finishFpDrag);
+canvas.addEventListener('pointercancel', finishFpDrag);
+
 canvas.addEventListener('wheel', ev => {
   if (!inMatch) return;
-  world.adjustZoom(ev.deltaY * 0.008);
+  if (world.isFirstPersonActive()) {
+    world.adjustZoom(ev.deltaY);
+    fpFov = world.getFpFov();
+    savePrefs();
+    showToast(`👁️ Góc nhìn FOV ${fpFov}°`, 900);
+  } else {
+    world.adjustZoom(ev.deltaY * 0.008);
+  }
 }, { passive: true });
 
 // Skill bar clickable/tappable buttons
@@ -1814,6 +2033,12 @@ for (const btn of $$('#touch-pad [data-dir]')) {
 }
 
 // Top-left match buttons
+$('#cam-btn')?.addEventListener('click', () => {
+  audio.unlock();
+  toggleCameraMode();
+});
+syncCamButton();
+
 $('#auto-btn').addEventListener('click', () => {
   audio.unlock();
   if (ws && ws.readyState === WebSocket.OPEN) {
@@ -1902,6 +2127,7 @@ function loop(now) {
     if (keys.has('KeyC')) world.adjustYaw(1.75 * dt);
   }
   world.render(dt);
+  updateFirstPersonHud();
 }
 requestAnimationFrame(loop);
 

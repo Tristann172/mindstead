@@ -155,6 +155,36 @@ export function createArenaAudio() {
         // Thương / Song đao: gió rít kim loại
         tone(420, 0.22, { type: 'triangle', gain: 0.085, slideTo: 740 });
         noise(0.18, { gain: 0.085, filterFreq: 1800 });
+      } else if (weapon === 'con') {
+        // Phong Ma Côn: côn quay gió trầm 3 nhịp
+        tone(220, 0.14, { type: 'triangle', gain: 0.09, slideTo: 360 });
+        tone(250, 0.14, { type: 'triangle', gain: 0.085, delay: 0.12, slideTo: 420 });
+        noise(0.24, { gain: 0.09, filterFreq: 950 });
+      } else if (weapon === 'quat') {
+        // Phiến Phong: quạt phẩy sắc gọn + luồng gió trong trẻo
+        noise(0.16, { gain: 0.095, filterFreq: 2800 });
+        tone(680, 0.22, { type: 'sine', gain: 0.085, slideTo: 1180 });
+      } else if (weapon === 'tieu') {
+        // Mãn Thiên Hoa Vũ: chuỗi tiêu kim loại vút sắc
+        [0, 0.035, 0.07].forEach((d, idx) => {
+          tone(860 + idx * 140, 0.09, { type: 'triangle', gain: 0.065, delay: d, slideTo: 420 });
+        });
+        noise(0.14, { gain: 0.075, filterFreq: 3200, filterType: 'highpass' });
+      } else if (weapon === 'roi') {
+        // Cuồng Xà Loạn Vũ: tiếng roi quất chát sắc
+        noise(0.08, { gain: 0.11, filterFreq: 3400, filterType: 'highpass' });
+        tone(560, 0.16, { type: 'sawtooth', gain: 0.07, slideTo: 240 });
+      } else if (weapon === 'chuy') {
+        // Thiên Cân Trụy: địa chấn trầm nặng
+        tone(110, 0.32, { type: 'sine', gain: 0.15, slideTo: 36 });
+        tone(175, 0.24, { type: 'sawtooth', gain: 0.085, slideTo: 52 });
+        noise(0.24, { gain: 0.12, filterFreq: 420, filterType: 'lowpass' });
+      } else if (weapon === 'trao') {
+        // Ưng Trảo Toái Cốt: móng sắt cào xé cao sắc liên tiếp
+        [0, 0.06, 0.12].forEach(d => {
+          tone(980, 0.08, { type: 'sawtooth', gain: 0.06, delay: d, slideTo: 520 });
+          noise(0.06, { gain: 0.07, delay: d, filterFreq: 3000 });
+        });
       } else {
         tone(280, 0.22, { type: 'sawtooth', gain: 0.075, slideTo: 490 });
         noise(0.16, { gain: 0.075, filterFreq: 1200 });
@@ -212,6 +242,22 @@ export function createArenaAudio() {
         tone(740, 0.24, { type: 'sine', gain: 0.1, slideTo: 320 });
         tone(1120, 0.18, { type: 'triangle', gain: 0.075, delay: 0.02, slideTo: 540 });
         noise(0.16, { gain: 0.09, filterFreq: 2600 });
+        return;
+      }
+      if (weapon === 'quat') {
+        // Phiến Phong: quạt bung 5 lưỡi gió trong trẻo
+        noise(0.15, { gain: 0.095, filterFreq: 2500 });
+        tone(820, 0.2, { type: 'sine', gain: 0.09, slideTo: 420 });
+        tone(1240, 0.16, { type: 'triangle', gain: 0.065, delay: 0.02, slideTo: 680 });
+        return;
+      }
+      if (weapon === 'tieu') {
+        // Phi Tiêu: kim loại vút sắc gọn (1 / 2 / 7 mũi)
+        const burst = skill ? [0, 0.028, 0.056, 0.084] : heavy ? [0, 0.032] : [0];
+        burst.forEach((d, idx) => {
+          tone((heavy ? 760 : 920) + idx * 75, 0.08, { type: 'triangle', gain: 0.068, delay: d, slideTo: 340 });
+        });
+        noise(0.09, { gain: 0.06, filterFreq: 3400, filterType: 'highpass' });
         return;
       }
       if (skill) {

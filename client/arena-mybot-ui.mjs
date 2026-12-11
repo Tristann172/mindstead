@@ -4,7 +4,10 @@ import { STYLES, WEAPONS, ARENA_MAPS } from '../shared/arena.mjs';
 
 const DRILL_COUNT_CHOICES = [1, 3, 5, 10];
 
-const STYLE_ICONS = { boxer: '🥊', wrestler: '🤼', sword: '🗡️', archer: '🏹', dao: '⚔️', spear: '🔱' };
+const STYLE_ICONS = {
+  boxer: '🥊', wrestler: '🤼', sword: '🗡️', archer: '🏹', dao: '⚔️', spear: '🔱',
+  con: '🥢', quat: '🪭', tieu: '🎯', roi: '➰', chuy: '🔨', trao: '🦅',
+};
 const DEFAULT_ACTION_LABELS = {
   approach: 'Áp sát', retreat: 'Lùi', strafeL: 'Vòng trái', strafeR: 'Vòng phải', relic: 'Nhặt cổ vật',
   light: 'Đòn nhẹ', heavy: 'Đòn mạnh', block: 'Đỡ', dodgeOut: 'Né ra', dodgeIn: 'Né vào', wait: 'Đứng thở',
@@ -121,7 +124,7 @@ export function createMyBotUI({
   const getMaps = () => info?.maps || Object.values(ARENA_MAPS);
   const getLabels = () => ({ ...DEFAULT_ACTION_LABELS, ...(info?.actionLabels || {}) });
   const styleName = id => WEAPONS[id]?.name || STYLES[id]?.name || id || 'Ngẫu nhiên';
-  const styleIcon = id => STYLE_ICONS[id] || '🎲';
+  const styleIcon = id => STYLE_ICONS[id] || WEAPONS[id]?.icon || '🎲';
   const modeMeta = id => getModes().find(m => m.id === id) || { id, icon: '🎓', name: id };
   const focusMeta = id => getFocuses().find(f => f.id === id) || { id, icon: '⚖️', name: id };
 

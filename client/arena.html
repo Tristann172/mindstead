@@ -137,13 +137,13 @@
     font-size: 10.5px; color: #7ef7dc; font-weight: 700;
   }
 
-  /* Weapon2 selector grid (6 weapons = 3x2) */
+  /* Weapon2 selector grid (12 weapons = 3x4) */
   .weapon2-grid {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px;
   }
   .weapon2-card {
     flex-direction: column; align-items: stretch; text-align: left;
-    padding: 9px 11px; border-radius: 11px; gap: 4px;
+    padding: 8px 10px; border-radius: 11px; gap: 3px;
     background: rgba(24, 37, 30, 0.88);
   }
   .weapon2-card[aria-pressed="true"] {
@@ -844,13 +844,14 @@
   .status-msg { font-size: 13px; color: #f6d58e; margin: 8px 0 0; min-height: 18px; }
   .status-msg.err { color: #ff8f80; }
 
-  /* ---- In-Match Top Controls (minimal 3 buttons) ---- */
+  /* ---- In-Match Top Controls (compact, never overlaps center HUD) ---- */
   .top-left-bar {
-    position: fixed; top: 12px; left: 12px; z-index: 16;
-    display: flex; gap: 6px; flex-wrap: wrap;
+    position: fixed; top: 10px; left: 10px; z-index: 16;
+    display: flex; gap: 5px; flex-wrap: wrap;
+    max-width: 268px;
   }
   .top-left-bar[hidden] { display: none; }
-  .top-left-bar button { padding: 7px 11px; font-size: 12.5px; }
+  .top-left-bar button { padding: 5px 8px; font-size: 11.5px; border-radius: 9px; }
 
   /* ---- Top Fighting HUD ---- */
   .fight-hud {
@@ -1105,6 +1106,110 @@
       0 0 14px currentColor;
   }
 
+  /* ---- First-Person HUD (Crosshair, Danger Warning & Edge Indicators) ---- */
+  .fp-hud {
+    position: fixed; inset: 0; pointer-events: none; z-index: 14;
+  }
+  .fp-hud[hidden] { display: none; }
+  .fp-crosshair {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 30px; height: 30px;
+    transition: transform 0.08s ease;
+  }
+  .fp-crosshair .ch-dot {
+    position: absolute; left: 50%; top: 50%; width: 5px; height: 5px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: #fff8de;
+    outline: 1.5px solid rgba(0, 0, 0, 0.78);
+    box-shadow: 0 0 6px rgba(0, 0, 0, 0.9);
+  }
+  .fp-crosshair .ch-line {
+    position: absolute; background: rgba(255, 248, 222, 0.94);
+    outline: 1px solid rgba(0, 0, 0, 0.72);
+    box-shadow: 0 0 4px rgba(0, 0, 0, 0.85);
+  }
+  .fp-crosshair .ch-top { left: 50%; top: 0; width: 2px; height: 8px; transform: translateX(-50%); }
+  .fp-crosshair .ch-bot { left: 50%; bottom: 0; width: 2px; height: 8px; transform: translateX(-50%); }
+  .fp-crosshair .ch-left { top: 50%; left: 0; height: 2px; width: 8px; transform: translateY(-50%); }
+  .fp-crosshair .ch-right { top: 50%; right: 0; height: 2px; width: 8px; transform: translateY(-50%); }
+  .fp-crosshair.locked-on .ch-dot,
+  .fp-crosshair.locked-on .ch-line {
+    background: #4ef5d2;
+    box-shadow: 0 0 8px rgba(78, 245, 210, 0.85);
+  }
+  .fp-crosshair.locked-on { transform: translate(-50%, -50%) scale(1.12); }
+  .fp-crosshair.warn-red .ch-dot,
+  .fp-crosshair.warn-red .ch-line {
+    background: #ff4a38;
+    box-shadow: 0 0 10px rgba(255, 62, 42, 0.95);
+  }
+  .fp-crosshair.warn-gold .ch-dot,
+  .fp-crosshair.warn-gold .ch-line {
+    background: #ffd43c;
+    box-shadow: 0 0 10px rgba(255, 212, 60, 0.95);
+  }
+  .fp-dist-tag {
+    position: fixed; left: 50%; top: calc(50% + 22px); transform: translateX(-50%);
+    font-size: 11px; font-weight: 800; color: rgba(255, 244, 214, 0.88);
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+    font-variant-numeric: tabular-nums;
+  }
+  .fp-danger-banner {
+    position: fixed; left: 50%; top: calc(50% - 56px); transform: translateX(-50%);
+    padding: 5px 14px; border-radius: 99px;
+    font-size: 12.5px; font-weight: 900; letter-spacing: 0.4px;
+    color: #fff6e8; white-space: nowrap;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  }
+  .fp-danger-banner[hidden] { display: none; }
+  .fp-danger-banner.red {
+    background: rgba(186, 26, 20, 0.92);
+    border: 1.5px solid #ff6a54;
+  }
+  .fp-danger-banner.gold {
+    background: rgba(152, 98, 12, 0.92);
+    border: 1.5px solid #ffe066;
+    color: #fff8d6;
+  }
+  .fp-edge-ind {
+    position: fixed; transform: translate(-50%, -50%);
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 9px; border-radius: 99px;
+    font-size: 11.5px; font-weight: 800; white-space: nowrap;
+    background: rgba(20, 14, 14, 0.84);
+    border: 1.5px solid rgba(255, 118, 86, 0.85);
+    color: #ffd9cc;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
+  }
+  .fp-edge-ind[hidden] { display: none; }
+  .fp-edge-ind.red {
+    background: rgba(176, 24, 18, 0.94);
+    border-color: #ff7c68; color: #fff4ee;
+  }
+  .fp-edge-ind.gold {
+    background: rgba(140, 88, 10, 0.92);
+    border-color: #ffe066; color: #fff8d4;
+  }
+  .fp-edge-ind.relic {
+    background: rgba(26, 24, 14, 0.82);
+    border-color: rgba(255, 214, 102, 0.78);
+    color: #ffeaa4;
+    font-size: 11px; padding: 3px 8px;
+  }
+  .fp-edge-arrow {
+    display: inline-block; font-size: 12px; line-height: 1;
+  }
+  .fp-hint {
+    position: fixed; left: 50%; bottom: 138px; transform: translateX(-50%);
+    padding: 4px 12px; border-radius: 99px;
+    background: rgba(12, 20, 17, 0.78);
+    border: 1px solid rgba(255, 236, 184, 0.28);
+    font-size: 11.5px; color: rgba(242, 246, 238, 0.92);
+    white-space: nowrap;
+  }
+  .fp-hint[hidden] { display: none; }
+
   /* ---- End Match Overlay ---- */
   .end-hero { text-align: center; margin-bottom: 12px; }
   .end-badge { font-size: 42px; line-height: 1; margin-bottom: 6px; }
@@ -1119,8 +1224,9 @@
   .end-table tr.hl td { color: #ffe7a6; font-weight: 800; }
 
   .toast {
-    position: fixed; bottom: 104px; left: 50%; transform: translateX(-50%);
-    z-index: 25; padding: 7px 14px; font-size: 13px; font-weight: 600; color: #fff6dc;
+    position: fixed; top: 92px; left: 50%; transform: translateX(-50%);
+    z-index: 25; padding: 6px 14px; font-size: 12.5px; font-weight: 600; color: #fff6dc;
+    max-width: calc(100vw - 24px); text-align: center;
   }
   .toast[hidden] { display: none; }
 
@@ -1130,18 +1236,52 @@
     .rank-roadmap { grid-template-columns: repeat(2, 1fr); }
     .quest-row { grid-template-columns: 1fr; gap: 4px; }
     .record-box { justify-content: flex-start; }
-    .fight-hud {
-      grid-template-columns: 1fr 74px 1fr;
-      gap: 6px; padding: 7px 10px; top: 48px; width: calc(100vw - 16px);
+    .top-left-bar {
+      top: 6px; left: 8px; max-width: calc(100vw - 16px); gap: 4px;
     }
-    .clock-time { font-size: 18px; }
-    .skill-bar { flex-wrap: wrap; justify-content: center; gap: 5px; padding: 6px; }
-    .skill-btn { min-width: 70px; height: 52px; padding: 14px 5px 4px; }
-    .skill-btn .sk-name { font-size: 10.5px; }
-    .skill-btn .sk-sub { font-size: 9.5px; }
+    .top-left-bar button { padding: 4px 7px; font-size: 11px; }
+    .fight-hud {
+      grid-template-columns: minmax(0, 1fr) 62px minmax(0, 1fr);
+      gap: 5px; padding: 6px 8px; top: 40px; width: calc(100vw - 16px);
+    }
+    .fighter-head { gap: 3px; font-size: 11.5px; }
+    .side-dot, .w2-mini, .rank-mini { display: none; }
+    .f-name { flex: 1; min-width: 38px; }
+    .hp-num { font-size: 10px; }
+    .relic-pip { width: 8px; height: 8px; }
+    .clock-time { font-size: 16px; }
+    .clock-map { font-size: 9px; }
+    .callout { top: 122px; padding: 6px 12px; max-width: calc(100vw - 24px); }
+    .callout-title { font-size: 13.5px; }
+    .callout-sub { font-size: 10.5px; }
+    .toast { top: 112px; font-size: 11.5px; padding: 5px 10px; }
+    .fp-hint {
+      bottom: auto; top: 114px; font-size: 10.5px; padding: 4px 10px;
+      white-space: normal; text-align: center; max-width: calc(100vw - 24px);
+    }
+    .action-dock {
+      left: auto; right: 6px; bottom: 8px; transform: none;
+      max-width: calc(100vw - 154px);
+      align-items: flex-end;
+    }
+    .skill-bar {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px; padding: 5px; width: 100%;
+    }
+    .skill-btn {
+      min-width: 0; width: 100%; height: 42px; padding: 3px 3px; border-radius: 8px;
+    }
+    .skill-btn .sk-key { display: none; }
+    .skill-btn .sk-name { font-size: 10px; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .skill-btn .sk-sub { font-size: 8.5px; }
+    .skill-btn .sk-extra { display: none; }
     .controls-strip { display: none; }
-    .touch-pad { display: grid; }
-    .hold-banner { top: 140px; }
+    .touch-pad {
+      display: grid; left: 6px; bottom: 12px;
+      grid-template-columns: repeat(3, 44px); gap: 3px;
+    }
+    .touch-pad button { width: 44px; height: 44px; font-size: 16px; }
+    .hold-banner { top: 116px; }
   }
 </style>
 </head>
@@ -1152,10 +1292,33 @@
 
   <!-- Top-left compact controls -->
   <div id="top-left-bar" class="top-left-bar" hidden>
-    <button id="auto-btn" type="button" aria-pressed="false" title="Bật/tắt máy đánh thay bạn (phím T). Bấm di chuyển hoặc ra đòn sẽ tự tắt.">🤖 Đánh thay [T]</button>
+    <button id="cam-btn" type="button" aria-pressed="false" title="Đổi giữa góc nhìn thứ ba và góc nhìn thứ nhất (phím V)">🎥 G3 [V]</button>
+    <button id="auto-btn" type="button" aria-pressed="false" title="Bật/tắt máy đánh thay bạn (phím T). Bấm di chuyển hoặc ra đòn sẽ tự tắt.">🤖 Tự đánh [T]</button>
     <button id="mute-btn" type="button" aria-pressed="false" title="Bật/tắt âm thanh (phím M)">🔊</button>
-    <button id="forfeit-btn" type="button" class="warn-btn">🏳 Bỏ cuộc</button>
+    <button id="forfeit-btn" type="button" class="warn-btn" title="Bỏ cuộc trận này">🏳 Bỏ</button>
     <div id="lesson-pill" class="lesson-pill" hidden></div>
+  </div>
+
+  <!-- First-Person HUD (Crosshair, Attack Warning & Offscreen Edge Indicators) -->
+  <div id="fp-hud" class="fp-hud" aria-hidden="true" hidden>
+    <div id="fp-danger-banner" class="fp-danger-banner" hidden></div>
+    <div id="fp-crosshair" class="fp-crosshair">
+      <span class="ch-line ch-top"></span>
+      <span class="ch-line ch-bot"></span>
+      <span class="ch-line ch-left"></span>
+      <span class="ch-line ch-right"></span>
+      <span class="ch-dot"></span>
+    </div>
+    <div id="fp-dist-tag" class="fp-dist-tag"></div>
+    <div id="fp-foe-edge" class="fp-edge-ind" hidden>
+      <span id="fp-foe-arrow" class="fp-edge-arrow">➤</span>
+      <span id="fp-foe-txt">⚔️ Đối thủ</span>
+    </div>
+    <div id="fp-relic-edge" class="fp-edge-ind relic" hidden>
+      <span id="fp-relic-arrow" class="fp-edge-arrow">➤</span>
+      <span id="fp-relic-txt">✨ Cổ vật</span>
+    </div>
+    <div id="fp-hint" class="fp-hint">👁️ Góc nhìn 1 · Di chuyển / kéo chuột để ngắm · Con lăn chỉnh FOV · V đổi góc · Esc hiện chuột</div>
   </div>
 
   <!-- Top fighting HUD -->
@@ -1271,7 +1434,7 @@
       </button>
     </div>
     <div class="controls-strip">
-      WASD: Đi · J / Trái: Đòn nhẹ · K / Phải: Đòn mạnh · R: Võ học · F: Thái Cực · Q: Đổi binh khí · Space: Né · Shift / L: Đỡ &amp; Gạt · Z / C: Xoay góc nhìn
+      WASD: Đi · J / Trái: Đòn nhẹ · K / Phải: Đòn mạnh · R: Võ học · F: Thái Cực · Q: Đổi binh khí · Space: Né · Shift / L: Đỡ &amp; Gạt · V: Góc nhìn 1/3 · Z / C: Xoay góc nhìn
     </div>
   </section>
 
@@ -1350,7 +1513,7 @@
             ⚔️ Đấu trường
           </button>
           <button type="button" class="lobby-tab" data-tab="achievements" role="tab" aria-selected="false">
-            🏅 Thành tựu <span id="tab-ach-badge" class="tab-badge empty">0/12</span>
+            🏅 Thành tựu <span id="tab-ach-badge" class="tab-badge empty">0/14</span>
           </button>
           <button type="button" class="lobby-tab" data-tab="mybot" role="tab" aria-selected="false">
             🧠 Bot của tôi <span id="tab-mybot-badge" class="tab-badge empty">…</span><span id="tab-mybot-unseen" class="unseen-dot" hidden>0</span>
@@ -1422,7 +1585,7 @@
           </div>
 
           <div class="quick-guide">
-            <b>Luật nhanh:</b> Đòn sáng <b>Đỏ</b> không đỡ được (phải né); đòn sáng <b>Vàng</b> gạt đúng lúc bằng <b>Shift/L</b> làm đối thủ khựng ngay! Đánh từ 20 giây trở lên nhận <b>kinh nghiệm</b> để lên bậc, mở dần <b>Võ học (R)</b>, <b>Binh khí phụ (Q)</b> và <b>Khí công (F)</b>. Giữ đủ <b>7 cổ vật</b> 15s (Lôi Đài Gió: 10s) để thắng ngay.
+            <b>Luật nhanh:</b> Đòn sáng <b>Đỏ</b> không đỡ được (phải né); đòn sáng <b>Vàng</b> gạt đúng lúc bằng <b>Shift/L</b> làm đối thủ khựng ngay! Bấm <b>V</b> trong trận để đổi sang <b>Góc nhìn thứ nhất</b> (xoay chuột để tự ngắm). Đánh từ 20 giây trở lên nhận <b>kinh nghiệm</b> để lên bậc, mở dần <b>Võ học (R)</b>, <b>Binh khí phụ (Q)</b> và <b>Khí công (F)</b>. Giữ đủ <b>7 cổ vật</b> 15s (Lôi Đài Gió: 10s) để thắng ngay.
           </div>
 
           <p id="lobby-status" class="status-msg"></p>
