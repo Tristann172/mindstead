@@ -7,6 +7,10 @@ import {
 import { heroActionLabel } from '../shared/duel-hero-brain.mjs';
 import { createDuelWorld } from './duel-world.mjs';
 import { createDuelAudio } from './duel-audio.mjs';
+import {
+  createFriendsUI, readPendingSentInvite, clearPendingSentInvite,
+  readAcceptedFriendInvite, clearAcceptedFriendInvite,
+} from './friends-ui.mjs';
 
 const $ = sel => document.querySelector(sel);
 const audio = createDuelAudio();
@@ -58,6 +62,10 @@ const lobbyUserLine = $('#lobby-user-line');
 const needLogin = $('#need-login');
 const lobbyBody = $('#lobby-body');
 const lobbyStatus = $('#lobby-status');
+const moiCodeParam = (new URLSearchParams(location.search).get('moi') || '').trim().toUpperCase();
+let friendsUi = null;
+let activeFriendInvite = null; // { code, fromName }
+let isSendingFriendWait = false;
 const botOpts = $('#bot-opts');
 const codeOpts = $('#code-opts');
 const roomCodeInput = $('#room-code');
@@ -1133,7 +1141,180 @@ async function checkLogin() {
   loadHelperBrainStatus();
   loadLadderAndLive();
   loadReplays();
+
+  if (!me.admin) {
+    friendsUi = createFriendsUI({
+      place: 'duel',
+      button: $('#duel-friends-btn'),
+      badgeEl: $('#duel-friends-btn .fr-badge'),
+      isInMatch: () => matchActive,
+      onStartOwnInvite: inv => { startOwnFriendInvite(inv); return true; },
+      onAcceptIncoming: inv => { openIncomingFriendInvite(inv); return true; },
+      onNotify: msg => showToast(msg, 3800),
+    });
+  }
+
+  if (moiCodeParam && /^[A-Z0-9]{3,12}$/.test(moiCodeParam)) {
+    const savedSent = readPendingSentInvite(moiCodeParam);
+    if (savedSent && friendsUi) {
+      startOwnFriendInvite(savedSent);
+    } else {
+      const overview = friendsUi ? await friendsUi.poll() : null;
+      const matchedSent = (overview?.sentInvites || []).find(s => String(s.code).toUpperCase() === moiCodeParam);
+      if (matchedSent && friendsUi) {
+        if (matchedSent.status === 'pending') {
+          startOwnFriendInvite({
+            id: matchedSent.id,
+            code: matchedSent.code,
+            toName: matchedSent.to?.name || '',
+            mode: 'duel',
+            expiresAt: matchedSent.expiresAt,
+          });
+        } else if (matchedSent.status === 'declined') {
+          const msg = `${matchedSent.to?.name || 'Bạn'} đã từ chối lời mời.`;
+          setLobbyStatus(msg, true);
+          showToast(msg, 3800);
+          clearMoiFromUrl();
+        } else if (matchedSent.status === 'expired') {
+          setLobbyStatus('Lời mời đã hết hạn.', true);
+          showToast('Lời mời đã hết hạn.', 3800);
+          clearMoiFromUrl();
+        }
+      } else {
+        const accepted = readAcceptedFriendInvite(moiCodeParam);
+        openIncomingFriendInvite({
+          code: moiCodeParam,
+          fromName: accepted?.fromName || '',
+        });
+      }
+    }
+  }
 }
+
+function clearMoiFromUrl() {
+  if (!new URLSearchParams(location.search).has('moi')) return;
+  try { history.replaceState(null, '', '/duel.html'); } catch { /* ignore */ }
+}
+
+function setFriendInviteStatus(msg, isErr = false) {
+  const el = $('#fi-status');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.classList.toggle('err', Boolean(isErr));
+}
+
+function renderFriendInviteCards() {
+  const grid = $('#fi-card-grid');
+  const desc = $('#fi-card-desc');
+  if (!grid || !CARDS || !CARD_IDS?.length) return;
+  const items = [
+    { id: '', name: '🎲 Ngẫu nhiên', desc: 'Hệ thống bốc ngẫu nhiên một thẻ nghề khi vào trận.' },
+    ...CARD_IDS.map(id => ({ id, name: CARDS[id].name, desc: CARDS[id].desc })),
+  ];
+  grid.replaceChildren(...items.map(item => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'perk-btn';
+    b.dataset.card = item.id;
+    b.setAttribute('aria-pressed', String(item.id === selectedCard));
+    const title = document.createElement('b');
+    title.textContent = item.name;
+    b.appendChild(title);
+    b.addEventListener('click', () => {
+      selectedCard = item.id;
+      for (const el of cardGrid.querySelectorAll('.perk-btn')) {
+        el.setAttribute('aria-pressed', String(el.dataset.card === selectedCard));
+      }
+      cardDesc.textContent = item.desc;
+      renderFriendInviteCards();
+    });
+    return b;
+  }));
+  const cur = items.find(i => i.id === selectedCard) || items[0];
+  if (desc) desc.textContent = cur.desc;
+}
+
+function buildDuelInviteHello(code) {
+  const hello = { t: 'hello', code };
+  if (selectedCard) hello.card = selectedCard;
+  if (heroAutoStartCb?.checked) hello.heroAuto = true;
+  hello.heroHelpers = Boolean(heroHelpersStartCb?.checked);
+  return hello;
+}
+
+function openIncomingFriendInvite({ code, fromName = '' }) {
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{3,12}$/.test(cleanCode)) return;
+  activeFriendInvite = { code: cleanCode, fromName };
+  $('#fi-title').textContent = fromName
+    ? `⚔️ Lời mời từ ${fromName} · Đấu Làng`
+    : '⚔️ Vào phòng mời Đấu Làng';
+  $('#fi-meta-pill').textContent = `Thung Lũng Đôi · Mã ${cleanCode}`;
+  setFriendInviteStatus('');
+  endOverlay.hidden = true;
+  lobbyOverlay.hidden = false;
+  lobbyBody.hidden = true;
+  $('#friend-invite-panel').hidden = false;
+  renderFriendInviteCards();
+}
+
+function closeIncomingFriendInvite() {
+  closeSocket();
+  activeFriendInvite = null;
+  clearAcceptedFriendInvite();
+  clearMoiFromUrl();
+  setFriendInviteStatus('');
+  $('#friend-invite-panel').hidden = true;
+  if (me) lobbyBody.hidden = false;
+  startBtn.disabled = false;
+  cancelWaitBtn.hidden = true;
+}
+
+function startOwnFriendInvite(inv) {
+  activeFriendInvite = null;
+  $('#friend-invite-panel').hidden = true;
+  endOverlay.hidden = true;
+  lobbyOverlay.hidden = false;
+  lobbyBody.hidden = false;
+
+  isSendingFriendWait = true;
+  friendsUi?.startWaitingInvite({
+    id: inv.id,
+    code: inv.code,
+    toName: inv.toName || '',
+    mode: 'duel',
+    expiresAt: inv.expiresAt,
+    message: inv.message || '',
+    onCancel: () => {
+      isSendingFriendWait = false;
+      closeSocket();
+      startBtn.disabled = false;
+      cancelWaitBtn.hidden = true;
+      clearMoiFromUrl();
+      setLobbyStatus('Đã huỷ lời mời.');
+    },
+    onOutcome: (_kind, msg) => {
+      isSendingFriendWait = false;
+      closeSocket();
+      startBtn.disabled = false;
+      cancelWaitBtn.hidden = true;
+      clearMoiFromUrl();
+      setLobbyStatus(msg, true);
+    },
+  });
+
+  closeSocket();
+  startBtn.disabled = true;
+  openDuelSocket(buildDuelInviteHello(inv.code), false);
+}
+
+$('#fi-cancel-btn')?.addEventListener('click', () => closeIncomingFriendInvite());
+$('#fi-join-btn')?.addEventListener('click', () => {
+  if (!activeFriendInvite || !me) return;
+  setFriendInviteStatus('Đang vào phòng Đấu Làng…');
+  closeSocket();
+  openDuelSocket(buildDuelInviteHello(activeFriendInvite.code), false);
+});
 
 // ---- WebSocket Connection ----
 function closeSocket() {
@@ -1199,8 +1380,15 @@ function openDuelSocket(hello, watching) {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.t === 'error') {
+      if (isSendingFriendWait) {
+        isSendingFriendWait = false;
+        friendsUi?.stopWaitingInvite();
+        clearMoiFromUrl();
+      }
       if (watching) setWatchStatus(msg.message || 'Không vào xem được phòng này.', true);
-      else {
+      else if (activeFriendInvite && !$('#friend-invite-panel').hidden) {
+        setFriendInviteStatus(msg.message || 'Không thể vào trận.', true);
+      } else {
         startBtn.disabled = false;
         setLobbyStatus(msg.message || 'Không thể vào trận.', true);
       }
@@ -1208,12 +1396,16 @@ function openDuelSocket(hello, watching) {
       return;
     }
     if (msg.t === 'waiting') {
-      cancelWaitBtn.hidden = false;
-      setLobbyStatus(
-        msg.code
-          ? `Đang chờ bạn bè vào cùng mã phòng: ${msg.code} (gửi mã này cho bạn để vào cùng trận).`
-          : 'Đang trong hàng chờ ghép đối thủ…'
-      );
+      if (activeFriendInvite && !$('#friend-invite-panel').hidden) {
+        setFriendInviteStatus(`Đang chờ đối thủ vào phòng ${msg.code || activeFriendInvite.code}…`);
+      } else if (!isSendingFriendWait) {
+        cancelWaitBtn.hidden = false;
+        setLobbyStatus(
+          msg.code
+            ? `Đang chờ bạn bè vào cùng mã phòng: ${msg.code} (gửi mã này cho bạn để vào cùng trận).`
+            : 'Đang trong hàng chờ ghép đối thủ…'
+        );
+      }
       return;
     }
     if (msg.t === 'start') {
@@ -1259,9 +1451,15 @@ function openDuelSocket(hello, watching) {
     if (ws !== sock) return;
     ws = null;
     if (!matchActive) {
+      if (isSendingFriendWait) {
+        isSendingFriendWait = false;
+        friendsUi?.stopWaitingInvite();
+        clearMoiFromUrl();
+      }
       startBtn.disabled = false;
       cancelWaitBtn.hidden = true;
-      if (!watching) setLobbyStatus('Kết nối đã đóng. Vui lòng thử lại hoặc đăng nhập lại.', true);
+      if (activeFriendInvite && !$('#friend-invite-panel').hidden) setFriendInviteStatus('Kết nối đã đóng. Thử bấm lại nhé.', true);
+      else if (!watching) setLobbyStatus('Kết nối đã đóng. Vui lòng thử lại hoặc đăng nhập lại.', true);
     } else if (!endShown && !replayData) {
       showToast('⚠️ Mất kết nối với máy chủ trận đấu.', 4500);
     }
@@ -1309,6 +1507,18 @@ function updateFpvUi(isFpv) {
 
 function startMatch(msg) {
   cleanupMatch(false);
+  if (isSendingFriendWait) {
+    isSendingFriendWait = false;
+    friendsUi?.stopWaitingInvite();
+  }
+  if (activeFriendInvite) {
+    activeFriendInvite = null;
+    $('#friend-invite-panel').hidden = true;
+    lobbyBody.hidden = false;
+  }
+  clearMoiFromUrl();
+  clearPendingSentInvite();
+  clearAcceptedFriendInvite();
   isSpectator = Boolean(msg.you?.spectator) || msg.you?.team === null || msg.you?.team === undefined;
   myTeam = isSpectator ? 0 : (msg.you?.team ?? 0);
   currentRoomCode = msg.code || '';

@@ -82,9 +82,30 @@
     padding: 22px 24px;
   }
   .card-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    flex-wrap: wrap;
     margin-bottom: 10px;
   }
+  .card-head-actions {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .friend-invite-panel {
+    margin-top: 8px; padding: 14px 16px; border-radius: 13px;
+    background: linear-gradient(135deg, rgba(20, 44, 37, 0.92), rgba(26, 36, 30, 0.92));
+    border: 1.5px solid rgba(70, 226, 194, 0.5);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .friend-invite-panel[hidden] { display: none; }
+  .fi-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .fi-title { margin: 0; font-size: 17px; font-weight: 800; color: #ffe8ad; }
+  .fi-pill {
+    font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+    background: rgba(46, 196, 166, 0.16); border: 1px solid rgba(70, 226, 194, 0.42);
+    color: #9ff7e4;
+  }
+  .fi-sub { margin: 0; font-size: 12.5px; color: #c4dacb; line-height: 1.4; }
   .card-title {
     margin: 0; font-size: 22px; font-weight: 800; letter-spacing: 0.2px;
     color: #ffe9b8;
@@ -1041,13 +1062,33 @@
     <div class="card glass">
       <div class="card-head">
         <h1 class="card-title">⚔️ Đấu Làng 1v1 · Thung Lũng Đôi</h1>
-        <a class="btn-link" href="/">← Thế giới chính</a>
+        <div class="card-head-actions">
+          <button id="duel-friends-btn" class="fr-trigger-btn" type="button" hidden>👥 Bạn bè<span class="fr-badge" hidden></span></button>
+          <a class="btn-link" href="/">← Thế giới chính</a>
+        </div>
       </div>
       <p class="sub" id="lobby-user-line">Đang kiểm tra đăng nhập…</p>
 
       <div id="need-login" class="sub-panel" hidden>
         <p style="margin:0 0 10px;color:#ffdca8">Bạn cần đăng nhập tài khoản Mindstead trước khi vào Đấu Làng.</p>
         <a class="btn-link primary" href="/" style="color:#071f1a;background:#3ad3b3">Đăng nhập ở màn hình chính</a>
+      </div>
+
+      <!-- Friend Match Invite Quick Picker (?moi=CODE) -->
+      <div id="friend-invite-panel" class="friend-invite-panel" hidden>
+        <div class="fi-head">
+          <h2 id="fi-title" class="fi-title">⚔️ Lời mời vào Đấu Làng</h2>
+          <span id="fi-meta-pill" class="fi-pill">Thung Lũng Đôi</span>
+        </div>
+        <p id="fi-sub" class="fi-sub">Chọn nhanh thẻ nghề cho đội của bạn rồi bấm Vào trận ngay!</p>
+        <div class="section-label" style="margin:4px 0 2px">Thẻ nghề cho đội (tuỳ chọn)</div>
+        <div id="fi-card-grid" class="card-grid"></div>
+        <p id="fi-card-desc" class="perk-desc" style="margin:0"></p>
+        <p id="fi-status" class="status-msg"></p>
+        <div class="lobby-actions" style="margin-top:4px">
+          <button id="fi-cancel-btn" type="button">← Về sảnh</button>
+          <button id="fi-join-btn" type="button" class="primary" style="padding:10px 22px;font-size:14.5px">⚔️ Vào trận ngay</button>
+        </div>
       </div>
 
       <div id="lobby-body" hidden>

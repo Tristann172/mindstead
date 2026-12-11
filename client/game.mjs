@@ -17,6 +17,7 @@ import { createVillageAudio } from './village-audio.mjs';
 import { createTutorialUi } from './tutorial-ui.mjs';
 import { createSession, isOfflineMode } from './session.mjs';
 import { setAuthMap, ensureLoggedIn, chooseEntrySetup, currentUser, logout, buildSkillPicker, PLAYER_SKILLS } from './auth.mjs';
+import { createFriendsUI } from './friends-ui.mjs';
 import { MENU_MAPS, MENU_TABS, TUTORIAL_MODE, availableModes, launchUrl, parseLaunch, menuUrl } from '../shared/menu.mjs';
 import { normalizeTutorialProgress, tutorialChapters, tutorialOpenChapter, tutorialReset, tutorialShow } from '../shared/tutorial.mjs';
 
@@ -97,6 +98,13 @@ function openMainMenu({ user }) {
     userPillEl.classList.add('online');
     logoutBtn.hidden = false;
     logoutBtn.onclick = () => logout();
+    if (!user.admin) {
+      createFriendsUI({
+        place: 'menu',
+        button: $('#menu-friends-btn'),
+        badgeEl: $('#menu-friends-btn .fr-badge'),
+      });
+    }
   } else {
     userPillEl.textContent = '💻 Chơi đơn (ngoại tuyến)';
     userPillEl.classList.remove('online');
@@ -2557,5 +2565,13 @@ if (session.isTutorial) {
     sysTutBtn.textContent = p.finished ? '❓ Hướng dẫn người mới' : `❓ Hướng dẫn người mới (${done}/${total})`;
     sysTutBtn.addEventListener('click', () => goToMenu('tutorial'));
   }
+}
+if (online && loggedUser && !loggedUser.admin) {
+  createFriendsUI({
+    place: 'village',
+    button: $('#friends-hud-btn'),
+    badgeEl: $('#friends-hud-badge'),
+    onNotify: msg => setMessage(msg),
+  });
 }
 requestAnimationFrame(loop);

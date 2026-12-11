@@ -4,6 +4,10 @@ import { currentUser } from './auth.mjs';
 import { createArenaWorld } from './arena-world.mjs';
 import { createArenaAudio } from './arena-audio.mjs';
 import { createMyBotUI } from './arena-mybot-ui.mjs';
+import {
+  createFriendsUI, readPendingSentInvite, clearPendingSentInvite,
+  readAcceptedFriendInvite, clearAcceptedFriendInvite, arenaMapLabel,
+} from './friends-ui.mjs';
 import { STYLES, WEAPONS, ART, ARENA_MAPS, RELIC_COUNT, SWAP_CD, secondWeaponFor } from '../shared/arena.mjs';
 
 const $ = sel => document.querySelector(sel);
@@ -46,9 +50,15 @@ const world = createArenaWorld(canvas, { fxLayer });
 const audio = createArenaAudio();
 
 // ---- App State ----
-const challengeParam = new URLSearchParams(location.search).get('thach')?.trim() || '';
+const urlParams = new URLSearchParams(location.search);
+const challengeParam = urlParams.get('thach')?.trim() || '';
+const moiCodeParam = urlParams.get('moi')?.trim().toUpperCase() || '';
+const moiMapParam = urlParams.get('map')?.trim() || '';
 const challengeMode = Boolean(challengeParam);
 let challengeCode = challengeParam ? challengeParam.toUpperCase() : null;
+let friendsUi = null;
+let activeFriendInvite = null; // { code, map, fromName }
+let isSendingFriendWait = false;
 let challengeBot = null; // { ownerName, name, style, weapon2, lessonsUsed, record, profile, ready }
 let challengeMe = null; // { name, guest } | null
 let challengeEditingName = false;
@@ -1379,15 +1389,31 @@ function startConnection(customHello = null, { isLesson = false } = {}) {
 
     if (msg.t === 'waiting') {
       setWaitingUI(true, msg.code || null);
-      setLobbyStatus(msg.code
-        ? `Phòng mã ${msg.code} đã mở — gửi mã này cho bạn để vào đấu!`
-        : `Đang tìm đối thủ trên sân ${ARENA_MAPS[selectedMap]?.name || selectedMap}…`);
+      if (activeFriendInvite && !$('#friend-invite-panel').hidden) {
+        setFriendInviteStatus(`Đang chờ đối thủ vào phòng ${msg.code || activeFriendInvite.code}…`);
+      } else if (!isSendingFriendWait) {
+        setLobbyStatus(msg.code
+          ? `Phòng mã ${msg.code} đã mở — gửi mã này cho bạn để vào đấu!`
+          : `Đang tìm đối thủ trên sân ${ARENA_MAPS[selectedMap]?.name || selectedMap}…`);
+      }
       return;
     }
 
     if (msg.t === 'start') {
       inMatch = true;
       myBotUi.setInMatch(true);
+      if (isSendingFriendWait) {
+        isSendingFriendWait = false;
+        friendsUi?.stopWaitingInvite();
+      }
+      if (activeFriendInvite) {
+        activeFriendInvite = null;
+        $('#friend-invite-panel').hidden = true;
+        if (!challengeMode) $('#lobby-body').hidden = false;
+      }
+      clearMoiFromUrl();
+      clearPendingSentInvite();
+      clearAcceptedFriendInvite();
       setWaitingUI(false);
       setLobbyStatus('');
       myBotUi.setMyBotStatus('');
@@ -1509,7 +1535,13 @@ function startConnection(customHello = null, { isLesson = false } = {}) {
     if (msg.t === 'error') {
       setWaitingUI(false);
       const errMsg = msg.message || 'Có lỗi xảy ra.';
-      if (lastMatchWasLesson) myBotUi.setMyBotStatus(errMsg, true);
+      if (isSendingFriendWait) {
+        isSendingFriendWait = false;
+        friendsUi?.stopWaitingInvite();
+        clearMoiFromUrl();
+      }
+      if (activeFriendInvite && !$('#friend-invite-panel').hidden) setFriendInviteStatus(errMsg, true);
+      else if (lastMatchWasLesson) myBotUi.setMyBotStatus(errMsg, true);
       else setLobbyStatus(errMsg, true);
       showToast(errMsg, 3200);
       closeSocket();
@@ -1522,8 +1554,14 @@ function startConnection(customHello = null, { isLesson = false } = {}) {
     if (inputTimer) { clearInterval(inputTimer); inputTimer = null; }
     if (waiting) {
       setWaitingUI(false);
+      if (isSendingFriendWait) {
+        isSendingFriendWait = false;
+        friendsUi?.stopWaitingInvite();
+        clearMoiFromUrl();
+      }
       const m = 'Đã ngắt kết nối khỏi máy chủ.';
-      if (lastMatchWasLesson) myBotUi.setMyBotStatus(m, true);
+      if (activeFriendInvite && !$('#friend-invite-panel').hidden) setFriendInviteStatus(m, true);
+      else if (lastMatchWasLesson) myBotUi.setMyBotStatus(m, true);
       else setLobbyStatus(m, true);
     } else if (inMatch) {
       inMatch = false;
@@ -2114,6 +2152,152 @@ $('#rematch-now-btn').addEventListener('click', () => {
 });
 $('#back-lobby-btn').addEventListener('click', () => returnToLobby());
 
+// ---- Friend Match Invite Helpers (?moi=CODE&map=MAP) ----
+function clearMoiFromUrl() {
+  if (!new URLSearchParams(location.search).has('moi')) return;
+  try { history.replaceState(null, '', '/arena.html'); } catch { /* ignore */ }
+}
+
+function setFriendInviteStatus(msg, isErr = false) {
+  const el = $('#fi-status');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.classList.toggle('err', Boolean(isErr));
+}
+
+function renderFriendInvitePicker() {
+  if (!activeFriendInvite) return;
+  const mapObj = (info?.maps || Object.values(ARENA_MAPS)).find(m => m.id === activeFriendInvite.map) || ARENA_MAPS[activeFriendInvite.map] || ARENA_MAPS['san-dinh'];
+  $('#fi-title').textContent = activeFriendInvite.fromName
+    ? `⚔️ Lời mời từ ${activeFriendInvite.fromName} · Đấu Trường`
+    : '⚔️ Vào phòng mời Đấu Trường';
+  $('#fi-meta-pill').textContent = `${mapObj?.icon || '🏯'} ${mapObj?.name || arenaMapLabel(activeFriendInvite.map)} · Mã ${activeFriendInvite.code}`;
+  $('#fi-sub').textContent = 'Chọn nhanh lối đánh (mặc định lối lần trước) rồi bấm Vào đánh ngay!';
+
+  renderStyleCardsInto($('#fi-style-grid'), () => {
+    renderStyleCards();
+    renderWeapon2Cards();
+    renderFriendInvitePicker();
+  });
+
+  const w2Wrap = $('#fi-w2-wrap');
+  const w2Grid = $('#fi-w2-grid');
+  if (w2Wrap && w2Grid) {
+    const canSwap = !profile || Boolean(profile.unlocks?.swap);
+    w2Wrap.hidden = !canSwap;
+    if (canSwap) {
+      selectedWeapon2 = pickUnlockedSecond(selectedStyle, selectedWeapon2);
+      const weapons = info?.weapons || Object.values(WEAPONS);
+      const unlocked = weapons.filter(w => w.id !== selectedStyle && weaponLockOf(w.id).unlocked);
+      w2Grid.replaceChildren(...unlocked.map(w => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'fi-w2-btn';
+        b.setAttribute('aria-pressed', String(w.id === selectedWeapon2));
+        b.textContent = `${w.icon} ${w.name}`;
+        b.addEventListener('click', () => {
+          selectedWeapon2 = w.id;
+          savePrefs();
+          renderWeapon2Cards();
+          renderFriendInvitePicker();
+        });
+        return b;
+      }));
+    }
+  }
+}
+
+function openIncomingFriendInvite({ code, map, fromName = '' }) {
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{3,12}$/.test(cleanCode)) return;
+  const chosenMap = (map && ARENA_MAPS[map]) ? map : selectedMap;
+  selectedMap = chosenMap;
+  const mapObj = (info?.maps || Object.values(ARENA_MAPS)).find(m => m.id === chosenMap) || ARENA_MAPS['san-dinh'];
+  world.setPreviewMap(mapObj);
+  renderMapCards();
+
+  activeFriendInvite = { code: cleanCode, map: chosenMap, fromName };
+  setFriendInviteStatus('');
+  $('#end-overlay').hidden = true;
+  $('#lobby-overlay').hidden = false;
+  $('#lobby-body').hidden = true;
+  $('#friend-invite-panel').hidden = false;
+  renderFriendInvitePicker();
+}
+
+function closeIncomingFriendInvite() {
+  if (waiting) {
+    closeSocket();
+    setWaitingUI(false);
+  }
+  activeFriendInvite = null;
+  clearAcceptedFriendInvite();
+  clearMoiFromUrl();
+  setFriendInviteStatus('');
+  $('#friend-invite-panel').hidden = true;
+  if (!challengeMode && user) $('#lobby-body').hidden = false;
+}
+
+function startOwnFriendInvite(inv) {
+  const chosenMap = (inv.map && ARENA_MAPS[inv.map]) ? inv.map : selectedMap;
+  selectedMap = chosenMap;
+  const mapObj = (info?.maps || Object.values(ARENA_MAPS)).find(m => m.id === chosenMap) || ARENA_MAPS['san-dinh'];
+  world.setPreviewMap(mapObj);
+  renderMapCards();
+
+  activeFriendInvite = null;
+  $('#friend-invite-panel').hidden = true;
+  $('#end-overlay').hidden = true;
+  $('#lobby-overlay').hidden = false;
+  $('#lobby-body').hidden = false;
+
+  isSendingFriendWait = true;
+  friendsUi?.startWaitingInvite({
+    id: inv.id,
+    code: inv.code,
+    toName: inv.toName || '',
+    mode: 'arena',
+    map: chosenMap,
+    expiresAt: inv.expiresAt,
+    message: inv.message || '',
+    onCancel: () => {
+      isSendingFriendWait = false;
+      closeSocket();
+      setWaitingUI(false);
+      clearMoiFromUrl();
+      setLobbyStatus('Đã huỷ lời mời.');
+    },
+    onOutcome: (_kind, msg) => {
+      isSendingFriendWait = false;
+      closeSocket();
+      setWaitingUI(false);
+      clearMoiFromUrl();
+      setLobbyStatus(msg, true);
+    },
+  });
+
+  startConnection({
+    t: 'hello',
+    code: inv.code,
+    style: selectedStyle,
+    weapon2: secondWeaponFor(selectedStyle, selectedWeapon2),
+    map: chosenMap,
+  });
+}
+
+$('#fi-cancel-btn')?.addEventListener('click', () => closeIncomingFriendInvite());
+$('#fi-join-btn')?.addEventListener('click', () => {
+  if (!activeFriendInvite) return;
+  setFriendInviteStatus('Đang vào phòng đấu…');
+  startConnection({
+    t: 'hello',
+    code: activeFriendInvite.code,
+    style: selectedStyle,
+    weapon2: secondWeaponFor(selectedStyle, selectedWeapon2),
+    map: activeFriendInvite.map,
+  });
+});
+
 window.addEventListener('resize', () => world.resize());
 
 // ---- Main Animation Loop ----
@@ -2224,6 +2408,57 @@ async function init() {
   renderMapCards();
   setTabUI('play');
   await myBotUi.init({ user, info, profile });
+
+  if (!user.admin) {
+    friendsUi = createFriendsUI({
+      place: 'arena',
+      button: $('#arena-friends-btn'),
+      badgeEl: $('#arena-friends-btn .fr-badge'),
+      defaultArenaMap: selectedMap,
+      isInMatch: () => inMatch,
+      onStartOwnInvite: inv => { startOwnFriendInvite(inv); return true; },
+      onAcceptIncoming: inv => { openIncomingFriendInvite(inv); return true; },
+      onNotify: msg => showToast(msg, 3800),
+    });
+  }
+
+  if (moiCodeParam && /^[A-Z0-9]{3,12}$/.test(moiCodeParam)) {
+    const savedSent = readPendingSentInvite(moiCodeParam);
+    if (savedSent && friendsUi) {
+      startOwnFriendInvite({ ...savedSent, map: moiMapParam || savedSent.map });
+    } else {
+      const overview = friendsUi ? await friendsUi.poll() : null;
+      const matchedSent = (overview?.sentInvites || []).find(s => String(s.code).toUpperCase() === moiCodeParam);
+      if (matchedSent && friendsUi) {
+        if (matchedSent.status === 'pending') {
+          startOwnFriendInvite({
+            id: matchedSent.id,
+            code: matchedSent.code,
+            toName: matchedSent.to?.name || '',
+            mode: 'arena',
+            map: matchedSent.map || moiMapParam,
+            expiresAt: matchedSent.expiresAt,
+          });
+        } else if (matchedSent.status === 'declined') {
+          const msg = `${matchedSent.to?.name || 'Bạn'} đã từ chối lời mời.`;
+          setLobbyStatus(msg, true);
+          showToast(msg, 3800);
+          clearMoiFromUrl();
+        } else if (matchedSent.status === 'expired') {
+          setLobbyStatus('Lời mời đã hết hạn.', true);
+          showToast('Lời mời đã hết hạn.', 3800);
+          clearMoiFromUrl();
+        }
+      } else {
+        const accepted = readAcceptedFriendInvite(moiCodeParam);
+        openIncomingFriendInvite({
+          code: moiCodeParam,
+          map: moiMapParam || accepted?.map || selectedMap,
+          fromName: accepted?.fromName || '',
+        });
+      }
+    }
+  }
 }
 
 init();
