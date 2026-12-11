@@ -24,8 +24,16 @@
 // Hồ sơ người chơi (bậc, thành tựu, nhiệm vụ ngày; shared/arena-progress.mjs): GET /api/arena/me → myProfile(user).
 // Tin 'finished' có thêm `progress` (kinh nghiệm vừa được, lên bậc, thành tựu / nhiệm vụ vừa xong, binh khí vừa mở).
 // Tủ bot: cất bot đang dùng để tạo bot mới (shelveBot), lấy lại (restoreBot), bỏ hẳn (discardShelf); tối đa SHELF_MAX.
-import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+//
+// Link thách đấu (gửi bạn bè đánh với bot của mình, khách không cần tài khoản):
+//   GET  /api/arena/challenge          → myChallenge(user): { code, url, bot, results, unseen, totals }
+//   POST /api/arena/challenge/seen     → đánh dấu đã xem kết quả · POST /api/arena/challenge/new → đổi mã (link cũ hết dùng)
+//   GET  /api/arena/challenge/<mã>     → challengeInfo(mã): bot sẽ gặp (công khai, không cần đăng nhập)
+//   hello { challenge: '<mã>', style, weapon2?, map }: đánh với bot hiện tại của chủ link. Khách (user.isGuest) chỉ vào được kiểu này.
+//   Xong trận: kết quả ghi vào nhật ký của chủ bot; chủ đang mở Đấu Trường thì nhận ngay { t: 'challengeResult', result }.
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import {
   TICK_SECONDS, STYLES, STYLE_IDS, ARENA_MAPS, DEFAULT_ARENA_MAP, RALLY_SPEED, WEAPONS, secondWeaponFor,
   createArena, stepArena, applyArenaInput, sanitizeArenaInput, arenaPublicState, arenaInfo, forfeit,
@@ -42,6 +50,8 @@ import {
 } from '../shared/arena-progress.mjs';
 
 export const SHELF_MAX = 5;
+export const CHALLENGE_LOG_MAX = 30;
+export const CHALLENGE_CODE_RE = /^[A-Z0-9]{8}$/;
 const TICK_MS = TICK_SECONDS * 1000;
 const STATE_MS = 100;
 const JOB_MS = 40; // chạy việc nặng (tự luyện, học) mỗi chừng này mili giây
@@ -80,6 +90,11 @@ export class ArenaRooms {
     this.bots = new Map(); // id người chơi (chuỗi) → { rec, brain, busy, job }
     this.jobs = new Set(); // { job, done(result) }
     if (this.botsDir) this.loadBots();
+    // Link thách đấu: mã → id chủ bot; nhật ký kết quả theo chủ bot.
+    this.challengesFile = opts.challengesFile || (this.botsDir ? join(this.botsDir, 'challenges', 'challenges.json') : null);
+    this.challengeCodes = new Map(); // mã → id chủ (chuỗi)
+    this.challengeLogs = new Map(); // id chủ → { code, seenAt, items: [kết quả mới nhất trước] }
+    this.loadChallenges();
     this.matches = new Set();
     this.sockets = new Map(); // socket → { user, match, side, rate }
     this.waiting = new Map(); // map id → { socket, user, style }
@@ -166,6 +181,7 @@ export class ArenaRooms {
   /** Bậc và chiêu đã mở của người chơi (tài khoản quản trị: mở hết). */
   rankInfo(user) {
     if (!user || user.isAdmin) return { rank: ARENA_RANKS.length - 1, unlocks: unlocksForRank(ARENA_RANKS.length - 1), profile: null };
+    if (user.isGuest) return { rank: null, unlocks: null, profile: null }; // khách: dùng chiêu như bot đối diện (createMatch)
     const p = this.profileOf(user);
     const rank = rankOf(p.xp);
     return { rank, unlocks: unlocksForRank(rank), profile: p };
@@ -181,7 +197,7 @@ export class ArenaRooms {
 
   /** Cộng tiến độ cho người chơi (có lưu). */
   grant(user, add, opts) {
-    if (!user || user.isAdmin) return null;
+    if (!user || user.isAdmin || user.isGuest) return null;
     const p = this.profileOf(user);
     const r = addProgress(p, add, opts);
     this.saveProfile(p);
@@ -192,6 +208,7 @@ export class ArenaRooms {
   /** Binh khí phụ được dùng (đã mở khoá) cho người chơi `user` với lối `style`. */
   secondFor(user, style, w) {
     if (!user || user.isAdmin) return secondWeaponFor(style, w);
+    if (user.isGuest) return secondWeaponFor(style); // khách: binh khí phụ mặc định của lối
     return allowedSecond(this.profileOf(user), style, w);
   }
 
@@ -386,6 +403,133 @@ export class ArenaRooms {
     return { ok: true, shelf: this.shelfOf(id) };
   }
 
+  // ---------- link thách đấu ----------
+
+  loadChallenges() {
+    if (!this.challengesFile || !existsSync(this.challengesFile)) return;
+    try {
+      const data = JSON.parse(readFileSync(this.challengesFile, 'utf8'));
+      for (const [owner, log] of Object.entries(data?.owners || {})) {
+        if (!log || !CHALLENGE_CODE_RE.test(log.code)) continue;
+        const items = Array.isArray(log.items) ? log.items.slice(0, CHALLENGE_LOG_MAX) : [];
+        this.challengeLogs.set(String(owner), { code: log.code, seenAt: Number(log.seenAt) || 0, items, totals: { plays: 0, botWins: 0, botLosses: 0, draws: 0, ...(log.totals || {}) } });
+        this.challengeCodes.set(log.code, String(owner));
+      }
+    } catch (err) {
+      console.warn(`[arena] Không đọc được ${this.challengesFile}: ${err.message}`);
+    }
+  }
+
+  saveChallenges() {
+    if (!this.challengesFile) return;
+    try {
+      mkdirSync(dirname(this.challengesFile), { recursive: true });
+      const tmp = `${this.challengesFile}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ owners: Object.fromEntries(this.challengeLogs) }));
+      renameSync(tmp, this.challengesFile);
+    } catch (err) {
+      console.warn(`[arena] Không lưu được link thách đấu: ${err.message}`);
+    }
+  }
+
+  newChallengeCode() {
+    for (;;) {
+      const bytes = randomBytes(8);
+      let code = '';
+      for (const b of bytes) code += CODE_CHARS[b % CODE_CHARS.length];
+      if (!this.challengeCodes.has(code)) return code;
+    }
+  }
+
+  /** Nhật ký thách đấu của chủ; `create`: chưa có thì tạo mã mới. */
+  challengeLogOf(ownerId, create = false) {
+    const id = String(ownerId);
+    let log = this.challengeLogs.get(id);
+    if (!log && create) {
+      log = { code: this.newChallengeCode(), seenAt: Date.now(), items: [], totals: { plays: 0, botWins: 0, botLosses: 0, draws: 0 } };
+      this.challengeLogs.set(id, log);
+      this.challengeCodes.set(log.code, id);
+      this.saveChallenges();
+    }
+    return log || null;
+  }
+
+  /** Bot mà người mở link sẽ gặp (công khai). */
+  challengeBotPublic(e) {
+    const s = botSummary(e.rec);
+    return { ownerName: s.ownerName, name: s.name, style: s.style, weapon2: this.botSecond(e), lessonsUsed: s.lessonsUsed, record: s.record, profile: s.profile, ready: Boolean(e.brain) };
+  }
+
+  /**
+   * Link thách đấu của mình (GET /api/arena/challenge). Chưa có bot thì { code: null }.
+   * results: [{ at, foeName, guest, foeStyle, botWon, draw, reason, seconds, botRelics, foeRelics, botName }] mới nhất trước;
+   * unseen: số kết quả chưa xem; totals: { plays, botWins, botLosses, draws }.
+   */
+  myChallenge(user) {
+    if (user.isAdmin || user.isGuest) return { code: null, error: 'Tài khoản này không có bot.' };
+    const e = this.botOf(user.id);
+    const log = this.challengeLogOf(user.id, Boolean(e));
+    if (!log) return { code: null, bot: null, results: [], unseen: 0, totals: { plays: 0, botWins: 0, botLosses: 0, draws: 0 } };
+    return {
+      code: log.code, url: `/arena.html?thach=${log.code}`,
+      bot: e ? this.challengeBotPublic(e) : null,
+      results: log.items, unseen: log.items.filter(r => r.at > log.seenAt).length, totals: log.totals,
+    };
+  }
+
+  /** Đã xem kết quả thách đấu (POST /api/arena/challenge/seen). */
+  seenChallenge(user) {
+    const log = this.challengeLogOf(user.id);
+    if (log) { log.seenAt = Date.now(); this.saveChallenges(); }
+    return { ok: true, unseen: 0 };
+  }
+
+  /** Đổi mã link (POST /api/arena/challenge/new): link cũ hết dùng, nhật ký giữ nguyên. */
+  renewChallenge(user) {
+    if (!this.botOf(user.id)) return { ok: false, error: 'Bạn chưa có bot.' };
+    const log = this.challengeLogOf(user.id, true);
+    this.challengeCodes.delete(log.code);
+    log.code = this.newChallengeCode();
+    this.challengeCodes.set(log.code, String(user.id));
+    this.saveChallenges();
+    return { ok: true, ...this.myChallenge(user) };
+  }
+
+  /** Thông tin link (GET /api/arena/challenge/<mã>), không cần đăng nhập. */
+  challengeInfo(code) {
+    const owner = typeof code === 'string' ? this.challengeCodes.get(code.toUpperCase()) : null;
+    if (!owner) return { ok: false, error: 'Link thách đấu không còn dùng được.' };
+    const e = this.botOf(owner);
+    if (!e) return { ok: false, error: 'Chủ link hiện chưa có bot.' };
+    return { ok: true, code: code.toUpperCase(), bot: this.challengeBotPublic(e) };
+  }
+
+  /** Ghi kết quả trận thách đấu cho chủ bot và báo ngay nếu chủ đang mở Đấu Trường. */
+  recordChallenge(match) {
+    const c = match.challenge;
+    const s = match.state;
+    const botSide = match.sides.findIndex(x => x.bot);
+    const foeSide = 1 - botSide;
+    const foe = match.sides[foeSide];
+    const log = this.challengeLogOf(c.ownerId);
+    if (!log || botSide < 0) return;
+    const result = {
+      at: Date.now(), foeName: foe.user?.name || 'Khách', guest: Boolean(foe.user?.isGuest), foeStyle: s.fighters[foeSide].style,
+      botName: s.fighters[botSide].name, botWon: s.winner === botSide, draw: s.winner === 'draw', reason: s.reason,
+      seconds: Math.round(s.time), botRelics: s.fighters[botSide].relics, foeRelics: s.fighters[foeSide].relics,
+    };
+    log.items.unshift(result);
+    log.items.length = Math.min(log.items.length, CHALLENGE_LOG_MAX);
+    log.totals.plays += 1;
+    if (result.draw) log.totals.draws += 1;
+    else if (result.botWon) log.totals.botWins += 1;
+    else log.totals.botLosses += 1;
+    this.saveChallenges();
+    for (const [sock, p] of this.sockets) {
+      if (String(p.user?.id) === c.ownerId) this.send(sock, { t: 'challengeResult', result, unseen: log.items.filter(r => r.at > log.seenAt).length });
+    }
+  }
+
   /** Làm não ban đầu cho bot (bot mới, hoặc bot cũ cần nâng cấp não) ở nền. */
   rebuildBrain(entry, logMsg) {
     const { rec } = entry;
@@ -526,6 +670,19 @@ export class ArenaRooms {
     const map = pickMap(hello.map);
     this.sockets.set(socket, { user, match: null, side: null, rate: { windowStart: Date.now(), count: 0 } });
 
+    if (typeof hello.challenge === 'string' && hello.challenge) {
+      const info = this.challengeInfo(hello.challenge);
+      if (!info.ok) return this.send(socket, { t: 'error', message: info.error });
+      const ownerId = this.challengeCodes.get(info.code);
+      const e = this.botOf(ownerId);
+      if (!e.brain) return this.send(socket, { t: 'error', message: 'Bot đang được tạo, thử lại sau ít phút.' });
+      const own = ownerId === String(user.id);
+      const match = this.createMatch([{ socket, user, style, weapon2 }, { bot: true, style: e.rec.style, brain: e.brain, name: e.rec.name, ownerId: own ? null : ownerId, entry: e }], map);
+      if (!own) match.challenge = { ownerId, code: info.code };
+      return match;
+    }
+    if (user.isGuest) return this.send(socket, { t: 'error', message: 'Khách chỉ đánh được trận thách đấu qua link. Đăng ký để chơi đủ Đấu Trường.' });
+
     if (hello.lesson === 'copy' || hello.lesson === 'spar') {
       const r = this.lessonReady(user);
       if (r.error) return this.send(socket, { t: 'error', message: r.error });
@@ -596,9 +753,9 @@ export class ArenaRooms {
       return null;
     });
     setup.forEach((x, k) => {
-      if (x) return;
       const other = setup[1 - k];
-      setup[k] = { rank: null, unlocks: other ? other.unlocks : undefined, weapon2: null };
+      if (!x) setup[k] = { rank: null, unlocks: other?.unlocks || undefined, weapon2: null };
+      else if (!x.unlocks) x.unlocks = other?.unlocks || undefined; // khách: chiêu như đối thủ cho công bằng
     });
     const state = createArena({
       map,
@@ -741,6 +898,7 @@ export class ArenaRooms {
     this.broadcast(match);
     const lesson = match.lesson ? this.finishLesson(match) : null;
     this.recordBotResult(match);
+    if (match.challenge) this.recordChallenge(match);
     const progress = this.grantMatch(match, lesson);
     match.sides.forEach((side, k) => {
       if (!side.socket) return;

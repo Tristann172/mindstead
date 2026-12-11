@@ -27,6 +27,7 @@ import { Room } from './room.mjs';
 import { DuelRooms } from './duel-room.mjs';
 import { ArenaRooms } from './arena-room.mjs';
 import { Accounts, AttemptLimiter, AuthError } from './accounts.mjs';
+import { Guests, GUEST_COOKIE } from './guests.mjs';
 import { SKILL_INFO, MASTERY, masteryRank } from '../shared/sim.mjs';
 import { VILLAGE_SKILL_TO_CARD, VILLAGE_SKILL_TO_STYLE } from '../shared/duel-hero-brain.mjs';
 
@@ -240,6 +241,17 @@ async function handleApi(req, res, path, room) {
     if (!user) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
     return sendJson(res, 200, arenas.myBotInfo(user));
   }
+  // Link thách đấu: của mình (cần đăng nhập) và thông tin một link (công khai, cho người được mời).
+  if (path === '/api/arena/challenge' && req.method === 'GET') {
+    const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
+    if (!user) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+    return sendJson(res, 200, arenas.myChallenge(user));
+  }
+  if (path.startsWith('/api/arena/challenge/') && req.method === 'GET') {
+    const out = arenas.challengeInfo(decodeURIComponent(path.slice('/api/arena/challenge/'.length)));
+    const user = accounts.userForToken(readCookie(req, SESSION_COOKIE)) || guests.userForToken(readCookie(req, GUEST_COOKIE));
+    return sendJson(res, out.ok ? 200 : 404, { ...out, me: user ? { name: user.name, guest: Boolean(user.isGuest) } : null });
+  }
   // Hồ sơ Đấu Trường của mình: bậc, chiêu đã mở, thành tựu, nhiệm vụ ngày, binh khí đã mở khoá.
   if (path === '/api/arena/me' && req.method === 'GET') {
     const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
@@ -296,6 +308,26 @@ async function handleApi(req, res, path, room) {
       card: body?.card,
     });
     return sendJson(res, resObj.ok ? 200 : 409, resObj);
+  }
+
+  if (path === '/api/arena/challenge/seen' || path === '/api/arena/challenge/new') {
+    const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
+    if (!user) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+    const out = path.endsWith('/seen') ? arenas.seenChallenge(user) : arenas.renewChallenge(user);
+    return sendJson(res, out.ok ? 200 : 409, out);
+  }
+
+  // Vào làm khách (chỉ để đánh trận thách đấu qua link): POST /api/guest { name }.
+  if (path === '/api/guest') {
+    const ip = clientIp(req);
+    const wait = guestLimiter.waitFor(ip);
+    if (wait) return sendJson(res, 429, { error: `Vào làm khách quá nhiều lần. Chờ ${wait} giây.` });
+    const body = await readJsonBody(req);
+    guestLimiter.hit(ip);
+    const { user, token, maxAge } = guests.create(body?.name);
+    const parts = [`${GUEST_COOKIE}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAge}`];
+    if (isHttps(req)) parts.push('Secure');
+    return sendJson(res, 200, { user: { name: user.name, guest: true } }, { 'Set-Cookie': parts.join('; ') });
   }
 
   if (path.startsWith('/api/arena/bot/')) {
@@ -392,6 +424,9 @@ await accounts.load();
 const failedByName = new AttemptLimiter({ max: 8, windowMs: 15 * 60_000 });
 const failedByIp = new AttemptLimiter({ max: 40, windowMs: 15 * 60_000 });
 const registerLimiter = new AttemptLimiter({ max: 30, windowMs: 60 * 60_000 });
+// Khách mở link thách đấu: tối đa 60 lần vào làm khách mỗi giờ cho một IP.
+const guests = new Guests();
+const guestLimiter = new AttemptLimiter({ max: 60, windowMs: 60 * 60_000 });
 
 const room = new Room({ saveFile: SAVE_FILE });
 const valleyRoom = new Room({saveFile: join(dirname(SAVE_FILE),"valley","world.json"), mapId: "valley"});
@@ -532,8 +567,9 @@ server.on('upgrade', (req, socket, head) => {
     console.log(`[ws] Từ chối: sai đường dẫn hoặc origin (${req.headers.origin || 'không có origin'})`);
     return refuseUpgrade(socket, '403 Forbidden');
   }
-  // Only logged-in players can join the world.
-  const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
+  // Only logged-in players can join the world. Khách (link thách đấu) chỉ vào được Đấu Trường.
+  const user = accounts.userForToken(readCookie(req, SESSION_COOKIE))
+    || (wsPath === '/arena' ? guests.userForToken(readCookie(req, GUEST_COOKIE)) : null);
   if (!user) {
     console.log(`[ws] Từ chối: chưa đăng nhập (${clientIp(req)})`);
     return refuseUpgrade(socket, '401 Unauthorized');

@@ -194,7 +194,13 @@ test('máy chủ: tạo bot, tự luyện, đấu tập, dạy theo tay, đấu 
     const ws2 = fakeSocket();
     rooms.join(ws2, an, { t: 'hello', lesson: 'spar', style: 'boxer', map: 'loi-dai-gio' });
     const m = [...rooms.matches].at(-1);
-    while (!m.state.finished && m.state.time < 30) { m.lastTick = performance.now() - 50; rooms.tick(); }
+    // Không để trận kết thúc sớm vì giữ đủ cổ vật (bot đôi khi thắng trước mốc 20 s, làm test hỏng ngẫu nhiên).
+    while (!m.state.finished && m.state.time < 30) {
+      for (const f of m.state.fighters) f.holdT = 0;
+      m.lastTick = performance.now() - 50;
+      rooms.tick();
+    }
+    assert.ok(m.state.time >= 20, `trận tập phải kéo đủ 20 s (được ${m.state.time.toFixed(1)} s)`);
     rooms.handleMessage(ws2, JSON.stringify({ t: 'forfeit' }));
     const fin = ws2.last('finished');
     assert.equal(fin.lesson.counted, true);
