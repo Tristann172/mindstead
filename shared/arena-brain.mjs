@@ -13,7 +13,7 @@
 // Dùng sau này cho "gây sự" trong Làng thường: dân làng chọn gây sự thì chuyển sang não đánh nhau của lối đánh hợp nghề.
 import { createBrain, predictQ, remember, imitateSoftmax, serializeBrain, deserializeBrain } from './dqn.mjs';
 import {
-  STYLES, STYLE_IDS, WEAPONS, WEAPON_IDS, RELIC_COUNT, STAMINA_MAX, POISE_MAX, TICK_SECONDS, FIGHTER_R, ART,
+  STYLES, STYLE_IDS, WEAPONS, WEAPON_IDS, BASE_WEAPON_IDS, weaponKind, RELIC_COUNT, STAMINA_MAX, POISE_MAX, TICK_SECONDS, FIGHTER_R, ART,
   mapOf, foeOf, dist, canDo, moveFor, weaponOf, isInvuln, isBusy, createArena, stepArena, applyArenaInput, leaderOf,
 } from './arena.mjs';
 
@@ -114,7 +114,8 @@ export function featuresOf(state, f) {
     ...missionOf(state, f, foe, d, light),
     ...onehot(STYLE_IDS, f.style),
     // Võ hiệp: binh khí đang cầm / binh khí kia / binh khí đối thủ, thế hai bên, chiêu sẵn sàng, đòn sáng đỏ / vàng.
-    ...onehot(WEAPON_IDS, f.weapon), ...onehot(WEAPON_IDS, otherWeapon(f)), ...onehot(WEAPON_IDS, foe.weapon),
+    // Binh khí mới quy về loại gốc gần nhất (weaponKind) để số ô đầu vào không đổi: não cũ / bot người chơi vẫn dùng được.
+    ...onehot(BASE_WEAPON_IDS, weaponKind(f.weapon)), ...onehot(BASE_WEAPON_IDS, weaponKind(otherWeapon(f))), ...onehot(BASE_WEAPON_IDS, weaponKind(foe.weapon)),
     f.poise / POISE_MAX, foe.poise / POISE_MAX, f.broken > 0 ? 1 : 0, foe.broken > 0 ? 1 : 0,
     canDo(state, f, 'skill') ? 1 : 0, canDo(state, f, 'art') ? 1 : 0, canDo(state, f, 'swap') ? 1 : 0,
     d <= reachOf(skill) ? 1 : 0, d <= reachOf(ART) ? 1 : 0,
@@ -219,7 +220,7 @@ export function heuristicAction(state, f, rand = Math.random) {
   const fa = foe.act;
   const bow = Boolean(W.light.ranged);
   const other = otherWeapon(f);
-  const otherBow = other === 'archer';
+  const otherBow = Boolean(WEAPONS[other]?.light.ranged);
 
   // 1. Đối thủ đang vung đòn và mình trong tầm: né / đỡ / gạt.
   // Không phải lúc nào cũng kịp phản ứng (như người thật): 70%.

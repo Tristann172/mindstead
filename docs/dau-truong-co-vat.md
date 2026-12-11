@@ -11,6 +11,11 @@ Chế độ đánh nhau nhịp nhanh, 1–3 phút một trận. Người dùng c
 - Mỗi người có thể lực 100: ra đòn, né, đỡ đòn đều tốn. Hết thể lực khi đang đỡ thì bị phá thế, choáng 0,7 giây.
 - **Gượng dậy**: khi đối thủ đang giữ đủ 7 cổ vật, mình chạy nhanh hơn 15% (trường `rally` của mỗi đấu sĩ trong state).
 
+## Binh khí mới và góc nhìn thứ nhất (11/12/2026, người dùng yêu cầu ở #213)
+- **6 binh khí phụ mới** (`SIDE_WEAPONS`): Côn 🥢 (dài, đòn mạnh quay tròn; không khoá), Thiết Phiến 🪭 (gạt dễ, đòn mạnh điểm huyệt choáng lâu, võ học bắn 5 lưỡi gió; khoá: gạt 20 đòn / Lành nghề), Phi Tiêu 🎯 (ném tầm trung, áp sát thì thúc gối, võ học 7 mũi; khoá: thắng nhờ giữ 7 cổ vật / Lành nghề), Nhuyễn Tiên ➰ (roi với xa 4 m, đòn mạnh KÉO đối thủ lại — `knock` âm; khoá: đổi binh khí 30 lần / dạy bot 10 buổi), Đại Chuỳ 🔨 (chậm, đòn nhẹ không bị ngắt, đòn mạnh đỏ rơi 2 cổ vật; khoá: hạ gục 25 lần / Thợ cả), Ưng Trảo 🦅 (nhanh nhất, chuỗi 5 cú; khoá: dùng Võ học 50 lần / thắng 50 trận / chuyển sinh). Thêm 2 thành tựu `skills-50`, `swaps-30`.
+- Mỗi binh khí mới có `like` (binh khí gốc gần nhất). Não máy chỉ thấy 6 loại gốc (`BASE_WEAPON_IDS`, `weaponKind`) nên số ô đầu vào giữ 99: não cũ và bot người chơi đã dạy vẫn dùng được, không phải luyện lại.
+- **Góc nhìn thứ nhất**: tin `input` có thêm `aim` (radian, cùng quy ước `face`). Có `aim` thì hướng mặt = aim (không tự khoá mục tiêu); ra đòn chỉ tự xoay về đối thủ khi họ lệch tâm ngắm ≤ `AIM_ASSIST` = 30°. Không gửi `aim` thì như cũ.
+
 ## Bản đơn giản, bậc, thành tựu, nhiệm vụ, tủ bot (11/12/2026, người dùng yêu cầu ở #202)
 Đè lên mục "Hệ võ hiệp" bên dưới:
 - **Đã bỏ** Thế / vỡ thế / Kết liễu và "chuyển binh liên chiêu". Đổi binh khí chỉ lúc rảnh hoặc đang đỡ. Gạt đòn: người đánh khựng 0,45 giây (Kiếm 0,7). Thái Cực Chưởng: 12 sát thương, choáng 0,9 giây. Trường `poise` / `broken` / `swapBonus` vẫn gửi cho client nhưng luôn đầy / 0 / false.

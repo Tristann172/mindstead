@@ -150,7 +150,7 @@ test('đấu trường: dữ liệu gửi client gọn và lọc input lạ', ()
   assert.equal(pub.fighters.length, 2);
   assert.equal(pub.relics.length, 7);
   assert.doesNotThrow(() => JSON.stringify(pub));
-  assert.deepEqual(AR.sanitizeArenaInput({ mx: 5, mz: 'x', act: 'nuke', block: 1 }), { mx: 1, mz: 0, act: null, block: true });
+  assert.deepEqual(AR.sanitizeArenaInput({ mx: 5, mz: 'x', act: 'nuke', block: 1 }), { mx: 1, mz: 0, act: null, block: true, aim: null });
   assert.equal(AR.sanitizeArenaInput(null), null);
   const info = AR.arenaInfo();
   assert.equal(info.styles.length, 4);

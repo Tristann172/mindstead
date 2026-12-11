@@ -23,8 +23,10 @@
 //   người đánh bị khựng. Kiếm gạt rộng hơn và làm choáng lâu hơn.
 // - Đòn sáng ĐỎ (`glow: 'red'`): không đỡ, không gạt được, phải né. Đòn sáng VÀNG (`glow: 'gold'`): đòn nặng, gạt được.
 //
-// Lối đánh / binh khí (WEAPONS): Đấm bốc, Vật, Kiếm, Cung (chọn làm binh khí chính, STYLES) + Song đao, Thương (chỉ làm
-// binh khí phụ). Khắc chế: đỡ chặn đòn đánh (trừ đòn đỏ), đòn đỏ thắng người đứng đỡ, né (có lúc bất tử) thắng đòn chậm,
+// Lối đánh / binh khí (WEAPONS): Đấm bốc, Vật, Kiếm, Cung (chọn làm binh khí chính, STYLES) + Song đao, Thương, Côn,
+// Thiết Phiến, Đại Chuỳ, Phi Tiêu, Nhuyễn Tiên, Ưng Trảo (chỉ làm binh khí phụ, SIDE_WEAPONS).
+// Góc nhìn thứ nhất: client gửi thêm `aim` (góc nhìn, radian) trong tin input thì người chơi tự ngắm (hướng mặt = aim),
+// ra đòn chỉ tự xoay về đối thủ khi họ nằm trong AIM_ASSIST độ quanh tâm ngắm. Không gửi aim thì tự khoá mục tiêu như cũ. Khắc chế: đỡ chặn đòn đánh (trừ đòn đỏ), đòn đỏ thắng người đứng đỡ, né (có lúc bất tử) thắng đòn chậm,
 // đòn nhẹ nhanh cắt ngang đòn nặng đang vung, gạt đúng lúc thắng đòn vàng. Đỡ chỉ chặn được đòn từ phía trước.
 //
 // Thuần JS, không DOM, không mạng: máy chủ, công cụ luyện não và test dùng chung.
@@ -50,6 +52,7 @@ export const DEFLECT_WINDOW = 0.18; // gạt đòn: giây đầu của thế đ�
 export const DEFLECT_STUN = 0.45; // người bị gạt khựng chừng này giây (Kiếm gạt: lâu hơn)
 export const SWAP_CD = 1.0;
 export const COMBO_WINDOW = 1.2;
+export const AIM_ASSIST = 30; // độ: góc nhìn thứ nhất, đối thủ lệch tâm ngắm ít hơn chừng này thì ra đòn tự xoay về họ
 /** Chiêu mở theo bậc. Không truyền `unlocks` khi tạo trận (công cụ luyện, test cũ) thì mở hết. */
 export const UNLOCK_KEYS = ['skill', 'swap', 'art'];
 export const ALL_UNLOCKED = Object.freeze({ skill: true, swap: true, art: true });
@@ -133,9 +136,76 @@ export const SIDE_WEAPONS = {
     skill: { name: 'Hồi Mã Thương', range: 3.5, arc: 360, windup: 0.4, recover: 0.4, cd: 9, dmg: 15, stamina: 20, hitstun: 0.6, knock: 3.5, poise: 35 },
     chain: [1, 1.15, 1.5],
   },
+  // --- Binh khí mới (11/12/2026). `like`: binh khí gốc gần giống nhất, để não máy (đầu vào cố định) hiểu được
+  //     mà không phải luyện lại / bỏ não bot người chơi đã dạy. knock âm = kéo đối thủ lại gần.
+  con: {
+    id: 'con', icon: '🥢', name: 'Côn', like: 'spear',
+    blurb: 'Gậy dài, đánh đều tay. Đòn mạnh quay côn trúng mọi phía. Võ học: Phong Ma Côn quay tròn đánh 3 vòng.',
+    hp: 100, speed: 6.1, armor: 0, block: 0.65, lockRange: 10,
+    light: { name: 'Điểm côn', range: 3.2, arc: 70, windup: 0.14, recover: 0.2, cd: 0.4, dmg: 8, stamina: 7, hitstun: 0.25, knock: 0.8 },
+    heavy: { name: 'Phong hoả luân', range: 3.0, arc: 360, windup: 0.34, recover: 0.32, cd: 1.1, dmg: 15, stamina: 20, hitstun: 0.45, knock: 2.2 },
+    dodge: { name: 'Chống côn nhảy', dist: 3.4, time: 0.2, iframes: 0.22, recover: 0.1, cd: 1.1, stamina: 14 },
+    skill: { name: 'Phong Ma Côn', range: 2.9, arc: 360, windup: 0.3, hits: 3, interval: 0.15, recover: 0.4, cd: 8, dmg: 6, stamina: 20, hitstun: 0.3, knock: 0.8 },
+    chain: [1, 1.1, 1.3],
+  },
+  quat: {
+    id: 'quat', icon: '🪭', name: 'Thiết Phiến', like: 'sword',
+    blurb: 'Quạt sắt: gạt đòn dễ, đòn mạnh điểm huyệt làm đối thủ đứng hình lâu. Võ học: Phiến Phong quạt ra 5 lưỡi gió.',
+    hp: 90, speed: 6.4, armor: 0, block: 0.6, lockRange: 10,
+    light: { name: 'Phiến chém', range: 2.2, arc: 100, windup: 0.1, recover: 0.16, cd: 0.32, dmg: 5, stamina: 5, hitstun: 0.2, knock: 0.4 },
+    heavy: { name: 'Điểm huyệt', range: 2.4, arc: 40, windup: 0.3, recover: 0.3, cd: 1.0, dmg: 11, stamina: 16, hitstun: 0.7, knock: 0.4 },
+    dodge: { name: 'Phiêu bộ', dist: 3.2, time: 0.18, iframes: 0.22, recover: 0.08, cd: 1.0, stamina: 13 },
+    skill: { name: 'Phiến Phong', ranged: true, range: 9, speed: 20, shots: 5, spread: 12, windup: 0.3, recover: 0.3, cd: 8, dmg: 4, stamina: 16, hitstun: 0.15, knock: 0.6 },
+    parry: { window: 0.26, stun: 0.55 },
+    chain: [1, 1, 1.4],
+  },
+  chuy: {
+    id: 'chuy', icon: '🔨', name: 'Đại Chuỳ', like: 'wrestler',
+    blurb: 'Nặng và chậm nhưng mỗi cú đều đau. Đòn mạnh (đỏ) nện xuyên thế đỡ, rơi 2 cổ vật. Võ học: Thiên Cân Trụy dậm đất chấn tròn.',
+    hp: 120, speed: 5.8, armor: 0, block: 0.7, lockRange: 10,
+    light: { name: 'Nện chuỳ', range: 2.4, arc: 90, windup: 0.2, recover: 0.24, cd: 0.55, dmg: 12, armored: true, stamina: 10, hitstun: 0.45, knock: 1.0 },
+    heavy: { name: 'Thái Sơn Áp Đỉnh', range: 2.6, arc: 100, windup: 0.45, recover: 0.45, cd: 1.6, dmg: 22, stamina: 26, hitstun: 0.7, knock: 2.5, unblockable: true, armored: true, drops: 2 },
+    dodge: { name: 'Lăn nặng', dist: 2.8, time: 0.2, iframes: 0.22, recover: 0.12, cd: 1.1, stamina: 14 },
+    skill: { name: 'Thiên Cân Trụy', range: 3.2, arc: 360, windup: 0.5, dash: 2, recover: 0.5, cd: 10, dmg: 16, stamina: 24, hitstun: 0.8, knock: 3.5, armored: true },
+    chain: [1, 1.5],
+  },
+  tieu: {
+    id: 'tieu', icon: '🎯', name: 'Phi Tiêu', like: 'archer',
+    blurb: 'Ném tiêu nhanh ở tầm trung, bị áp sát thì thúc gối đẩy ra. Võ học: Mãn Thiên Hoa Vũ ném 7 mũi xoè quạt.',
+    hp: 85, speed: 6.4, armor: 0, block: 0.45, lockRange: 18,
+    light: { name: 'Phóng tiêu', ranged: true, range: 14, speed: 34, windup: 0.16, recover: 0.16, cd: 0.45, dmg: 4, stamina: 6, hitstun: 0.1, knock: 0.2 },
+    heavy: { name: 'Song tiêu', ranged: true, range: 16, speed: 36, shots: 2, spread: 6, windup: 0.4, recover: 0.2, cd: 1.1, dmg: 9, stamina: 14, hitstun: 0.25, knock: 0.6 },
+    kick: { name: 'Thúc gối', range: 1.8, arc: 90, windup: 0.1, recover: 0.22, cd: 1.4, dmg: 5, stamina: 8, hitstun: 0.3, knock: 2.0 },
+    kickWithin: 2.2,
+    dodge: { name: 'Yến phi', dist: 4.2, time: 0.22, iframes: 0.25, recover: 0.12, cd: 1.4, stamina: 16 },
+    skill: { name: 'Mãn Thiên Hoa Vũ', ranged: true, range: 12, speed: 28, shots: 7, spread: 10, windup: 0.4, recover: 0.3, cd: 10, dmg: 3, stamina: 20, hitstun: 0.15, knock: 0.3 },
+  },
+  roi: {
+    id: 'roi', icon: '➰', name: 'Nhuyễn Tiên', like: 'spear',
+    blurb: 'Roi mềm, với xa nhất trong các binh khí cận chiến. Đòn mạnh quấn kéo đối thủ lại sát mình. Võ học: Cuồng Xà Loạn Vũ quất 3 roi.',
+    hp: 95, speed: 6.1, armor: 0, block: 0.5, lockRange: 10,
+    light: { name: 'Quất roi', range: 4.0, arc: 36, windup: 0.19, recover: 0.25, cd: 0.55, dmg: 7, stamina: 8, hitstun: 0.2, knock: 0.3 },
+    heavy: { name: 'Linh Xà Triền', range: 4.2, arc: 50, windup: 0.45, recover: 0.35, cd: 1.3, dmg: 12, stamina: 18, hitstun: 0.8, knock: -2.5 },
+    dodge: { name: 'Xà hành', dist: 3.2, time: 0.2, iframes: 0.2, recover: 0.1, cd: 1.1, stamina: 14 },
+    skill: { name: 'Cuồng Xà Loạn Vũ', range: 4.2, arc: 140, windup: 0.3, hits: 3, interval: 0.14, recover: 0.4, cd: 8, dmg: 6, stamina: 18, hitstun: 0.3, knock: 0.4 },
+    chain: [1, 1.2, 1.5],
+  },
+  trao: {
+    id: 'trao', icon: '🦅', name: 'Ưng Trảo', like: 'boxer',
+    blurb: 'Móng sắt, nhanh nhất: chuỗi 5 cú cào, cú cuối gấp đôi. Đòn mạnh lao tới vồ. Võ học: Ưng Trảo Toái Cốt lao tới cào 5 nhát.',
+    hp: 95, speed: 6.6, armor: 0, block: 0.5, lockRange: 10,
+    light: { name: 'Cào', range: 1.7, arc: 90, windup: 0.07, recover: 0.12, cd: 0.24, dmg: 4, stamina: 4, hitstun: 0.18, knock: 0.2 },
+    heavy: { name: 'Ưng kích', range: 1.9, arc: 70, windup: 0.3, dash: 2.5, recover: 0.3, cd: 1.0, dmg: 13, stamina: 16, hitstun: 0.4, knock: 1.0 },
+    dodge: { name: 'Ưng tường', dist: 3.6, time: 0.17, iframes: 0.22, recover: 0.07, cd: 0.9, stamina: 12 },
+    skill: { name: 'Ưng Trảo Toái Cốt', range: 1.9, arc: 90, windup: 0.25, dash: 3.5, hits: 5, interval: 0.08, recover: 0.35, cd: 8, dmg: 4, stamina: 20, hitstun: 0.2, knock: 0.2 },
+    chain: [1, 1, 1, 1, 2],
+  },
 };
 export const WEAPONS = { ...STYLES, ...SIDE_WEAPONS };
 export const WEAPON_IDS = Object.keys(WEAPONS);
+/** 6 binh khí gốc: não máy chỉ "thấy" chừng này loại (binh khí mới quy về loại `like`). Không đổi danh sách này. */
+export const BASE_WEAPON_IDS = ['boxer', 'wrestler', 'sword', 'archer', 'dao', 'spear'];
+export const weaponKind = id => (WEAPONS[id]?.like || id);
 
 /** Khí công: chiêu chung của mọi người. Không đỡ / gạt được (đỏ), choáng lâu và hất văng. */
 export const ART = { name: 'Thái Cực Chưởng', icon: '☯️', range: 2.6, arc: 100, windup: 0.4, recover: 0.4, cd: 14, dmg: 12, stamina: 20, hitstun: 0.9, knock: 3.5, unblockable: true };
@@ -299,11 +369,13 @@ export function canDo(state, f, act) {
 export function sanitizeArenaInput(msg) {
   if (!msg || typeof msg !== 'object') return null;
   const num = v => (Number.isFinite(Number(v)) ? clamp(Number(v), -1, 1) : 0);
+  const aim = msg.aim === null || msg.aim === undefined || msg.aim === '' ? NaN : Number(msg.aim);
   return {
     mx: num(msg.mx),
     mz: num(msg.mz),
     act: ACTS.includes(msg.act) ? msg.act : null,
     block: Boolean(msg.block),
+    aim: Number.isFinite(aim) ? Math.atan2(Math.sin(aim), Math.cos(aim)) : null,
   };
 }
 
@@ -316,7 +388,8 @@ export function applyArenaInput(state, side, input) {
   let { mx = 0, mz = 0 } = input;
   const len = Math.hypot(mx, mz);
   if (len > 1) { mx /= len; mz /= len; }
-  f.input = { mx, mz, block: Boolean(input.block) };
+  const aim = Number.isFinite(input.aim) ? input.aim : null;
+  f.input = { mx, mz, block: Boolean(input.block), aim };
   if (input.act && ACTS.includes(input.act)) f.want = { act: input.act, t: PRESS_BUFFER };
 }
 
@@ -352,7 +425,12 @@ function startAct(state, f, kind) {
   }
   const move = moveFor(state, f, kind);
   const foe = foeOf(state, f);
-  if (!foe.ko && dist(f, foe) <= W.lockRange + 2 + (move.dash || 0)) f.face = angleTo(f, foe);
+  const aim = f.input.aim;
+  const inLock = !foe.ko && dist(f, foe) <= W.lockRange + 2 + (move.dash || 0);
+  if (aim === null || aim === undefined) { if (inLock) f.face = angleTo(f, foe); } else {
+    // Góc nhìn thứ nhất: đánh theo tâm ngắm, chỉ hút về đối thủ khi họ gần tâm ngắm.
+    f.face = inLock && angleDiff(angleTo(f, foe), aim) <= AIM_ASSIST * DEG ? angleTo(f, foe) : aim;
+  }
   const glow = glowOf(move, kind);
   f.act = { kind, move, glow, phase: 'windup', t: move.windup, age: 0, left: move.hits || 1, weapon: f.weapon };
   if (kind === 'skill') { f.skillCd[f.weapon] = move.cd * map.cdMult; f.stats.skills += 1; } else { f.cd[kind] = move.cd * map.cdMult; }
@@ -593,7 +671,8 @@ function moveFighter(state, f, dt) {
   keepInside(state, f);
   // Hướng mặt: tự nhìn đối thủ khi ở gần (khoá mục tiêu); đang vung đòn thì giữ hướng.
   if (!isAttacking(f)) {
-    if (!foe.ko && dist(f, foe) <= W.lockRange) f.face = angleTo(f, foe);
+    if (Number.isFinite(f.input.aim)) f.face = f.input.aim;
+    else if (!foe.ko && dist(f, foe) <= W.lockRange) f.face = angleTo(f, foe);
     else if (Math.hypot(f.input.mx, f.input.mz) > 0.1) f.face = Math.atan2(f.input.mx, f.input.mz);
   }
 }
@@ -752,7 +831,8 @@ export function arenaPublicState(state) {
 const weaponInfo = id => {
   const W = WEAPONS[id];
   return {
-    id, icon: W.icon, name: W.name, blurb: W.blurb, speed: W.speed,
+    id, icon: W.icon, name: W.name, blurb: W.blurb, speed: W.speed, like: W.like || null, side: Boolean(SIDE_WEAPONS[id]),
+    ranged: Boolean(W.light.ranged), skillRanged: Boolean(W.skill.ranged),
     moves: { light: W.light.name, heavy: W.heavy.name, dodge: W.dodge.name, skill: W.skill.name, kick: W.kick?.name || null },
     skillCd: W.skill.cd, chain: W.chain?.length || 1,
   };
@@ -772,6 +852,7 @@ export function arenaInfo() {
       };
     }),
     weapons: WEAPON_IDS.map(weaponInfo),
+    aimAssist: AIM_ASSIST,
     art: { name: ART.name, icon: ART.icon, cd: ART.cd },
     maps: ARENA_MAP_IDS.map(id => {
       const m = ARENA_MAPS[id];

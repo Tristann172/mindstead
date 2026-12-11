@@ -51,7 +51,7 @@ test('thành tựu và khoá binh khí: Song đao mở bằng Làng chính hoặ
   assert.ok(r.achievements.includes('first-win'));
   const v = P.syncVillage(p, { hasProgress: true, masteryRank: 2, rebirths: 0 });
   assert.ok(v.achievements.includes('village-skilled'));
-  assert.deepEqual(v.newWeapons, ['dao']);
+  assert.deepEqual(v.newWeapons, ['dao', 'quat', 'tieu'], 'Lành nghề ở Làng mở Song đao, Thiết Phiến, Phi Tiêu');
   assert.equal(P.allowedSecond(p, 'boxer', 'dao'), 'dao');
   P.syncVillage(p, { hasProgress: true, masteryRank: 0, rebirths: 0 });
   assert.equal(p.village.masteryRank, 2, 'nhân vật làm lại không làm mất thành tựu');

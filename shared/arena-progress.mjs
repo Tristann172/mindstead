@@ -2,7 +2,7 @@
 //
 // - Kinh nghiệm (xp) có được sau mỗi trận thật / buổi tập có đánh (XP_MATCH), mỗi nhiệm vụ ngày và mỗi thành tựu.
 // - BẬC (ARENA_RANKS) mở dần chiêu: Võ học → mang binh khí phụ + đổi binh khí → Khí công. Bậc cuối chỉ là danh hiệu.
-// - Binh khí chỉ làm binh khí phụ (Song đao, Thương) phải mở bằng thành tựu (WEAPON_LOCKS): làm được ở Làng chính
+// - Binh khí chỉ làm binh khí phụ (trừ Côn) phải mở bằng thành tựu (WEAPON_LOCKS): làm được ở Làng chính
 //   HOẶC ở Đấu Trường, để ai cũng có đường mở.
 // - Nhiệm vụ ngày: mỗi ngày (theo giờ máy chủ, UTC) mỗi người 3 nhiệm vụ lấy từ QUEST_POOL, chọn theo id người chơi + ngày
 //   (cố định trong ngày). Xong là tự nhận thưởng.
@@ -55,7 +55,9 @@ export const ACHIEVEMENTS = [
   { id: 'ko-25', icon: '💥', name: 'Hạ thủ', desc: 'Hạ gục đối thủ 25 lần.', where: 'arena', xp: 50, need: 25, stat: c => c.t.kos },
   { id: 'teacher-10', icon: '📜', name: 'Thầy dạy võ', desc: 'Cho bot học 10 buổi.', where: 'arena', xp: 40, need: 10, stat: c => c.t.lessons },
   { id: 'bot-wins-5', icon: '🤖', name: 'Trò giỏi hơn thầy', desc: 'Bot của bạn thắng 5 trận với người khác.', where: 'arena', xp: 60, need: 5, stat: c => c.t.botWins },
-  { id: 'rank-3', icon: '🐉', name: 'Lên Cao thủ', desc: 'Đạt bậc Cao thủ ở Đấu Trường.', where: 'arena', xp: 0, need: 3, stat: c => c.rank },
+  { id: 'skills-50', icon: '✨', name: 'Tinh thông võ học', desc: 'Dùng Võ học 50 lần.', where: 'arena', xp: 50, need: 50, stat: c => c.t.skills },
+  { id: 'swaps-30', icon: '🔄', name: 'Thập bát ban binh khí', desc: 'Đổi binh khí 30 lần.', where: 'arena', xp: 50, need: 30, stat: c => c.t.swaps },
+  { id: 'rank-3',icon: '🐉', name: 'Lên Cao thủ', desc: 'Đạt bậc Cao thủ ở Đấu Trường.', where: 'arena', xp: 0, need: 3, stat: c => c.rank },
   { id: 'village-skilled', icon: '🥈', name: 'Lành nghề ở Làng', desc: 'Nhân vật ở Làng chính đạt bậc Lành nghề.', where: 'village', xp: 40, need: 2, stat: c => c.v?.masteryRank || 0 },
   { id: 'village-master', icon: '🥇', name: 'Thợ cả ở Làng', desc: 'Nhân vật ở Làng chính đạt bậc Thợ cả.', where: 'village', xp: 80, need: 3, stat: c => c.v?.masteryRank || 0 },
   { id: 'village-rebirth', icon: '🔁', name: 'Kiếp sau', desc: 'Chuyển sinh 1 lần ở Làng chính.', where: 'village', xp: 60, need: 1, stat: c => c.v?.rebirths || 0 },
@@ -67,6 +69,12 @@ const ACH = Object.fromEntries(ACHIEVEMENTS.map(a => [a.id, a]));
 export const WEAPON_LOCKS = {
   dao: { any: ['village-skilled', 'wins-10'], hint: 'Đạt Lành nghề ở Làng chính, hoặc thắng 10 trận ở Đấu Trường.' },
   spear: { any: ['village-rebirth', 'village-master', 'rank-3'], hint: 'Chuyển sinh hoặc đạt Thợ cả ở Làng chính, hoặc lên Cao thủ ở Đấu Trường.' },
+  // Côn: không khoá (binh khí phụ đầu tiên ai cũng có).
+  quat: { any: ['parry-20', 'village-skilled'], hint: 'Gạt 20 đòn ở Đấu Trường, hoặc đạt Lành nghề ở Làng chính.' },
+  tieu: { any: ['hold-win', 'village-skilled'], hint: 'Thắng một trận nhờ giữ đủ 7 cổ vật, hoặc đạt Lành nghề ở Làng chính.' },
+  roi: { any: ['swaps-30', 'teacher-10'], hint: 'Đổi binh khí 30 lần, hoặc cho bot học 10 buổi ở Đấu Trường.' },
+  chuy: { any: ['ko-25', 'village-master'], hint: 'Hạ gục đối thủ 25 lần ở Đấu Trường, hoặc đạt Thợ cả ở Làng chính.' },
+  trao: { any: ['skills-50', 'wins-50', 'village-rebirth'], hint: 'Dùng Võ học 50 lần hoặc thắng 50 trận ở Đấu Trường, hoặc chuyển sinh ở Làng chính.' },
 };
 
 export const weaponUnlocked = (profile, w) => !WEAPON_LOCKS[w] || WEAPON_LOCKS[w].any.some(id => Boolean(profile?.achievements?.[id]));
