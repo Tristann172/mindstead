@@ -48,6 +48,14 @@ function fmtShortTime(iso) {
   }
 }
 
+function isRecentlyRepaired(iso) {
+  if (!iso) return false;
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return false;
+  const ageMs = Date.now() - ts;
+  return ageMs >= -60_000 && ageMs <= 24 * 60 * 60 * 1000;
+}
+
 async function copyText(text) {
   if (navigator.clipboard?.writeText) {
     try {
@@ -165,6 +173,7 @@ export function createMyBotUI({
       const b = myBot.busy;
       if (b.mode === 'drill' && b.total) badgeEl.textContent = `⏳ ${b.done || 0}/${b.total}`;
       else if (b.mode === 'create') badgeEl.textContent = '⏳ Đang tạo';
+      else if (b.mode === 'repair') badgeEl.textContent = '🔧 Đang sửa bot';
       else badgeEl.textContent = '⏳ Đang học';
       badgeEl.className = 'tab-badge busy';
       return;
@@ -311,6 +320,8 @@ export function createMyBotUI({
             : `⚙️ Bot đã tự luyện xong!`);
         } else if (prevBusy === 'copy') {
           onToast?.(`🪞 Bot đã học bắt chước xong!`);
+        } else if (prevBusy === 'repair') {
+          onToast?.(`🔧 Đã sửa xong bot "${myBot.name}"! Các buổi tự luyện hỏng (nếu có) đã được trả lại lượt.`);
         }
       }
       return myBot;
@@ -650,7 +661,9 @@ export function createMyBotUI({
           applyBotSnapshot(data.bot, data.shelf);
           refreshBots();
           refreshChallenge();
-          onToast?.(`📤 Đã lấy bot "${data.bot.name}" ra sử dụng!`);
+          onToast?.(data.bot?.busy?.mode === 'repair'
+            ? `🔧 Đã lấy bot "${data.bot.name}" ra — đang sửa lỗi chỉ lùi (chỉ vài giây)…`
+            : `📤 Đã lấy bot "${data.bot.name}" ra sử dụng!`);
         } catch {
           pendingReq = false;
           setStatus('Lỗi mạng khi lấy bot từ tủ.', true);
@@ -803,10 +816,13 @@ export function createMyBotUI({
     } else if (busy.mode === 'spar') {
       title = '🥋 Bot đang trong buổi Đấu tập…';
       sub = 'Hoàn thành trận đấu tập để lưu kết quả học.';
+    } else if (busy.mode === 'repair') {
+      title = total > 0 ? `🔧 Đang sửa bot (${pct}%)` : '🔧 Đang sửa bot';
+      sub = 'Bot từng bị trôi về chỉ lùi, đang cho nó xem lại cách đánh của lối mình. Các buổi tự luyện hỏng được trả lại.';
     }
 
     return `
-      <div class="bot-busy-card">
+      <div class="bot-busy-card${busy.mode === 'repair' ? ' repair' : ''}">
         <div class="bot-busy-title">${esc(title)}</div>
         <div class="bot-progress-track">
           <div class="bot-progress-fill" style="width:${total > 0 ? pct : 60}%"></div>
@@ -868,7 +884,7 @@ export function createMyBotUI({
             </div>
           `;
         }).join('')
-      : `<div style="font-size:12px;color:#9eb5a6">${busy?.mode === 'create' ? 'Đang khởi tạo tính cách ban đầu…' : 'Chưa có dữ liệu tính cách.'}</div>`;
+      : `<div style="font-size:12px;color:#9eb5a6">${busy?.mode === 'create' ? 'Đang khởi tạo tính cách ban đầu…' : busy?.mode === 'repair' ? 'Đang sửa lại cách đánh của bot…' : 'Chưa có dữ liệu tính cách.'}</div>`;
 
     const focusCountHtml = focuses.map(f => `
       <div class="fc-item">
@@ -984,13 +1000,15 @@ export function createMyBotUI({
           const fm = focusMeta(l.focus);
           const foeTxt = l.foeStyle ? `${styleIcon(l.foeStyle)} ${styleName(l.foeStyle)}` : '🎲 Ngẫu nhiên';
           const cntPill = l.count > 1 ? `<span class="mini-pill gold">×${l.count} buổi</span>` : '';
+          const refundPill = l.refunded ? '<span class="mini-pill refunded">↩ đã trả lượt</span>' : '';
           return `
-            <div class="history-row">
+            <div class="history-row${l.refunded ? ' refunded' : ''}">
               <div class="hist-left">
                 <span>${mm.icon} ${esc(mm.name)}</span>
                 ${cntPill}
                 <span class="mini-pill teal">${fm.icon} ${esc(fm.name)}</span>
                 <span class="mini-pill">vs ${esc(foeTxt)}</span>
+                ${refundPill}
               </div>
               <div class="hist-right">
                 <span>${esc(formatLessonSummary(l))}</span>
@@ -1002,6 +1020,7 @@ export function createMyBotUI({
       : `<div style="font-size:12px;color:#9ab3a3;padding:4px 0">Chưa có buổi tập nào. Hãy chọn kiểu tập bên trên để bắt đầu dạy bot!</div>`;
 
     const usedW2 = bot.weapon2Used || bot.weapon2;
+    const recentlyRepaired = isRecentlyRepaired(bot.repairedAt);
     rootEl.innerHTML = `
       <div class="bot-hero">
         <div class="bot-hero-top">
@@ -1010,6 +1029,7 @@ export function createMyBotUI({
             <div>
               <div class="bot-name-line">${esc(bot.name)}</div>
               <div class="bot-style-sub">Lối chính: ${esc(styleName(bot.style))}${usedW2 ? ` · Binh khí phụ đang dùng: ${styleIcon(usedW2)} ${esc(styleName(usedW2))}` : ''}</div>
+              ${recentlyRepaired ? '<div class="bot-repaired-note">🔧 Bot đã được sửa lỗi chỉ lùi</div>' : ''}
             </div>
           </div>
           <div class="bot-hero-btns">
