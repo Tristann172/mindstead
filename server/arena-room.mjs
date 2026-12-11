@@ -42,7 +42,7 @@ import { createArenaController, loadArenaBrain, arenaBrainGoodEnough, ACTION_LAB
 import {
   LESSON_MODES, LESSON_LIMIT, FOCUSES, MIN_LESSON_SECONDS, DRILL_MATCHES, DRILL_BATCH_MAX,
   pickFocus, rewardWeightsOf, cleanBotName, lessonBrain, createTeachRecorder, createCopyJob, createDrillJob,
-  createBootstrapJob, profileBot, newBotRecord, recordLesson, lessonsLeft, botSummary, saveBotRecord, loadBotRecord,
+  createBootstrapJob, createRepairJob, isPassiveProfile, refundBrokenDrills, profileBot, newBotRecord, recordLesson, lessonsLeft, botSummary, saveBotRecord, loadBotRecord,
 } from '../shared/arena-mybot.mjs';
 import {
   ARENA_RANKS, ACHIEVEMENTS, WEAPON_LOCKS, MIN_XP_SECONDS, rankOf, unlocksForRank, allowedSecond, weaponUnlocked,
@@ -224,6 +224,7 @@ export class ArenaRooms {
         const entry = { rec: got.rec, brain: got.brain, busy: null, job: null };
         this.bots.set(got.rec.ownerId, entry);
         if (got.upgraded) this.rebuildBrain(entry, `nâng cấp não cho bot "${got.rec.name}" (trả lại đủ lượt học)`);
+        else this.repairIfPassive(entry);
       } catch (err) {
         console.warn(`[arena] Không đọc được bot ${name}: ${err.message}`);
       }
@@ -386,7 +387,7 @@ export class ArenaRooms {
     const entry = { rec: got.rec, brain: got.brain, busy: null, job: null };
     this.bots.set(id, entry);
     if (got.upgraded) this.rebuildBrain(entry, `nâng cấp não cho bot "${got.rec.name}" lấy từ tủ`);
-    else this.saveBot(entry);
+    else if (!this.repairIfPassive(entry)) this.saveBot(entry);
     this.saveShelf(id);
     return { ok: true, bot: this.summaryOf(entry), shelf: this.shelfOf(id) };
   }
@@ -531,6 +532,29 @@ export class ArenaRooms {
   }
 
   /** Làm não ban đầu cho bot (bot mới, hoặc bot cũ cần nâng cấp não) ở nền. */
+  /**
+   * Bot đã trôi về "chỉ lùi / đứng" (lỗi tự luyện cũ, xem isPassiveProfile): sửa não ở nền bằng trận mẫu của lối đánh và
+   * trả lại lượt học của các buổi tự luyện hỏng. Mỗi bot sửa một lần (rec.repairedAt). Trả về true nếu bắt đầu sửa.
+   */
+  repairIfPassive(entry) {
+    const { rec } = entry;
+    if (!entry.brain || entry.busy || rec.repairedAt || !isPassiveProfile(rec.profile)) return false;
+    const brain = entry.brain;
+    entry.busy = { mode: 'repair' };
+    entry.job = createRepairJob(brain, rec.style, { weapon2: this.botSecond(entry), unlocks: this.botUnlocks(entry), seed: (Math.random() * 1e6) | 0 });
+    this.addJob(entry.job, () => {
+      entry.job = null;
+      entry.busy = null;
+      const refunded = refundBrokenDrills(rec);
+      rec.repairedAt = new Date().toISOString();
+      rec.profile = profileBot(brain, rec.style);
+      rec.updatedAt = rec.repairedAt;
+      this.saveBot(entry);
+      console.log(`[arena] Đã sửa bot "${rec.name}" (chỉ lùi), trả lại ${refunded} buổi tập.`);
+    });
+    return true;
+  }
+
   rebuildBrain(entry, logMsg) {
     const { rec } = entry;
     entry.busy = { mode: 'create' };

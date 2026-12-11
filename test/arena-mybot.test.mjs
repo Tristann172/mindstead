@@ -253,3 +253,56 @@ test('máy chủ: tạo bot, tự luyện, đấu tập, dạy theo tay, đấu 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---------- luật gỡ: bot không được đứng / lùi suông ----------
+import { guardAction, maskOf as guardMaskOf, STUCK_SECONDS, DECIDE_SECONDS } from '../shared/arena-brain.mjs';
+import { isPassiveProfile, refundBrokenDrills, createRepairJob } from '../shared/arena-mybot.mjs';
+
+const PASSIVE_SET = new Set(['wait', 'retreat', 'block', 'dodgeOut', 'strafeL', 'strafeR', 'relic']);
+
+test('luật gỡ: đối thủ giữ đủ 7 cổ vật thì bot không được đứng yên / lùi, phải đuổi đánh', () => {
+  const state = createArena({ seed: 3, players: [{ style: 'boxer', bot: true }, { style: 'sword', bot: true }] });
+  const [f, foe] = state.fighters;
+  foe.relics = RELIC_COUNT;
+  state.relics.length = 0;
+  const g = { passiveT: 0, commitT: 0 };
+  for (const a of ['wait', 'retreat', 'block', 'strafeL']) {
+    const got = ARENA_ACTIONS[guardAction(state, f, A(a), guardMaskOf(state, f), g, () => new Array(ARENA_ACTIONS.length).fill(0), () => 0.9)];
+    assert.ok(!PASSIVE_SET.has(got), `${a} → ${got}`);
+  }
+  // Mình giữ đủ 7 thì cứ để não chạy giữ.
+  foe.relics = 0; f.relics = RELIC_COUNT;
+  assert.equal(guardAction(state, f, A('retreat'), guardMaskOf(state, f), g, () => [], () => 0.9), A('retreat'));
+});
+
+test('luật gỡ: đứng / lùi suông quá lâu thì bị buộc lao vào đánh một lúc', () => {
+  const state = createArena({ seed: 4, players: [{ style: 'boxer', bot: true }, { style: 'boxer', bot: true }] });
+  const f = state.fighters[0];
+  const g = { passiveT: 0, commitT: 0 };
+  const q = () => new Array(ARENA_ACTIONS.length).fill(0);
+  const steps = Math.ceil(STUCK_SECONDS / DECIDE_SECONDS);
+  let first = null;
+  for (let i = 0; i < steps + 1; i++) {
+    const got = guardAction(state, f, A('retreat'), guardMaskOf(state, f), g, q, () => 0.9);
+    if (got !== A('retreat')) { first = i; break; }
+  }
+  assert.ok(first !== null && first >= steps - 1, `bị buộc ở lần ${first}`);
+  // Đang cam kết: lần sau vẫn không được lùi.
+  assert.notEqual(guardAction(state, f, A('wait'), guardMaskOf(state, f), g, q, () => 0.9), A('wait'));
+});
+
+test('bot đã hỏng "chỉ lùi": nhận ra, trả lượt các buổi tự luyện hỏng (một lần), sửa não chạy được', () => {
+  assert.equal(isPassiveProfile({ mix: { retreat: 0.52, wait: 0.24 } }), true);
+  assert.equal(isPassiveProfile({ mix: { approach: 0.3, retreat: 0.2, block: 0.1 } }), false);
+  assert.equal(isPassiveProfile(null), false);
+  const rec = newBotRecord({ ownerId: 1, ownerName: 'A', style: 'boxer' });
+  recordLesson(rec, { mode: 'copy', focus: 'balanced', result: { dealt: 100, taken: 600 } });
+  recordLesson(rec, { mode: 'drill', focus: 'attack', result: { matches: 60, wins: 0, draws: 0, dealt: 21, taken: 112 }, count: 10 });
+  recordLesson(rec, { mode: 'drill', focus: 'attack', result: { matches: 60, wins: 9, draws: 0, dealt: 150, taken: 200 }, count: 5 });
+  assert.equal(rec.lessonsUsed, 16);
+  assert.equal(refundBrokenDrills(rec), 10);
+  assert.equal(rec.lessonsUsed, 6);
+  assert.equal(refundBrokenDrills(rec), 0);
+  const brain = runJob(createRepairJob(newArenaBrain(), 'boxer', { matches: 1, steps: 10, seed: 2 }));
+  assert.ok(brain);
+});

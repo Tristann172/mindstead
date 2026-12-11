@@ -63,6 +63,8 @@ Mỗi người một bot: một lối đánh + một não DQN riêng (ban đầu
 - **Tự luyện** (`drill`): bot tự đánh 6 trận với máy lối mình chọn, ở nền trên máy chủ.
 - Mỗi buổi chọn **bài tập**: Cân bằng / Tấn công / Phòng thủ / Săn cổ vật (đổi cách chấm thưởng → bot có tính cách khác).
 - Người khác chọn đấu với bot của mình (`vsBot` + `botOwner`); bot ghi thắng / thua. Bật "đánh thay" thì dùng bot riêng nếu cùng lối đánh.
+- **Luật gỡ** (`guardAction` trong `shared/arena-brain.mjs`, đặt trên mọi não, không học mất được): đối thủ giữ đủ 7 cổ vật thì phải đuổi đánh (chỉ được đỡ / né khi đang bị đánh tới); đứng / lùi / đỡ suông quá 1,5 giây khi chẳng có gì phải tránh thì bị buộc lao vào đánh 1,2 giây. Tự luyện có neo: 10% lựa chọn theo luật đơn giản của lối đánh và ôn lại sau mỗi trận, để não không trôi về "chỉ lùi". Thưởng giờ trừ cả thời gian đối thủ giữ đủ 7.
+- Bot đã hỏng "chỉ lùi" (lùi + đứng + đỡ ≥ 60%): máy chủ nạp (hoặc lấy ra từ tủ) thì tự sửa não một lần bằng trận mẫu của lối đánh và trả lại lượt các buổi tự luyện hỏng (0 thắng, gây chưa tới 1/3 máu nhận). Busy mode `repair`. Kiểm tra: `node tools/arena-drill-diag.mjs [lối] [bài tập] [số đợt] [buổi mỗi đợt] [binh khí phụ] [file bot]`.
 - Bot lưu bằng phiên bản não cũ: khi máy chủ nạp thì giữ tên, lối đánh, thành tích, làm não mới và trả lại đủ 30 lượt học.
 - Lưu ở `data/arena-bots/<id người chơi>.json`. API: GET `/api/arena/bot`, GET `/api/arena/bots`, POST `/api/arena/bot/{create,rename,reset,drill}`.
 

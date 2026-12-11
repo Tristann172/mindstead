@@ -339,6 +339,7 @@ export const DEFAULT_REWARD_WEIGHTS = { dealt: 1, taken: 1, relic: 0.6, ko: 3, d
  * opts.conservative: khi học, kéo nhẹ não về những việc nó thật sự đã làm (kiểu CQL: hạ các hành động chưa từng thử).
  *   Không có cái này, sau một trận bị đánh nhiều, mọi đòn đã dùng đều bị trừ điểm còn "lùi / đứng" (chưa thử) giữ nguyên,
  *   nên não chuyển sang chỉ lùi. Số là tỉ lệ tốc độ học (0 = tắt). Mặc định 0,5.
+ * opts.guard: bật luật gỡ (guardAction) cho các phía dùng não. Mặc định bật.
  */
 export function createArenaController(brains = [null, null], opts = {}) {
   const sides = opts.sides || [0, 1];
@@ -353,11 +354,17 @@ export function createArenaController(brains = [null, null], opts = {}) {
   const taken = [[], []]; // những lần não tự chọn (không phải thử ngẫu nhiên) để học kiểu CQL
   let explored = false;
   let decisions = 0;
+  const guard = opts.guard ?? true;
+  const guards = [{ passiveT: 0, commitT: 0 }, { passiveT: 0, commitT: 0 }];
+  let overrides = 0;
 
   const snap = (state, f) => {
     const foe = foeOf(state, f);
     const gap = foe.ko || f.relics === RELIC_COUNT ? 0 : Math.abs(dist(f, foe) - idealRange(f, moveFor(state, f, 'light')));
-    return { dealt: f.stats.dealt, taken: f.stats.taken, kos: f.stats.kos, deaths: f.stats.deaths, relicDiff: f.relics - foe.relics, holdT: f.holdT, gap: Math.min(gap, 20) };
+    return {
+      dealt: f.stats.dealt, taken: f.stats.taken, kos: f.stats.kos, deaths: f.stats.deaths, relicDiff: f.relics - foe.relics,
+      holdT: f.holdT, foeHoldT: foe.holdT, gap: Math.min(gap, 20),
+    };
   };
   const w = { ...DEFAULT_REWARD_WEIGHTS, ...(opts.rewardWeights || {}) };
   function rewardSince(state, f, p) {
@@ -366,6 +373,8 @@ export function createArenaController(brains = [null, null], opts = {}) {
     r += (now.relicDiff - p.s.relicDiff) * w.relic;
     r += (now.kos - p.s.kos) * w.ko - (now.deaths - p.s.deaths) * w.death;
     if (now.holdT > p.s.holdT) r += ((now.holdT - p.s.holdT) / state.holdSeconds) * w.hold;
+    // Đối thủ giữ đủ 7 thêm được bao lâu thì mình mất bấy nhiêu (trước đây không tính, nên bot không thấy phải ngăn).
+    if (now.foeHoldT > p.s.foeHoldT) r -= ((now.foeHoldT - p.s.foeHoldT) / state.holdSeconds) * w.hold;
     // Thưởng định hướng (dạng thế năng nên không đổi cách đánh tốt nhất): lại gần tầm đánh +, chạy xa −.
     r += (p.s.gap - now.gap) * 0.04 * w.engage;
     if (p.idle) r -= 0.03 * w.idle;
@@ -391,6 +400,8 @@ export function createArenaController(brains = [null, null], opts = {}) {
 
   return {
     get decisions() { return decisions; },
+    /** Số lần luật gỡ (guardAction) đã đè lựa chọn của não. */
+    get overrides() { return overrides; },
     /** Hành động máy đang chọn cho phía `side` (để hiện trên đầu nhân vật). */
     actionOf(side) { return ARENA_ACTIONS[action[side]]; },
     step(state, dt = TICK_SECONDS) {
@@ -407,13 +418,22 @@ export function createArenaController(brains = [null, null], opts = {}) {
           const prev = pending[side];
           if (prev && learn[side] && brain) remember(brain, prev.x, prev.a, rewardSince(state, f, prev), x, mask, false);
           explored = false;
-          action[side] = choose(state, f, x, mask);
-          pending[side] = { x, a: action[side], s: snap(state, f), idle: isIdle(state, f, action[side]) };
+          let a = choose(state, f, x, mask);
+          let forced = false;
+          if (brain && guard) {
+            const g = guardAction(state, f, a, mask, guards[side], () => predictQ(brain, x), rand);
+            if (g !== a) { a = g; forced = true; overrides += 1; }
+          }
+          action[side] = a;
+          const idle = isIdle(state, f, a);
+          pending[side] = { x, a, s: snap(state, f), idle };
           if (learn[side] && brain && conservative > 0) {
             const buf = taken[side];
-            if (!explored) {
-              if (buf.length >= 2000) buf[Math.floor(rand() * buf.length)] = { x, action: action[side], mask };
-              else buf.push({ x, action: action[side], mask });
+            // Không kéo não về những lần nó tự chọn đứng chơi / lùi suông (kéo về đó là tự khoá mình vào "chỉ lùi"),
+            // nhưng có kéo về những lần luật gỡ buộc nó đánh.
+            if ((!explored && !idle) || forced) {
+              if (buf.length >= 2000) buf[Math.floor(rand() * buf.length)] = { x, action: a, mask };
+              else buf.push({ x, action: a, mask });
             }
             if (buf.length >= 32 && decisions % 4 === 0) {
               const batch = [];
@@ -452,6 +472,76 @@ function isIdle(state, f, a) {
   if (foe.act && (foe.act.phase === 'windup' || foe.act.kind === 'heavy')) return false;
   if (incomingArrow(state, f)) return false;
   return f.stamina >= 25; // mệt thì được thở
+}
+
+// ---------- luật gỡ: không để não đứng chơi khi phải đánh ----------
+
+/** Sau chừng này giây cứ đứng / lùi / đỡ suông (không có gì phải tránh) thì bị buộc lao vào đánh. */
+export const STUCK_SECONDS = 1.5;
+/** Bị buộc thì cam kết đánh chừng này giây (không quay lại lùi ngay). */
+export const COMMIT_SECONDS = 1.2;
+const ATTACKS = [A.light, A.heavy, A.skill, A.art];
+const CHASE_PASSIVE = new Set([A.wait, A.retreat, A.block, A.dodgeOut, A.strafeL, A.strafeR, A.relic]);
+
+/** Đối thủ đang vung đòn cận chiến tới mình, hoặc mũi tên sắp tới: được phép đỡ / né / lùi. */
+function threatened(state, f) {
+  const foe = foeOf(state, f);
+  const fa = foe.act;
+  if (fa && (fa.phase === 'windup' || fa.phase === 'active') && fa.move && !fa.move.ranged && dist(f, foe) <= reachOf(fa.move) + 1.2) return true;
+  const arrow = incomingArrow(state, f);
+  return Boolean(arrow && arrow.eta < 0.5);
+}
+
+/**
+ * Đòn tốt nhất (Q cao nhất) đang trong tầm, không có thì áp sát (lâu lâu né lao vào).
+ * chase: đang đuổi người giữ đủ 7 (họ vừa chạy vừa né): chỉ ra đòn khi chắc trúng, ưu tiên đòn nhẹ (ra nhanh nhất).
+ */
+function pressAction(state, f, mask, qOf, rand, chase = false) {
+  const foe = foeOf(state, f);
+  const d = dist(f, foe);
+  if (chase) {
+    // Đòn nhẹ không làm rơi cổ vật (dưới DROP_DMG) nhưng làm choáng: choáng rồi thì nện đòn mạnh cho rơi.
+    const order = foe.act?.kind === 'stun' ? [A.heavy, A.skill, A.light] : [A.light, A.heavy];
+    for (const i of order) {
+      const mv = moveFor(state, f, ARENA_ACTIONS[i]);
+      if (mask[i] && d <= (mv.ranged ? mv.range : (mv.range + FIGHTER_R) * 0.9)) return i;
+    }
+    return A.approach;
+  }
+  const inReach = ATTACKS.filter(i => mask[i] && d <= reachOf(moveFor(state, f, ARENA_ACTIONS[i])));
+  if (inReach.length) {
+    const q = qOf();
+    return inReach.reduce((b, i) => (q[i] > q[b] ? i : b), inReach[0]);
+  }
+  if (mask[A.dodgeIn] && d < 5 && f.stamina > 55 && rand() < 0.2) return A.dodgeIn;
+  return A.approach;
+}
+
+/**
+ * Luật gỡ đặt trên não (giống phản xạ của người thật, não học kiểu gì cũng không tắt được):
+ *  1. Đối thủ giữ đủ 7 cổ vật: phải đuổi và đánh cho rơi cổ vật (chỉ được đỡ / né khi đang bị đánh tới).
+ *  2. Đứng / lùi / đỡ suông quá STUCK_SECONDS giây khi chẳng có gì phải tránh: buộc lao vào đánh COMMIT_SECONDS giây.
+ * Mình đang giữ đủ 7 thì để não tự chạy giữ. g: { passiveT, commitT } của phía này. qOf(): Q của não (chỉ tính khi cần).
+ */
+export function guardAction(state, f, a, mask, g, qOf, rand = Math.random) {
+  const foe = foeOf(state, f);
+  if (f.ko || foe.ko || f.relics === RELIC_COUNT || threatened(state, f)) { g.passiveT = 0; g.commitT = 0; return a; }
+  if (foe.relics === RELIC_COUNT) {
+    // Đuổi theo lối đánh của mình (lao tới bằng võ học, khí công…), chỉ bỏ những lựa chọn đứng / lùi / vòng.
+    const h = heuristicAction(state, f, rand);
+    return CHASE_PASSIVE.has(h) || !mask[h] ? pressAction(state, f, mask, qOf, rand, true) : h;
+  }
+  const passive = PASSIVE.has(a) || a === A.dodgeOut;
+  if (g.commitT > 0) {
+    g.commitT -= DECIDE_SECONDS;
+    return passive ? pressAction(state, f, mask, qOf, rand) : a;
+  }
+  if (!passive || f.stamina < 25) { g.passiveT = 0; return a; }
+  g.passiveT += DECIDE_SECONDS;
+  if (g.passiveT < STUCK_SECONDS) return a;
+  g.passiveT = 0;
+  g.commitT = COMMIT_SECONDS;
+  return pressAction(state, f, mask, qOf, rand);
 }
 
 // ---------- chạy trận máy, luyện và chấm ----------

@@ -26,6 +26,8 @@ export const LESSON_LIMIT = 30;
 export const DRILL_MATCHES = 6;
 export const DRILL_BATCH_MAX = 10; // tự luyện gộp tối đa chừng này buổi một lần
 export const DRILL_MATCH_SECONDS = 75; // trận tự luyện ngắn hơn trận thật cho nhanh
+export const DRILL_TEACHER = 0.1; // tự luyện: tỉ lệ lần chọn làm theo luật đơn giản của lối đánh (neo, chống trôi về chỉ lùi)
+export const DRILL_ANCHOR_STEPS = 15; // số lượt ôn mẫu luật đơn giản sau mỗi trận tự luyện
 export const MIN_LESSON_SECONDS = 20; // buổi tập ngắn hơn chừng này (thoát sớm) thì không tính, bot không đổi
 export const NAME_MAX = 20;
 
@@ -38,7 +40,7 @@ export const LESSON_MODE_IDS = Object.keys(LESSON_MODES);
 
 export const FOCUSES = {
   balanced: { id: 'balanced', icon: '⚖️', name: 'Cân bằng', blurb: 'Thưởng đều cho đánh trúng, giữ máu và giữ cổ vật.', weights: {} },
-  attack: { id: 'attack', icon: '🔥', name: 'Tấn công', blurb: 'Thưởng nhiều cho đánh trúng và hạ gục, ít ngại bị đánh.', weights: { dealt: 1.8, taken: 0.6, ko: 5 } },
+  attack: { id: 'attack', icon: '🔥', name: 'Tấn công', blurb: 'Thưởng nhiều cho đánh trúng và hạ gục, ít ngại bị đánh.', weights: { dealt: 1.8, taken: 0.6, ko: 5, engage: 1.5, idle: 2.5 } },
   defense: { id: 'defense', icon: '🛡️', name: 'Phòng thủ', blurb: 'Phạt nặng khi bị đánh trúng hay bị gục: bot học đỡ, né, giữ khoảng cách.', weights: { dealt: 0.8, taken: 2, death: 5, idle: 0.3, engage: 0.6 } },
   relic: { id: 'relic', icon: '🏺', name: 'Săn cổ vật', blurb: 'Thưởng nhiều cho nhặt và giữ cổ vật, giữ đủ 7 càng lâu càng tốt.', weights: { relic: 1.5, hold: 6 } },
 };
@@ -269,6 +271,10 @@ export function createDrillJob(brain, style, {
   const fs = STYLES[foeStyle] ? foeStyle : null;
   const res = { matches, wins: 0, draws: 0, dealt: 0, taken: 0 };
   let i = 0, cur = null;
+  // Neo: DRILL_TEACHER số lần chọn làm theo luật đơn giản của lối đánh và ôn lại các mẫu đó sau mỗi trận, để não tự luyện
+  // không trôi dần về "chỉ lùi / đứng" (lỗi gặp thật: 29 buổi tự luyện, bot chỉ còn lùi 75%, đứng 19%).
+  const demos = [];
+  const anchorRand = lcg(seed * 13 + 5);
   const job = {
     progress: { done: 0, total: matches },
     result: null,
@@ -289,8 +295,11 @@ export function createDrillJob(brain, style, {
           cur = {
             side,
             state: createArena({ seed: s, map: mapId, matchSeconds, players: styles.map((st, k) => ({ style: st, bot: true, unlocks, weapon2: k === side ? weapon2 : null })) }),
-            ctl: createArenaController(brains, { learn, epsilon: 0.08, rand: lcg(s), rewardWeights: rewardWeightsOf(focus) }),
+            demoArr: [[], []],
           };
+          cur.ctl = createArenaController(brains, {
+            learn, epsilon: 0.08, rand: lcg(s), rewardWeights: rewardWeightsOf(focus), teacher: DRILL_TEACHER, demos: cur.demoArr,
+          });
         }
         const { state, ctl, side } = cur;
         while (!state.finished) {
@@ -301,6 +310,15 @@ export function createDrillJob(brain, style, {
           if (!more()) return false;
         }
         ctl.finish(state);
+        demos.push(...cur.demoArr[side]);
+        if (demos.length > 6000) demos.splice(0, demos.length - 6000);
+        if (demos.length >= 64) {
+          for (let k = 0; k < DRILL_ANCHOR_STEPS; k++) {
+            const batch = [];
+            for (let j = 0; j < 32; j++) batch.push(demos[Math.floor(anchorRand() * demos.length)]);
+            imitateSoftmax(brain, batch);
+          }
+        }
         const f = state.fighters[side];
         if (state.winner === side) res.wins += 1;
         else if (state.winner === 'draw') res.draws += 1;
@@ -319,6 +337,82 @@ export function createDrillJob(brain, style, {
     },
   };
   return job;
+}
+
+// ---------- Sửa bot đã bị "chỉ lùi" ----------
+
+/** Bot có tính cách thụ động quá (lùi + đứng + đỡ chiếm từ chừng này trở lên) thì coi là đã hỏng. */
+export const PASSIVE_LIMIT = 0.6;
+export const isPassiveProfile = p => Boolean(p?.mix) && (p.mix.retreat || 0) + (p.mix.wait || 0) + (p.mix.block || 0) >= PASSIVE_LIMIT;
+
+/**
+ * Sửa não bot đã trôi về "chỉ lùi": cho nó xem `matches` trận mẫu đánh theo luật đơn giản của lối đánh (cùng binh khí phụ,
+ * cùng chiêu đã mở) rồi ôn `steps` lượt. Giữ lại phần đã học (không làm não mới). brain bị sửa trực tiếp; job.result: brain.
+ */
+export function createRepairJob(brain, style, { weapon2 = null, unlocks = undefined, matches = 8, steps = 300, seed = 3 } = {}) {
+  const demos = [];
+  const rand = lcg(seed);
+  let i = 0, k = 0;
+  const job = {
+    progress: { done: 0, total: matches + steps },
+    result: null,
+    step(budgetMs = 15) {
+      const more = timeLeft(budgetMs);
+      while (i < matches) {
+        const side = i % 2;
+        const s = (seed * 7919 + i) >>> 0;
+        const brains = [null, null];
+        brains[side] = brain;
+        const demoArr = [[], []];
+        const ctl = createArenaController(brains, { sides: [side], teacher: 1, demos: demoArr, rand: lcg(s), guard: false });
+        const foeCtl = createArenaController([null, null], { sides: [1 - side], rand: lcg(s + 1) });
+        const styles = [null, null];
+        styles[side] = style;
+        styles[1 - side] = STYLE_IDS[i % STYLE_IDS.length];
+        const state = createArena({
+          seed: s, map: ARENA_MAP_IDS[i % ARENA_MAP_IDS.length], matchSeconds: DRILL_MATCH_SECONDS,
+          players: styles.map((st, j) => ({ style: st, bot: true, unlocks, weapon2: j === side ? weapon2 : null })),
+        });
+        while (!state.finished) {
+          ctl.step(state, TICK_SECONDS);
+          foeCtl.step(state, TICK_SECONDS);
+          stepArena(state, TICK_SECONDS);
+        }
+        demos.push(...demoArr[side]);
+        i += 1;
+        job.progress.done = i;
+        if (!more()) return false;
+      }
+      while (k < steps && demos.length) {
+        const batch = [];
+        for (let j = 0; j < 32; j++) batch.push(demos[Math.floor(rand() * demos.length)]);
+        imitateSoftmax(brain, batch, { lr: brain.cfg.lr * 2 });
+        k += 1;
+        job.progress.done = matches + k;
+        if (k % 20 === 0 && !more()) return false;
+      }
+      job.result = brain;
+      return true;
+    },
+  };
+  return job;
+}
+
+/**
+ * Trả lại lượt học của các buổi tự luyện hỏng (do lỗi bot trôi về chỉ lùi: không thắng trận nào và gây chưa tới 1/3 số máu
+ * nhận). Đánh dấu refunded để không trả hai lần. Trả về số lượt đã trả.
+ */
+export function refundBrokenDrills(rec) {
+  let n = 0;
+  for (const l of rec.lessons) {
+    const r = l.result;
+    if (l.mode !== 'drill' || l.refunded || !r || r.wins > 0 || r.dealt * 3 >= r.taken) continue;
+    l.refunded = true;
+    n += l.count || 1;
+  }
+  n = Math.min(n, rec.lessonsUsed);
+  rec.lessonsUsed -= n;
+  return n;
 }
 
 /** Chạy hết một job ngay (test / công cụ). */
@@ -405,6 +499,7 @@ export function botSummary(rec, { busy = null } = {}) {
   const focusCount = Object.fromEntries(FOCUS_IDS.map(id => [id, 0]));
   const modeCount = Object.fromEntries(LESSON_MODE_IDS.map(id => [id, 0]));
   for (const l of rec.lessons) {
+    if (l.refunded) continue; // buổi hỏng đã trả lượt
     if (focusCount[l.focus] !== undefined) focusCount[l.focus] += l.count || 1;
     if (modeCount[l.mode] !== undefined) modeCount[l.mode] += l.count || 1;
   }
