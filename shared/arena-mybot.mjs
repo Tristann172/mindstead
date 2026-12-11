@@ -508,6 +508,7 @@ export function botSummary(rec, { busy = null } = {}) {
     lessonsUsed: rec.lessonsUsed, lessonLimit: rec.lessonLimit, lessonsLeft: lessonsLeft(rec),
     lessons: rec.lessons.slice(-10), focusCount, modeCount,
     record: { ...rec.record }, profile: rec.profile, createdAt: rec.createdAt, updatedAt: rec.updatedAt,
+    repairedAt: rec.repairedAt || null, // ISO: lúc máy chủ sửa bot bị trôi về chỉ lùi (null: chưa từng sửa)
     busy, // null | { mode, focus, done?, total? } buổi tập đang chạy
   };
 }
