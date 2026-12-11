@@ -28,6 +28,7 @@ import { DuelRooms } from './duel-room.mjs';
 import { ArenaRooms } from './arena-room.mjs';
 import { Accounts, AttemptLimiter, AuthError } from './accounts.mjs';
 import { Guests, GUEST_COOKIE } from './guests.mjs';
+import { Friends, FriendError } from './friends.mjs';
 import { SKILL_INFO, MASTERY, masteryRank } from '../shared/sim.mjs';
 import { VILLAGE_SKILL_TO_CARD, VILLAGE_SKILL_TO_STYLE } from '../shared/duel-hero-brain.mjs';
 
@@ -283,6 +284,13 @@ async function handleApi(req, res, path, room) {
     if (!user) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
     return sendJson(res, 200, menuSummary(user));
   }
+  // Bạn bè (xem server/friends.mjs): gọi định kỳ, vừa báo mình online vừa lấy danh sách bạn, lời mời.
+  if (path === '/api/friends' && req.method === 'GET') {
+    const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
+    if (!user) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+    const at = new URL(req.url, 'http://x').searchParams.get('at');
+    return sendJson(res, 200, friends.overview(user, at));
+  }
   if (path === '/api/me' && req.method === 'GET') {
     const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
     return user ? sendJson(res, 200, { user: publicUser(user, room) }) : sendJson(res, 401, { error: 'Chưa đăng nhập.' });
@@ -346,6 +354,26 @@ async function handleApi(req, res, path, room) {
     else if (action === 'discard') out = arenas.discardShelf(user, body?.index);
     else return sendJson(res, 404, { error: 'Không có lệnh này.' });
     return sendJson(res, out.ok ? 200 : 409, out);
+  }
+
+  if (path.startsWith('/api/friends/')) {
+    const user = accounts.userForToken(readCookie(req, SESSION_COOKIE));
+    if (!user) return sendJson(res, 401, { error: 'Chưa đăng nhập.' });
+    const body = await readJsonBody(req);
+    const action = path.slice('/api/friends/'.length);
+    const id = body?.id;
+    let out;
+    if (action === 'request') out = friends.request(user, body?.name);
+    else if (action === 'accept') out = friends.accept(user, id);
+    else if (action === 'decline') out = friends.decline(user, id);
+    else if (action === 'cancel') out = friends.cancel(user, id);
+    else if (action === 'remove') out = friends.remove(user, id);
+    else if (action === 'invite') out = friends.invite(user, id, { mode: body?.mode, map: body?.map });
+    else if (action === 'invite/accept') out = friends.acceptInvite(user, id);
+    else if (action === 'invite/decline') out = friends.declineInvite(user, id);
+    else if (action === 'invite/cancel') out = friends.cancelInvite(user, id);
+    else return sendJson(res, 404, { error: 'Không có lệnh này.' });
+    return sendJson(res, 200, out);
   }
 
   if (path === '/api/duel/hero-brain/sync') {
@@ -532,6 +560,28 @@ const arenas = new ArenaRooms({
 });
 arenas.start();
 
+/** Ai đang có kết nối ở đâu (cho danh sách bạn bè): id → 'arena-match' | 'duel-match' | 'arena' | 'duel' | 'village'. */
+const PLACE_RANK = { 'arena-match': 5, 'duel-match': 5, arena: 3, duel: 3, village: 2 };
+function livePlaces() {
+  const out = new Map();
+  const put = (user, place) => {
+    if (!user || user.isGuest) return;
+    const id = String(user.id);
+    const cur = out.get(id);
+    if (!cur || PLACE_RANK[place] > PLACE_RANK[cur]) out.set(id, place);
+  };
+  for (const world of [room, valleyRoom]) for (const p of world.players.values()) put(p.user, 'village');
+  for (const p of duels.sockets.values()) put(p.user, p.match && !p.spectator ? 'duel-match' : 'duel');
+  for (const p of arenas.sockets.values()) put(p.user, p.match && !p.match.state.finished && !p.match.lesson ? 'arena-match' : 'arena');
+  return out;
+}
+const friends = new Friends({
+  file: join(dirname(SAVE_FILE), 'friends.json'),
+  findById: id => accounts.data.users.find(u => String(u.id) === String(id)) || null,
+  findByName: key => accounts.findByKey(key),
+  livePlaces,
+});
+
 const LOG_REQUESTS = process.env.LOG_REQUESTS === '1';
 
 const server = createServer((req, res) => {
@@ -540,7 +590,7 @@ const server = createServer((req, res) => {
   if (path === '/healthz') return sendText(res, 200, `ok ${room.players.size}`);
   if (path.startsWith('/api/')) {
     handleApi(req, res, path, selectRoom(req)).catch(error => {
-      if (error instanceof AuthError) return sendJson(res, error.status, { error: error.message });
+      if (error instanceof AuthError || error instanceof FriendError) return sendJson(res, error.status, { error: error.message });
       console.error('[api]', error);
       if (!res.headersSent) sendJson(res, 500, { error: 'Lỗi máy chủ.' });
     });
@@ -696,6 +746,7 @@ async function shutdown() {
   for (const ws of wss.clients) ws.close(1001, 'server restart');
   duels.stop();
   arenas.stop();
+  friends.saveNow();
   await Promise.all([room.stop(),valleyRoom.stop()]);
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 2000).unref();
